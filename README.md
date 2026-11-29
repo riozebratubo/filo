@@ -149,4 +149,17 @@ Third-party code built into Filo keeps its own licence. The full list is on **Se
 
 Copyright © 2026 riozebratubo. All rights reserved.
 
+## Donations are welcome
+
+If you like Winzee and want to support its development, you can buy me a coffee. Any amount is fine and appreciated, and your support means a lot to me. Thank you!
+
+[PayPal donation](https://www.paypal.com/donate/?business=NUHKNZCBCPCLQ&no_recurring=0&currency_code=USD)
+
+![PayPal QR code](donations/paypal_qrcode.png)
+
+## Check out my other projects
+
+- [Winzee](https://github.com/riozebratubo/winzee): a lightweight taskbar replacement for Windows 11
+- [Tilecopy](https://github.com/riozebratubo/tilecopy): a local delta file copy tool for Windows that supports folders and raw drives
+
 <!-- TODO: licence -->
