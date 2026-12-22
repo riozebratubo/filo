@@ -2806,6 +2806,10 @@ BrowserWindow : Window {
                                     // name shown has none: all of it (a dot in it is the name's own).
                                     onActiveFocusChanged: {
                                         if nameEdit.activeFocus {
+                                            // The item's name as it is now, each time: the box is kept
+                                            // with its cell, and what was typed last stayed in it (a
+                                            // rename refused, or given up with Escape, came back on F2).
+                                            if nameEdit.text != display { nameEdit.text = display }
                                             let dot = nameEdit.text.lastIndexOf(".")
                                             if column != 0 || model.dir || dot <= 0 || !Cfg.showExtensions {
                                                 nameEdit.selectAll()
