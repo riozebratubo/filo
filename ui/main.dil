@@ -1,0 +1,150 @@
+// The host: the app's own window, which is never shown (src/bridge.cpp start()).
+// It makes a BrowserWindow for every window asked for -- the first at start
+// (or the last session's, when the settings say so), then one per Ctrl+N and
+// per Filo.exe started again -- and holds the one settings window. Filo ends
+// when the last BrowserWindow closes (bridge close_pane()).
+
+native {
+#include "src/bridge.h"
+}
+
+import "globals.dil"
+import "browser.dil"
+import "settings.dil"
+import "progress.dil"
+import "tools.dil"
+import "sessions.dil"
+
+FiloHost : Item {
+    id: host
+
+    // Light or dark: the setting, or Windows' own.
+    readonly property bool dark: Cfg.theme == 0 ? Screen.darkMode : Cfg.theme == 2
+    onDarkChanged: { Theme.dark = host.dark }
+
+    // The accent: the setting's, or Windows' own. One number of everything
+    // that says it, so any change is heard once.
+    readonly property int accentKey: (Cfg.accentOwn ? 16777216 : 0) + Cfg.accentRed * 65536 + Cfg.accentGreen * 256 + Cfg.accentBlue
+    onAccentKeyChanged: { host.applyAccent() }
+    function applyAccent() {
+        if Cfg.accentOwn {
+            Theme.accentColor = Dil.rgba(Cfg.accentRed / 255, Cfg.accentGreen / 255, Cfg.accentBlue / 255, 1)
+        }
+        Theme.customAccent = Cfg.accentOwn
+    }
+
+    function open(path: string) {
+        let pane = Fx.newPane(path)
+        let w = BrowserWindow.create(box, { pane: pane })
+        if Fx.placeMinimized(pane) {
+            w.showMinimized()
+        } else if Fx.placeMaximized(pane) {
+            w.showMaximized()
+        } else {
+            w.show()
+        }
+    }
+
+    Component.onCompleted: {
+        Theme.dark = host.dark
+        host.applyAccent()
+        let last = Fx.sessionWindows()
+        if last.length > 0 {
+            for folder in last {
+                host.open(folder)
+            }
+        } else {
+            host.open(Fx.startPath())
+        }
+    }
+
+    Connections {
+        target: Fx
+        onOpenRequested: { host.open(path) }
+    }
+    // A tool window wanted in front: shown when it is not up, or is minimised,
+    // then raised. One up already is only raised: DIL's show() puts a window
+    // back Windowed, and a maximised settings or progress window came down
+    // from maximised each time it was asked for again.
+    // (Read through Window values: their visible and visibility are the desktop's.)
+    function wantsShow(visible: bool, visibility: int) -> bool { return !visible || visibility == 3 }
+    property Window settingsW: settings
+    property Window progressW: progress
+    property Window conflictW: conflict
+    property Window batchW: batchWin
+    property Window propsW: propsWin
+    property Window hashW: hashWin
+    property Window sessionsW: sessionsWin
+
+    Connections {
+        target: Cfg
+        onSettingsRequested: {
+            if host.wantsShow(host.settingsW.visible, host.settingsW.visibility) { settings.show() }
+            settings.raise()
+        }
+    }
+
+    // The file operations' windows (ui/progress.dil): the progress window only
+    // when asked for (src/jobs.cpp tick(): Ops.wanted follows show(), and it
+    // goes with the last job); the conflict window while a name that is taken
+    // is asked about.
+    readonly property bool opsWanted: Ops.wanted
+    onOpsWantedChanged: {
+        if host.opsWanted {
+            if host.wantsShow(host.progressW.visible, host.progressW.visibility) { progress.show() }
+            progress.raise()
+        } else {
+            progress.hide()
+        }
+    }
+    // Wanted in front: only when asked for -- the status bar's job clicked, the
+    // palette, the last window closed with jobs to finish (src/jobs.cpp show()).
+    readonly property int opsShow: Ops.showSerial
+    onOpsShowChanged: {
+        if host.wantsShow(host.progressW.visible, host.progressW.visibility) { progress.show() }
+        progress.raise()
+    }
+    readonly property int askSerial: Ops.askSerial
+    onAskSerialChanged: {
+        if Ops.asking {
+            if host.wantsShow(host.conflictW.visible, host.conflictW.visibility) { conflict.show() }
+            conflict.raise()
+        }
+    }
+    readonly property bool opsAsking: Ops.asking
+    onOpsAskingChanged: { if !host.opsAsking { conflict.hide() } }
+
+    // Batch rename and the properties editor, opened on new items (ui/tools.dil).
+    readonly property int batchSerial: Batch.openSerial
+    onBatchSerialChanged: {
+        if host.wantsShow(host.batchW.visible, host.batchW.visibility) { batchWin.show() }
+        batchWin.raise()
+    }
+    readonly property int propsSerial: Props.openSerial
+    onPropsSerialChanged: {
+        if host.wantsShow(host.propsW.visible, host.propsW.visibility) { propsWin.show() }
+        propsWin.raise()
+    }
+    readonly property int hashSerial: Hash.openSerial
+    onHashSerialChanged: {
+        if host.wantsShow(host.hashW.visible, host.hashW.visibility) { hashWin.show() }
+        hashWin.raise()
+    }
+
+    // The saved sessions' Manage window (ui/sessions.dil), from ☰ > Sessions.
+    readonly property int sessSerial: Sess.openSerial
+    onSessSerialChanged: {
+        if host.wantsShow(host.sessionsW.visible, host.sessionsW.visibility) { sessionsWin.show() }
+        sessionsWin.raise()
+    }
+
+    Item { id: box }
+
+    SettingsWindow { id: settings }
+    ProgressWindow { id: progress }
+    ConflictWindow { id: conflict }
+    BatchWindow { id: batchWin }
+    PropsWindow { id: propsWin }
+    HashesWindow { id: hashWin }
+    SessionsWindow { id: sessionsWin }
+}

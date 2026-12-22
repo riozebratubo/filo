@@ -1,0 +1,1083 @@
+// Three windows for the selected items, one of each for all of Filo, held by
+// the host (ui/main.dil): batch rename (src/batch.h), the properties editor
+// (src/props.h) and a file's hashes (src/hashes.h). Each is filled again when
+// it is opened on new items, from whichever Filo window asked; what it
+// applies goes to that window's pane.
+
+native {
+#include "src/batch.h"
+#include "src/hashes.h"
+#include "src/props.h"
+#include "dil/runtime/dil_screen.h"
+}
+
+import "globals.dil"
+
+// ---- batch rename -------------------------------------------------------------------
+// The pattern of the name and of the extension, with Total Commander's tokens;
+// the counter; find and replace; the case -- and the preview, old -> new, a
+// clash in red. Rename does it all as one undo step.
+BatchWindow : Window {
+    id: bw
+
+    property model<BatchRow> rows bind "fx::batch::rows()"
+    property Window me: bw
+    readonly property real listW: Math.max(480, bw.me.width - 32)
+    // The labels on the left (Name, Counter, Find, Case), wide enough for their
+    // words at any text size: 90 at the usual size, wider from about 20 px (their
+    // fixed 90 and 80 let "Extension" run over the Name field).
+    readonly property real labelW: Math.max(90, Math.ceil((Cfg.fontSize - 1) * 4.8))
+    // The rows and the fixed-width boxes grow with the text size: the controls'
+    // texts are scaled by it (bridge push_settings, (size + 1) / 14) while their
+    // rows were 36 and their boxes as wide whatever the size -- the fields ran
+    // into the row below from about 22 px. The usual size (16) keeps them as they were.
+    readonly property real rowH: Math.max(36, Math.ceil((Cfg.fontSize + 1) * 1.34) + 12)
+    readonly property real k: Math.max(1, (Cfg.fontSize + 1) / 17)
+
+    title: dTr("Batch rename")
+    width: 860
+    height: 640
+    // Never smaller than its rows at the text size (as the other tool windows):
+    // it had no floor -- made narrow, the counter's row ran past the right edge
+    // and the boxes over each other; made short, the preview was gone and the
+    // Rename row under the edge. Capped to the screen's work area.
+    function workW(v: real) -> real reads() native {
+        (void)v;
+        const dil::screen::Info& s = dil::screen::screen_of(&bwBack);
+        return s.avail_width > 0 ? s.avail_width : 100000.0;
+    }
+    function workH(v: real) -> real reads() native {
+        (void)v;
+        const dil::screen::Info& s = dil::screen::screen_of(&bwBack);
+        return s.avail_height > 0 ? s.avail_height : 100000.0;
+    }
+    minimumWidth: Math.max(560, Math.min(Math.round(640 * bw.k), bw.workW(Screen.desktopAvailableWidth) - 40))
+    minimumHeight: Math.max(420, Math.min(Math.round(8 * bw.rowH + 200), bw.workH(Screen.desktopAvailableHeight) - 60))
+    independent: true
+    rememberAs: "batchRename"
+
+    // The preview made again. With thousands of items that is every name
+    // worked out anew: a moment after the last letter typed, not at each one.
+    function update() {
+        if Batch.count > 1000 {
+            updateSoon.restart()
+        } else {
+            bw.updateNow()
+        }
+    }
+    function updateNow() {
+        updateSoon.stop()
+        Batch.set(pattern.text, extPattern.text, startBox.value, stepBox.value, digitsBox.value,
+                  findField.text, replaceField.text, regexBox.checked, caseBox.currentIndex)
+    }
+    Timer {
+        id: updateSoon
+        interval: 180
+        onTriggered: { bw.updateNow() }
+    }
+    // The row "Next problem" showed last (-1: none yet).
+    property int clashAt: -1
+    // What is "already there" asked again now and then: one deleted or
+    // renamed in another window lets the rename go (it waited for the window
+    // to be opened again), one made since stops it. (The folders are read
+    // again off the frame thread, less often when they are slow.)
+    Timer {
+        interval: 2000
+        repeat: true
+        running: bw.visible
+        onTriggered: { Batch.recheck() }
+    }
+    // A token goes in where the cursor is in the name's pattern (it went to its end).
+    function token(t: string) {
+        let at = pattern.cursorPosition
+        pattern.text = pattern.text.substring(0, at) + t + pattern.text.substring(at)
+        pattern.forceActiveFocus()
+        pattern.cursorPosition = at + t.length
+    }
+
+    // Escape leaves it as it was; Enter renames (as the Rename button), unless
+    // the case list is open -- it takes its own keys then.
+    // A number half typed in a counter box is taken first: the box takes it
+    // when it loses the focus, which it hears on the next pass -- the window's
+    // Enter came before the box's own Return, and renamed with the old number.
+    function renameNow() {
+        preview.forceActiveFocus()
+        renameLater.restart()
+    }
+    Timer {
+        id: renameLater
+        interval: 1
+        onTriggered: {
+            bw.updateNow()   // what is typed now, when the preview was still on its way
+            if Batch.apply() { bw.close() }
+        }
+    }
+    // Enter with the keys on a button (Tab reached it) is that button, as in
+    // any Windows dialog: these Shortcuts come before the button, which takes
+    // Space only -- Enter on Cancel renamed everything.
+    function enterKey() {
+        if bCancel.activeFocus {
+            bw.close()
+        } else if bNext.activeFocus {
+            bNext.click()
+        } else if tokN.activeFocus {
+            tokN.click()
+        } else if tokE.activeFocus {
+            tokE.click()
+        } else if tokC.activeFocus {
+            tokC.click()
+        } else if tokYMD.activeFocus {
+            tokYMD.click()
+        } else if tokHms.activeFocus {
+            tokHms.click()
+        } else if tokP.activeFocus {
+            tokP.click()
+        } else {
+            bw.renameNow()
+        }
+    }
+    Shortcut { sequence: "Escape"; enabled: !caseBox.opened; onActivated: { bw.close() } }
+    Shortcut { sequence: "Return"; enabled: !caseBox.opened; onActivated: { bw.enterKey() } }
+    Shortcut { sequence: "Enter"; enabled: !caseBox.opened; onActivated: { bw.enterKey() } }
+
+    // Opened on new items: everything starts again.
+    readonly property int serial: Batch.openSerial
+    onSerialChanged: {
+        bw.clashAt = -1
+        pattern.text = "[N]"
+        extPattern.text = "[E]"
+        startBox.value = 1
+        stepBox.value = 1
+        digitsBox.value = 1
+        findField.text = ""
+        replaceField.text = ""
+        regexBox.checked = false
+        caseBox.currentIndex = 0
+        bw.updateNow()
+        pattern.forceActiveFocus()
+        pattern.selectAll()
+    }
+
+    Rectangle {
+        id: bwBack
+        anchors.fill: parent
+        color: Theme.window
+    }
+
+    VerticalLayout {
+        anchors.fill: parent
+        padding: 16
+        spacing: 10
+
+        HorizontalLayout {
+            width: fill
+            height: bw.rowH
+            spacing: 8
+            Text { width: bw.labelW; anchors.verticalCenter: parent.verticalCenter; text: dTr("Name"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            TextField { id: pattern; stretch: 1; onTextChanged: { bw.update() } }
+            Text { anchors.verticalCenter: parent.verticalCenter; text: dTr("Extension"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            TextField { id: extPattern; width: 140 * bw.k; onTextChanged: { bw.update() } }
+        }
+        // The tokens, added where the cursor is in the name's pattern.
+        Item {
+            width: fill
+            height: bw.rowH
+            Row {
+                x: bw.labelW + 8
+                height: bw.rowH
+                spacing: 4
+                Button { id: tokN; flat: true; text: "[N]"; onClicked: { bw.token("[N]") } }
+                Button { id: tokE; flat: true; text: "[E]"; onClicked: { bw.token("[E]") } }
+                Button { id: tokC; flat: true; text: "[C]"; onClicked: { bw.token("[C]") } }
+                Button { id: tokYMD; flat: true; text: "[YMD]"; onClicked: { bw.token("[YMD]") } }
+                Button { id: tokHms; flat: true; text: "[hms]"; onClicked: { bw.token("[hms]") } }
+                Button { id: tokP; flat: true; text: "[P]"; onClicked: { bw.token("[P]") } }
+            }
+        }
+        Text {
+            width: fill
+            wrapMode: Text.WordWrap
+            text: dTr("[N] name   [E] extension   [C] counter   [YMD] modified date   [hms] its time   [P] parent folder")
+            font.pixelSize: Cfg.fontSize - 3
+            color: Theme.textTertiary
+        }
+        HorizontalLayout {
+            width: fill
+            height: bw.rowH
+            spacing: 8
+            Text { width: bw.labelW; anchors.verticalCenter: parent.verticalCenter; text: dTr("Counter"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            Text { anchors.verticalCenter: parent.verticalCenter; text: dTr("start"); font.pixelSize: Cfg.fontSize - 2; color: Theme.textTertiary }
+            SpinBox { id: startBox; width: 130 * bw.k; from: 0; to: 999999; value: 1; editable: true; onValueModified: { bw.update() } }
+            Text { anchors.verticalCenter: parent.verticalCenter; text: dTr("step"); font.pixelSize: Cfg.fontSize - 2; color: Theme.textTertiary }
+            SpinBox { id: stepBox; width: 120 * bw.k; from: 1; to: 1000; value: 1; editable: true; onValueModified: { bw.update() } }
+            Text { anchors.verticalCenter: parent.verticalCenter; text: dTr("digits"); font.pixelSize: Cfg.fontSize - 2; color: Theme.textTertiary }
+            SpinBox { id: digitsBox; width: 110 * bw.k; from: 1; to: 10; value: 1; editable: true; onValueModified: { bw.update() } }
+        }
+        HorizontalLayout {
+            width: fill
+            height: bw.rowH
+            spacing: 8
+            Text { width: bw.labelW; anchors.verticalCenter: parent.verticalCenter; text: dTr("Find"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            TextField { id: findField; stretch: 1; onTextChanged: { bw.update() } }
+            Text { anchors.verticalCenter: parent.verticalCenter; text: dTr("replace with"); font.pixelSize: Cfg.fontSize - 2; color: Theme.textTertiary }
+            TextField { id: replaceField; stretch: 1; onTextChanged: { bw.update() } }
+            CheckBox { id: regexBox; text: dTr("Regular expression"); onClicked: { bw.update() } }
+        }
+        HorizontalLayout {
+            width: fill
+            height: bw.rowH
+            spacing: 8
+            Text { width: bw.labelW; anchors.verticalCenter: parent.verticalCenter; text: dTr("Case"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            ComboBox {
+                id: caseBox
+                width: 220 * bw.k
+                model: [dTr("As it is"), dTr("lower case"), dTr("UPPER CASE"), dTr("Each Word"), dTr("First letter")]
+                onActivated: { bw.update() }
+            }
+            Text {
+                stretch: 1
+                anchors.verticalCenter: parent.verticalCenter
+                text: Batch.error
+                elide: Text.ElideRight
+                font.pixelSize: Cfg.fontSize - 2
+                color: Theme.error
+            }
+        }
+
+        Rectangle { width: fill; height: 1; color: Theme.dividerStroke }
+
+        // The preview.
+        ListView {
+            id: preview
+            width: fill
+            stretch: 1
+            clip: true
+            model: bw.rows
+            ScrollBar.vertical: ScrollBar { dil_linger: Cfg.scrollbarMs }
+            delegate: Item {
+                width: bw.listW
+                height: Cfg.rowHeight
+                Text {
+                    x: 4
+                    width: bw.listW * 0.44
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: model.from
+                    elide: Text.ElideMiddle
+                    font.pixelSize: Cfg.fontSize - 1
+                    color: Theme.textSecondary
+                }
+                Text {
+                    x: bw.listW * 0.45
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: ""
+                    font.family: "SegoeIcons"
+                    font.pixelSize: Math.max(10, Math.round(Cfg.fontSize * 10 / 16))   // (grows with the text)
+                    color: Theme.textTertiary
+                }
+                Text {
+                    x: bw.listW * 0.45 + 24
+                    width: bw.listW * 0.55 - 30
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: model.clash != "" ? model.to + "   (" + model.clash + ")" : model.to
+                    elide: Text.ElideMiddle
+                    font.pixelSize: Cfg.fontSize - 1
+                    font.bold: model.changed
+                    color: model.clash != "" ? Theme.error : model.changed ? Theme.textPrimary : Theme.textTertiary
+                }
+            }
+        }
+
+        HorizontalLayout {
+            width: fill
+            height: bw.rowH
+            spacing: 8
+            // Which one cannot go is said too (with thousands, it may be far down).
+            Text {
+                stretch: 1
+                anchors.verticalCenter: parent.verticalCenter
+                text: Batch.error != "" ? dTr("Correct the expression to rename")
+                    : Batch.checking && Batch.checkingAt != "" ? dTr("Waiting for %3 to say which names are taken... (%1 of %2 change)").arg(Batch.changes).arg(Batch.count).arg(Batch.checkingAt)
+                    : Batch.checking ? dTr("%1 of %2 change; checking which names are taken...").arg(Batch.changes).arg(Batch.count)
+                    : Batch.clashes > 0 ? dTr("%1 of %2 change; %3 cannot be renamed so, first %4").arg(Batch.changes).arg(Batch.count).arg(Batch.clashes).arg(Batch.firstClash)
+                                        : dTr("%1 of %2 change").arg(Batch.changes).arg(Batch.count)
+                elide: Text.ElideRight
+                font.pixelSize: Cfg.fontSize - 1
+                color: Batch.clashes > 0 || Batch.error != "" ? Theme.error : Theme.textSecondary
+            }
+            // To the next row that cannot be renamed so, round and round.
+            Button {
+                id: bNext
+                visible: Batch.clashes > 0
+                text: dTr("Next problem")
+                flat: true
+                onClicked: {
+                    let at = Batch.nextClash(bw.clashAt)
+                    if at >= 0 {
+                        bw.clashAt = at
+                        preview.positionViewAtIndex(at, ListView.Center)
+                    }
+                }
+            }
+            Button { id: bCancel; text: dTr("Cancel"); flat: true; onClicked: { bw.close() } }
+            Button {
+                text: dTr("Rename")
+                highlighted: true
+                enabled: Batch.clashes == 0 && Batch.changes > 0 && Batch.error == "" && !Batch.checking
+                onClicked: { bw.renameNow() }
+            }
+        }
+    }
+}
+
+// ---- the properties editor ---------------------------------------------------------
+// Each date changes only when its switch is on (typing in it, a date picked
+// with the calendar button beside it -- Now is in there -- or a copy from
+// another date switch it on). Each attribute stays as each item has it
+// until its box is clicked; a box partly checked is one the items differ on.
+PropsWindow : Window {
+    id: ew
+
+    title: dTr("Edit properties")
+    width: 720
+    height: 600
+    // Never shorter than its parts at the text size (as ConflictWindow and
+    // HashesWindow): its rows grow with the text (ew.rowH), and from about text
+    // 23 Cancel / Apply were below the bottom edge (about 500 dp at 16, 700 at
+    // 28, the cloud-files note some 60 more). Capped to the screen's work area.
+    function workH(v: real) -> real reads() native {
+        (void)v;
+        const dil::screen::Info& s = dil::screen::screen_of(&ewBack);
+        return s.avail_height > 0 ? s.avail_height : 100000.0;
+    }
+    minimumHeight: Math.max(420, Math.min(Math.round(560 + Math.max(0, Cfg.fontSize - 16) * 17),
+                                          ew.workH(Screen.desktopAvailableHeight) - 60))
+    // ...nor narrower than a date's row: its switch, a little of the field,
+    // the calendar button and the copy list (it had no floor: narrowed, the
+    // field went to nothing and the list ran past the right edge).
+    function workW(v: real) -> real reads() native {
+        (void)v;
+        const dil::screen::Info& s = dil::screen::screen_of(&ewBack);
+        return s.avail_width > 0 ? s.avail_width : 100000.0;
+    }
+    minimumWidth: Math.max(520, Math.min(Math.round(350 * ew.k + 44 + 160 + 32 + 24), ew.workW(Screen.desktopAvailableWidth) - 40))
+    independent: true
+    rememberAs: "properties"
+
+    function stateOf(n: int) -> int {
+        if n == 1 { return Dil.Checked }
+        if n == 2 { return Dil.PartiallyChecked }
+        return Dil.Unchecked
+    }
+    // What a box says to do: 2 (leave) unless it was clicked.
+    function wanted(state: int, touched: bool) -> int {
+        if !touched { return 2 }
+        if state == Dil.Checked { return 1 }
+        if state == Dil.Unchecked { return 0 }
+        return 2
+    }
+    function dateOf(which: int) -> string {
+        if which == 0 { return createdField.text }
+        if which == 1 { return modifiedField.text }
+        return accessedField.text
+    }
+    // The rows and the fixed-width boxes grow with the text size, as the batch
+    // rename window's (BatchWindow.rowH): 38 at the usual size, as they were.
+    readonly property real rowH: Math.max(38, Math.ceil((Cfg.fontSize + 1) * 1.34) + 12)
+    readonly property real k: Math.max(1, (Cfg.fontSize + 1) / 17)
+
+    readonly property bool datesOk: (!setCreated.checked || ew.createdFrom >= 0 || Props.validDate(createdField.text))
+                                    && (!setModified.checked || ew.modifiedFrom >= 0 || Props.validDate(modifiedField.text))
+                                    && (!setAccessed.checked || ew.accessedFrom >= 0 || Props.validDate(accessedField.text))
+
+    // A date set to each item's own other date ("Copy from the item's..."):
+    // 0 created, 1 modified, 2 accessed; -1 the date written in the field.
+    property int createdFrom: -1
+    property int modifiedFrom: -1
+    property int accessedFrom: -1
+    function dateName(which: int) -> string {
+        if which == 0 { return dTr("Created") }
+        if which == 1 { return dTr("Modified") }
+        return dTr("Accessed")
+    }
+    // The field's own date, or (when the items differ, or that date is being
+    // changed) each item's own: `which` <- `from`.
+    function copyDate(which: int, from: int) {
+        let src = ew.dateOf(from)
+        let srcSet = from == 0 ? setCreated.checked : from == 1 ? setModified.checked : setAccessed.checked
+        let srcFrom = from == 0 ? ew.createdFrom : from == 1 ? ew.modifiedFrom : ew.accessedFrom
+        if src != "" && !srcSet && srcFrom < 0 {
+            ew.setDate(which, src)
+            return
+        }
+        if which == 0 {
+            createdField.text = ""
+            ew.createdFrom = from
+            setCreated.checked = true
+        } else if which == 1 {
+            modifiedField.text = ""
+            ew.modifiedFrom = from
+            setModified.checked = true
+        } else {
+            accessedField.text = ""
+            ew.accessedFrom = from
+            setAccessed.checked = true
+        }
+    }
+    // " (Ctrl+Z)": Undo's first key on the Keys page now ("" for none).
+    function undoKey(serial: int) -> string {
+        let keys = KeyMap.of("undo", serial)
+        if keys.length == 0 || keys[0] == "" { return "" }
+        return " (" + keys[0] + ")"
+    }
+    function placeholderOf(from: int) -> string {
+        if from < 0 { return dTr("Different on each item") }
+        return dTr("Each item's own %1 date").arg(ew.dateName(from).toLowerCase())
+    }
+
+    property bool roTouched: false
+    property bool hiddenTouched: false
+    property bool systemTouched: false
+    property bool archiveTouched: false
+    property bool indexTouched: false
+    property bool compTouched: false
+    property bool encTouched: false
+    property bool pinTouched: false
+
+    // Opened on new items: everything as they have it now.
+    readonly property int serial: Props.openSerial
+    onSerialChanged: {
+        createdField.text = Props.created
+        modifiedField.text = Props.modified
+        accessedField.text = Props.accessed
+        setCreated.checked = false
+        setModified.checked = false
+        setAccessed.checked = false
+        ew.createdFrom = -1
+        ew.modifiedFrom = -1
+        ew.accessedFrom = -1
+        roBox.checkState = ew.stateOf(Props.readOnly)
+        hiddenBox.checkState = ew.stateOf(Props.hidden)
+        systemBox.checkState = ew.stateOf(Props.system)
+        archiveBox.checkState = ew.stateOf(Props.archive)
+        indexBox.checkState = ew.stateOf(Props.notIndexed)
+        compBox.checkState = ew.stateOf(Props.compressed)
+        encBox.checkState = ew.stateOf(Props.encrypted)
+        pinBox.checkState = ew.stateOf(Props.pinned)
+        ew.roTouched = false
+        ew.hiddenTouched = false
+        ew.systemTouched = false
+        ew.archiveTouched = false
+        ew.indexTouched = false
+        ew.compTouched = false
+        ew.encTouched = false
+        ew.pinTouched = false
+        deepBox.checked = false
+    }
+
+    // Applied as the Apply button does it -- a tick later, so a box that had
+    // the focus has taken what was typed in it (it hears the focus go on the
+    // next pass; Enter reaches the window's Shortcut before the box's Return).
+    function applyNow() {
+        focusSink.forceActiveFocus()
+        applyLater.restart()
+    }
+    Timer {
+        id: applyLater
+        interval: 1
+        onTriggered: {
+            if !ew.datesOk { return }
+            Props.apply(setCreated.checked, createdField.text, setModified.checked, modifiedField.text,
+                        setAccessed.checked, accessedField.text,
+                        ew.wanted(roBox.checkState, ew.roTouched), ew.wanted(hiddenBox.checkState, ew.hiddenTouched),
+                        ew.wanted(systemBox.checkState, ew.systemTouched), ew.wanted(archiveBox.checkState, ew.archiveTouched),
+                        ew.wanted(indexBox.checkState, ew.indexTouched), ew.wanted(compBox.checkState, ew.compTouched),
+                        ew.wanted(encBox.checkState, ew.encTouched), ew.wanted(pinBox.checkState, ew.pinTouched), deepBox.checked,
+                        ew.createdFrom, ew.modifiedFrom, ew.accessedFrom)
+            ew.close()
+        }
+    }
+    // The date picked in the calendar into its field -- the time boxes' typing
+    // taken first, the same way.
+    function takePicked() {
+        pickSink.forceActiveFocus()
+        pickLater.restart()
+    }
+    Timer {
+        id: pickLater
+        interval: 1
+        onTriggered: {
+            ew.setDate(picker.target, Props.dateText(picker.selY, picker.selM + 1, picker.selD, spin.hour, spin.minute, spin.second))
+            picker.close()
+        }
+    }
+    Item { id: focusSink; width: 0; height: 0 }
+    // Escape: the calendar closed when it is open, else the window, nothing
+    // changed. Enter: applied (in the calendar, the date picked is taken).
+    readonly property bool listOpen: createdCopy.opened || modifiedCopy.opened || accessedCopy.opened
+    Shortcut {
+        sequence: "Escape"
+        enabled: !ew.listOpen
+        onActivated: { if picker.opened { picker.close() } else { ew.close() } }
+    }
+    Shortcut { sequence: "Return"; enabled: !ew.listOpen; onActivated: { ew.enterKey() } }
+    Shortcut { sequence: "Enter"; enabled: !ew.listOpen; onActivated: { ew.enterKey() } }
+    // (With the keys on a button -- Tab reached it -- Enter is that button, as
+    // in any Windows dialog: Enter on Cancel applied everything.)
+    function enterKey() {
+        if picker.opened {
+            if pkCancel.activeFocus {
+                picker.close()
+            } else if pkPrev.activeFocus {
+                pkPrev.click()
+            } else if pkNext.activeFocus {
+                pkNext.click()
+            } else if pkNow.activeFocus {
+                pkNow.click()
+            } else {
+                ew.takePicked()
+            }
+        } else if eCancel.activeFocus {
+            ew.close()
+        } else if calCreated.activeFocus {
+            calCreated.click()
+        } else if calModified.activeFocus {
+            calModified.click()
+        } else if calAccessed.activeFocus {
+            calAccessed.click()
+        } else {
+            ew.applyNow()
+        }
+    }
+    // A date switched off by hand while it was to be copied from each item's
+    // other date: its field back to what the items have (it stayed empty, with
+    // "Each item's own ... date" in it, though nothing would be changed).
+    function dateOff(which: int) {
+        if which == 0 && ew.createdFrom >= 0 {
+            ew.createdFrom = -1
+            createdField.text = Props.created
+        } else if which == 1 && ew.modifiedFrom >= 0 {
+            ew.modifiedFrom = -1
+            modifiedField.text = Props.modified
+        } else if which == 2 && ew.accessedFrom >= 0 {
+            ew.accessedFrom = -1
+            accessedField.text = Props.accessed
+        }
+    }
+
+    // ---- the date picker: one popup, opened for one of the three dates ----
+    function setDate(which: int, text: string) {
+        if which == 0 {
+            createdField.text = text
+            ew.createdFrom = -1
+            setCreated.checked = true
+        } else if which == 1 {
+            modifiedField.text = text
+            ew.modifiedFrom = -1
+            setModified.checked = true
+        } else {
+            accessedField.text = text
+            ew.accessedFrom = -1
+            setAccessed.checked = true
+        }
+    }
+    function openPicker(which: int) {
+        let t = ew.dateOf(which)
+        picker.target = which
+        picker.selY = Props.datePart(t, 0)
+        picker.selM = Props.datePart(t, 1) - 1
+        picker.selD = Props.datePart(t, 2)
+        picker.shownY = picker.selY
+        picker.shownM = picker.selM
+        spin.hour = Props.datePart(t, 3)
+        spin.minute = Props.datePart(t, 4)
+        spin.second = Props.datePart(t, 5)
+        picker.open()
+    }
+    function shiftMonth(by: int) {
+        let m = picker.shownM + by
+        if m < 0 {
+            picker.shownM = 11
+            picker.shownY = picker.shownY - 1
+        } else if m > 11 {
+            picker.shownM = 0
+            picker.shownY = picker.shownY + 1
+        } else {
+            picker.shownM = m
+        }
+    }
+
+    Rectangle {
+        id: ewBack
+        anchors.fill: parent
+        color: Theme.window
+    }
+
+    Popup {
+        id: picker
+        modal: true
+        x: Math.max(0, (ew.width - picker.width) / 2)
+        // 70 down, but never past the window's bottom: at text 28 it is 541 dp
+        // tall, and from y 70 its OK row was under the edge of the window as
+        // it opens (600). In a window shorter than it, as tall as the window.
+        y: Math.max(0, Math.min(70, ew.height - picker.height))
+        width: Math.min(560, ew.width)
+        height: Math.min(Cfg.fontSize * 9 + 136 + 3 * ew.rowH, ew.height)   // (its three rows of buttons grow with the text: ew.rowH)
+        padding: 14
+
+        // Where the focus goes while the time boxes give up what was typed (takePicked).
+        Item { id: pickSink; width: 0; height: 0 }
+
+        property int target: 0     // 0 created, 1 modified, 2 accessed
+        property int selY: 2026
+        property int selM: 0       // 0-based, as MonthGrid's
+        property int selD: 1
+        property int shownY: 2026
+        property int shownM: 0
+
+        VerticalLayout {
+            anchors.fill: parent
+            spacing: 6
+
+            HorizontalLayout {
+                width: fill
+                height: ew.rowH
+                Button { id: pkPrev; flat: true; width: 44; text: ""; font.family: "SegoeIcons"; onClicked: { ew.shiftMonth(-1) } }
+                Text {
+                    stretch: 1
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "{Date.monthName(picker.shownM)} {picker.shownY}"
+                    font.pixelSize: Cfg.fontSize + 1
+                    font.bold: true
+                    color: Theme.textPrimary
+                }
+                Button { id: pkNext; flat: true; width: 44; text: ""; font.family: "SegoeIcons"; onClicked: { ew.shiftMonth(1) } }
+            }
+            DayOfWeekRow {
+                width: fill
+                delegate: Text {
+                    text: model.shortName
+                    horizontalAlignment: Text.AlignHCenter
+                    font.pixelSize: Cfg.fontSize - 2
+                    color: Theme.textTertiary
+                }
+            }
+            MonthGrid {
+                id: grid
+                width: fill
+                month: picker.shownM
+                year: picker.shownY
+                delegate: Rectangle {
+                    implicitWidth: 40
+                    implicitHeight: Cfg.fontSize + 14
+                    radius: 4
+                    readonly property bool chosen: model.year == picker.selY && model.month == picker.selM && model.day == picker.selD
+                    color: chosen ? Theme.accent : dayArea.containsMouse ? Theme.subtleFillSecondary : "transparent"
+                    border.width: model.today && !chosen ? 1 : 0
+                    border.color: Theme.accent
+                    Text {
+                        anchors.centerIn: parent
+                        text: "{model.day}"
+                        font.pixelSize: Cfg.fontSize - 1
+                        color: chosen ? Theme.textOnAccent : model.month == grid.month ? Theme.textPrimary : Theme.textTertiary
+                    }
+                    MouseArea {
+                        id: dayArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: {
+                            picker.selY = model.year
+                            picker.selM = model.month
+                            picker.selD = model.day
+                            picker.shownY = model.year
+                            picker.shownM = model.month
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                width: fill
+                height: ew.rowH
+                spacing: 8
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: dTr("Time")
+                    font.pixelSize: Cfg.fontSize - 1
+                    color: Theme.textSecondary
+                }
+                TimeSpinner { id: spin; boxWidth: 104 * ew.k }
+            }
+            Item { width: 1; stretch: 1 }
+            HorizontalLayout {
+                width: fill
+                height: ew.rowH
+                spacing: 8
+                Button {
+                    id: pkNow
+                    flat: true
+                    text: dTr("Now")
+                    onClicked: {
+                        let t = Props.now()
+                        picker.selY = Props.datePart(t, 0)
+                        picker.selM = Props.datePart(t, 1) - 1
+                        picker.selD = Props.datePart(t, 2)
+                        picker.shownY = picker.selY
+                        picker.shownM = picker.selM
+                        spin.hour = Props.datePart(t, 3)
+                        spin.minute = Props.datePart(t, 4)
+                        spin.second = Props.datePart(t, 5)
+                    }
+                }
+                Item { stretch: 1; height: 1 }
+                Button { id: pkCancel; flat: true; text: dTr("Cancel"); onClicked: { picker.close() } }
+                Button {
+                    text: dTr("OK")
+                    highlighted: true
+                    onClicked: {
+                        ew.takePicked()
+                    }
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        anchors.fill: parent
+        padding: 16
+        spacing: 8
+
+        Text {
+            width: fill
+            text: Props.title
+            elide: Text.ElideMiddle
+            font.pixelSize: Cfg.fontSize + 2
+            font.bold: true
+            color: Theme.textPrimary
+        }
+        Text {
+            width: fill
+            text: Props.where
+            elide: Text.ElideLeft
+            font.pixelSize: Cfg.fontSize - 2
+            color: Theme.textTertiary
+        }
+        Item { width: 1; height: 6 }
+
+        // ---- the dates: a switch, the date, Now, and a copy of another date ----
+        HorizontalLayout {
+            width: fill
+            height: ew.rowH
+            spacing: 8
+            Switch { id: setCreated; width: 150 * ew.k; text: dTr("Created"); onToggled: { if !setCreated.checked { ew.dateOff(0) } } }
+            TextField {
+                id: createdField
+                stretch: 1
+                placeholderText: ew.placeholderOf(ew.createdFrom)
+                onTextEdited: { ew.createdFrom = -1; setCreated.checked = true }
+                color: setCreated.checked && ew.createdFrom < 0 && !Props.validDate(createdField.text) ? Theme.error : Theme.textPrimary
+            }
+            Button { id: calCreated; flat: true; width: 44; text: "\uE787"; font.family: "SegoeIcons"; onClicked: { ew.openPicker(0) } }
+            ComboBox {
+                id: createdCopy
+                width: 200 * ew.k
+                model: [dTr("Copy from the item's..."), dTr("Modified"), dTr("Accessed")]
+                onActivated: {
+                    if currentIndex > 0 {
+                        ew.copyDate(0, currentIndex)
+                        currentIndex = 0
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            width: fill
+            height: ew.rowH
+            spacing: 8
+            Switch { id: setModified; width: 150 * ew.k; text: dTr("Modified"); onToggled: { if !setModified.checked { ew.dateOff(1) } } }
+            TextField {
+                id: modifiedField
+                stretch: 1
+                placeholderText: ew.placeholderOf(ew.modifiedFrom)
+                onTextEdited: { ew.modifiedFrom = -1; setModified.checked = true }
+                color: setModified.checked && ew.modifiedFrom < 0 && !Props.validDate(modifiedField.text) ? Theme.error : Theme.textPrimary
+            }
+            Button { id: calModified; flat: true; width: 44; text: "\uE787"; font.family: "SegoeIcons"; onClicked: { ew.openPicker(1) } }
+            ComboBox {
+                id: modifiedCopy
+                width: 200 * ew.k
+                model: [dTr("Copy from the item's..."), dTr("Created"), dTr("Accessed")]
+                onActivated: {
+                    if currentIndex > 0 {
+                        ew.copyDate(1, currentIndex == 1 ? 0 : 2)
+                        currentIndex = 0
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            width: fill
+            height: ew.rowH
+            spacing: 8
+            Switch { id: setAccessed; width: 150 * ew.k; text: dTr("Accessed"); onToggled: { if !setAccessed.checked { ew.dateOff(2) } } }
+            TextField {
+                id: accessedField
+                stretch: 1
+                placeholderText: ew.placeholderOf(ew.accessedFrom)
+                onTextEdited: { ew.accessedFrom = -1; setAccessed.checked = true }
+                color: setAccessed.checked && ew.accessedFrom < 0 && !Props.validDate(accessedField.text) ? Theme.error : Theme.textPrimary
+            }
+            Button { id: calAccessed; flat: true; width: 44; text: "\uE787"; font.family: "SegoeIcons"; onClicked: { ew.openPicker(2) } }
+            ComboBox {
+                id: accessedCopy
+                width: 200 * ew.k
+                model: [dTr("Copy from the item's..."), dTr("Created"), dTr("Modified")]
+                onActivated: {
+                    if currentIndex > 0 {
+                        ew.copyDate(2, currentIndex == 1 ? 0 : 1)
+                        currentIndex = 0
+                    }
+                }
+            }
+        }
+        Item {
+            width: fill
+            // (A line of its text: the size alone was shorter than one, the
+            // line standing past its row into the gap under it.)
+            height: Math.ceil((Cfg.fontSize - 3) * 1.34)
+            Text {
+                x: 150 * ew.k + 8
+                text: dTr("As 2026-11-16 14:02:05, in this computer's time zone")
+                font.pixelSize: Cfg.fontSize - 3
+                color: Theme.textTertiary
+            }
+        }
+
+        Rectangle { width: fill; height: 1; color: Theme.dividerStroke }
+
+        // ---- the attributes ----
+        Grid {
+            columns: 2
+            columnSpacing: 24
+            rowSpacing: 2
+            CheckBox { id: roBox; text: dTr("Read-only"); tristate: Props.readOnly == 2; onClicked: { ew.roTouched = true } }
+            CheckBox { id: hiddenBox; text: dTr("Hidden"); tristate: Props.hidden == 2; onClicked: { ew.hiddenTouched = true } }
+            CheckBox { id: systemBox; text: dTr("System"); tristate: Props.system == 2; onClicked: { ew.systemTouched = true } }
+            CheckBox { id: archiveBox; text: dTr("Ready for archiving"); tristate: Props.archive == 2; onClicked: { ew.archiveTouched = true } }
+            CheckBox { id: indexBox; text: dTr("Not content-indexed"); tristate: Props.notIndexed == 2; onClicked: { ew.indexTouched = true } }
+            CheckBox {
+                id: compBox
+                visible: Props.canCompress
+                text: dTr("Compressed (NTFS)")
+                tristate: Props.compressed == 2
+                onClicked: { ew.compTouched = true }
+            }
+            CheckBox {
+                id: encBox
+                visible: Props.canEncrypt
+                text: dTr("Encrypted (EFS)")
+                tristate: Props.encrypted == 2
+                onClicked: { ew.encTouched = true }
+            }
+            CheckBox {
+                id: pinBox
+                visible: Props.cloud
+                text: dTr("Always keep on this device")
+                tristate: Props.pinned == 2
+                onClicked: { ew.pinTouched = true }
+            }
+        }
+        Text {
+            visible: Props.cloud
+            width: fill
+            wrapMode: Text.WordWrap
+            // (Each item by itself: a folder's files only with the box below.)
+            text: (ew.pinTouched && pinBox.checkState == Dil.Unchecked
+                  ? dTr("Cleared: on Apply, these cloud files' space is freed -- they stay online only and come down when opened.")
+                  : dTr("Left as it is, nothing changes. Clicked to clear, a cloud file's space is freed: it stays online only and comes down when opened."))
+                  + (Props.anyFolder && !deepBox.checked
+                     ? " " + dTr("For a folder, the folder itself: tick \"Also apply to everything inside\" for its files.") : "")
+            font.pixelSize: Cfg.fontSize - 3
+            color: Theme.textTertiary
+        }
+
+        Rectangle { width: fill; height: 1; color: Theme.dividerStroke }
+
+        CheckBox {
+            id: deepBox
+            visible: Props.anyFolder
+            text: dTr("Also apply to everything inside the selected folders")
+        }
+
+        Item { width: 1; stretch: 1 }
+
+        HorizontalLayout {
+            width: fill
+            height: ew.rowH
+            spacing: 8
+            Text {
+                stretch: 1
+                anchors.verticalCenter: parent.verticalCenter
+                text: ew.datesOk ? dTr("One undo step%1 puts every item back as it was.").arg(ew.undoKey(KeyMap.serial)) : dTr("A date is not one Windows takes.")
+                elide: Text.ElideRight
+                font.pixelSize: Cfg.fontSize - 2
+                color: ew.datesOk ? Theme.textTertiary : Theme.error
+            }
+            Button { id: eCancel; text: dTr("Cancel"); flat: true; onClicked: { ew.close() } }
+            Button {
+                text: dTr("Apply")
+                highlighted: true
+                enabled: ew.datesOk
+                onClicked: { ew.applyNow() }
+            }
+        }
+    }
+}
+
+// ---- the hashes of one file ------------------------------------------------------------
+// "Hashes..." on a file: its CRC-32, MD5, SHA-1 and SHA-256, all four in one
+// read once Compute is pressed (not before: a large file takes a while), with
+// a bar; Cancel, or closing the window, stops it. A hash pasted into Verify is
+// matched against the one of its length.
+HashRow : HorizontalLayout {
+    id: hr
+    property string label: ""
+    property string value: ""
+    width: fill
+    height: Math.max(38, Math.ceil((Cfg.fontSize + 1) * 1.34) + 12)
+    spacing: 8
+    Text {
+        width: Math.max(90, Math.ceil((Cfg.fontSize - 1) * 4.8))
+        anchors.verticalCenter: parent.verticalCenter
+        text: hr.label
+        font.pixelSize: Cfg.fontSize - 1
+        color: Theme.textSecondary
+    }
+    TextField {
+        stretch: 1
+        readOnly: true
+        selectByMouse: true
+        text: hr.value
+        font.family: "Consolas"
+        color: Theme.textPrimary
+    }
+    Button { flat: true; text: dTr("Copy"); enabled: hr.value != ""; onClicked: { Hash.copy(hr.value) } }
+}
+
+// (Its texts are made natively, in src/hashes.cpp: the window only shows them.)
+HashesWindow : Window {
+    id: hw
+
+    title: dTr("Hashes")
+    // Wide enough for SHA-256's 64 digits beside its label and Copy at the usual size.
+    // (Its first size too is kept within the screen's work area.)
+    width: Math.max(560, Math.min(1000, hw.workW(Screen.desktopAvailableWidth) - 40))
+    height: 470
+    // Never smaller than its parts at the text size (as ConflictWindow): at
+    // text size 28 they add up to some 560 dp, and Compute / Close were below
+    // the window's bottom edge. Capped to the screen's work area.
+    readonly property real grow: Math.max(1, (Cfg.fontSize + 1) / 17)
+    function workW(v: real) -> real reads() native {
+        (void)v;
+        const dil::screen::Info& s = dil::screen::screen_of(&hwBack);
+        return s.avail_width > 0 ? s.avail_width : 100000.0;
+    }
+    function workH(v: real) -> real reads() native {
+        (void)v;
+        const dil::screen::Info& s = dil::screen::screen_of(&hwBack);
+        return s.avail_height > 0 ? s.avail_height : 100000.0;
+    }
+    minimumWidth: Math.max(560, Math.min(Math.round(1000 * hw.grow), hw.workW(Screen.desktopAvailableWidth) - 40))
+    minimumHeight: Math.max(360, Math.min(Math.round(470 * hw.grow), hw.workH(Screen.desktopAvailableHeight) - 60))
+    independent: true
+    rememberAs: "hashes"
+
+    readonly property int serial: Hash.openSerial
+    onSerialChanged: { verifyField.text = "" }
+    onClosing: (close) => { Hash.cancel() }
+    Shortcut { sequence: "Escape"; onActivated: { hw.close() } }
+
+    Rectangle {
+        id: hwBack
+        anchors.fill: parent
+        color: Theme.window
+    }
+
+    VerticalLayout {
+        anchors.fill: parent
+        padding: 16
+        spacing: 8
+
+        Text {
+            width: fill
+            text: Hash.name
+            elide: Text.ElideMiddle
+            font.pixelSize: Cfg.fontSize + 2
+            font.bold: true
+            color: Theme.textPrimary
+        }
+        Text {
+            width: fill
+            text: Hash.where
+            elide: Text.ElideLeft
+            font.pixelSize: Cfg.fontSize - 2
+            color: Theme.textTertiary
+        }
+        Text {
+            width: fill
+            text: Hash.info
+            elide: Text.ElideRight
+            font.pixelSize: Cfg.fontSize - 2
+            color: Theme.textSecondary
+        }
+
+        HashRow { label: "CRC-32"; value: Hash.crc32 }
+        HashRow { label: "MD5"; value: Hash.md5 }
+        HashRow { label: "SHA-1"; value: Hash.sha1 }
+        HashRow { label: "SHA-256"; value: Hash.sha256 }
+
+        Rectangle { width: fill; height: 1; color: Theme.dividerStroke }
+
+        TextField {
+            id: verifyField
+            width: fill
+            selectByMouse: true
+            placeholderText: dTr("Verify: paste a hash to check it against these")
+            font.family: "Consolas"
+            color: Theme.textPrimary
+            onTextChanged: { Hash.verify(verifyField.text) }
+        }
+        Text {
+            width: fill
+            text: Hash.verdict
+            elide: Text.ElideRight
+            font.pixelSize: Cfg.fontSize - 1
+            font.bold: Hash.verdictState == 1
+            color: Hash.verdictState == 2 ? Theme.error : Hash.verdictState == 1 ? Theme.accent : Theme.textTertiary
+        }
+
+        Item { width: 1; stretch: 1 }
+
+        ProgressBar {
+            width: fill
+            visible: Hash.running
+            value: Hash.progress
+        }
+        HorizontalLayout {
+            width: fill
+            height: Math.max(38, Math.ceil((Cfg.fontSize + 1) * 1.34) + 12)
+            spacing: 8
+            Text {
+                stretch: 1
+                anchors.verticalCenter: parent.verticalCenter
+                text: Hash.status
+                elide: Text.ElideRight
+                font.pixelSize: Cfg.fontSize - 2
+                color: Hash.failed ? Theme.error : Theme.textTertiary
+            }
+            Button { text: dTr("Copy all"); flat: true; enabled: Hash.sha256 != ""; onClicked: { Hash.copyAll() } }
+            Button { text: dTr("Cancel"); flat: true; enabled: Hash.running; onClicked: { Hash.cancel() } }
+            Button { text: dTr("Close"); flat: true; onClicked: { hw.close() } }
+            Button { text: dTr("Compute"); highlighted: true; enabled: !Hash.running; onClicked: { Hash.compute() } }
+        }
+    }
+}

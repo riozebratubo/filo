@@ -1,0 +1,248 @@
+// The Manage window of the saved sessions (☰ > Sessions > Manage...), one for
+// all of Filo, held by the host (ui/main.dil). A row a session, in the menu's
+// order: its name edited in place, when it was saved and how many windows it
+// has (its folders in the tooltip; the loaded one says so), the arrows that
+// move it, and delete (asked first; never Default). Adding and loading are
+// the menu's. Every change is saved at once (src/sessions.cpp).
+
+native {
+#include "src/sessions.h"
+}
+
+import "globals.dil"
+
+// A small glyph button of a session's row: Up, Down, Delete.
+SessGlyph : Rectangle {
+    id: sg
+
+    required property string glyph
+    property string tip: ""
+    property bool   on: true
+
+    callback tapped()
+
+    width: Math.round(32 * Math.max(1, (Cfg.fontSize + 1) / 17))
+    height: Cfg.fontSize + 12
+    radius: 4
+    color: !sg.on ? "transparent"
+         : sgArea.pressed ? Theme.subtleFillTertiary
+         : sgArea.containsMouse ? Theme.subtleFillSecondary : "transparent"
+
+    Text {
+        anchors.centerIn: parent
+        text: sg.glyph
+        font.family: "SegoeIcons"
+        font.pixelSize: Math.max(11, Math.round(Cfg.fontSize * 0.75))
+        color: sg.on ? Theme.textPrimary : Theme.textDisabled
+    }
+    MouseArea {
+        id: sgArea
+        anchors.fill: parent
+        hoverEnabled: true
+        onClicked: { if sg.on { sg.tapped() } }
+    }
+    ToolTip.visible: sgArea.containsMouse && sg.tip != ""
+    ToolTip.text: sg.tip
+}
+
+SessionsWindow : Window {
+    id: smw
+
+    property model<SessionRow> rows bind "fx::sessions::rows()"
+
+    title: dTr("Sessions")
+    readonly property real grow: Math.max(1, (Cfg.fontSize + 1) / 17)
+    width: Math.round(680 * smw.grow)
+    height: Math.round(420 * smw.grow)
+    minimumWidth: Math.round(480 * smw.grow)
+    minimumHeight: Math.round(260 * smw.grow)
+    independent: true
+    rememberAs: "sessions"
+
+    // A row's height, and the width of its "when / how many" texts, at the text size.
+    readonly property real rowH: Math.max(48, Math.ceil((Cfg.fontSize + 1) * 1.34) + 18)
+    readonly property real infoW: Math.round(190 * smw.grow)
+
+    // The session the delete question is about.
+    property int    removeIndex: -1
+    property string removeName: ""
+
+    Shortcut { sequence: "Escape"; onActivated: { smw.close() } }
+
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.window
+    }
+
+    VerticalLayout {
+        anchors.fill: parent
+        padding: 16
+        spacing: 8
+
+        Text {
+            width: fill
+            wrapMode: Text.WordWrap
+            text: dTr("Type over a name to rename the session. The arrows move it up or down the Sessions menu.")
+            font.pixelSize: Cfg.fontSize - 1
+            color: Theme.textSecondary
+        }
+        Rectangle { width: fill; height: 1; color: Theme.dividerStroke }
+
+        Item {
+            width: fill
+            stretch: 1
+
+            Text {
+                visible: smw.rows.count == 0
+                y: 8
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: dTr("No saved sessions yet. Save one with ☰ > Sessions > Save current session.")
+                font.pixelSize: Cfg.fontSize - 1
+                color: Theme.textTertiary
+            }
+
+            ListView {
+                id: sessionList
+                anchors.fill: parent
+                clip: true
+                model: smw.rows
+                ScrollBar.vertical: ScrollBar { dil_linger: Cfg.scrollbarMs }
+
+                delegate: Rectangle {
+                    id: srow
+                    width: sessionList.width
+                    height: smw.rowH
+                    color: "transparent"
+
+                    // A field typed into keeps its own text from then on: a
+                    // session renamed here, then moved by the arrows, left its
+                    // name in the row it was in -- shown over the other
+                    // session's, and given to that one when the field was
+                    // next left (a field merely clicked into and left the
+                    // same way: the arrows take no focus). The row's name is
+                    // written into the field whenever it changes, and only
+                    // what was typed since is ever taken as a new name; the
+                    // row given to another session drops what was being typed.
+                    property bool typed: false
+                    readonly property string modelName: model.name
+                    onModelNameChanged: {
+                        srow.typed = false
+                        srow.takeName()
+                    }
+                    function takeName() {
+                        if nameField.text != model.name { nameField.text = model.name }
+                    }
+
+                    Rectangle { y: srow.height - 1; width: srow.width; height: 1; color: Theme.dividerStroke }
+
+                    HorizontalLayout {
+                        anchors.fill: parent
+                        anchors.rightMargin: 12
+                        spacing: 8
+
+                        TextField {
+                            id: nameField
+                            stretch: 1
+                            anchors.verticalCenter: parent.verticalCenter
+                            selectByMouse: true
+                            text: model.name
+                            placeholderText: dTr("Name")
+                            color: Theme.textPrimary
+                            onTextEdited: { srow.typed = true }
+                            // Nothing typed: nothing renamed. An empty name is not
+                            // taken: the one it had comes back. Taken trimmed, as it
+                            // is kept (src/sessions.cpp rename()).
+                            onEditingFinished: {
+                                let name = nameField.text.trim()
+                                if !srow.typed || name == "" {
+                                    srow.typed = false
+                                    srow.takeName()
+                                } else {
+                                    srow.typed = false
+                                    Sess.rename(index, name)
+                                    if nameField.text != name { nameField.text = name }
+                                }
+                            }
+                        }
+                        Item {
+                            width: smw.infoW
+                            height: srow.height
+                            Text {
+                                id: whenText
+                                y: Math.round(srow.height / 2) - whenText.height
+                                width: parent.width
+                                text: model.when
+                                elide: Text.ElideRight
+                                font.pixelSize: Cfg.fontSize - 1
+                                color: Theme.textPrimary
+                            }
+                            Text {
+                                y: Math.round(srow.height / 2)
+                                width: parent.width
+                                text: model.loaded ? dTr("%1 · loaded").arg(model.windows) : model.windows
+                                elide: Text.ElideRight
+                                font.pixelSize: Cfg.fontSize - 2
+                                color: Theme.textTertiary
+                            }
+                            MouseArea {
+                                id: infoArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                            }
+                            ToolTip.visible: infoArea.containsMouse
+                            ToolTip.text: model.folders
+                        }
+                        SessGlyph {
+                            anchors.verticalCenter: parent.verticalCenter
+                            glyph: ""
+                            tip: dTr("Move up")
+                            on: index > 0
+                            onTapped: { Sess.move(index, -1) }
+                        }
+                        SessGlyph {
+                            anchors.verticalCenter: parent.verticalCenter
+                            glyph: ""
+                            tip: dTr("Move down")
+                            on: index < smw.rows.count - 1
+                            onTapped: { Sess.move(index, 1) }
+                        }
+                        SessGlyph {
+                            anchors.verticalCenter: parent.verticalCenter
+                            glyph: ""
+                            tip: model.fixed ? dTr("Default is always there") : dTr("Delete")
+                            on: !model.fixed
+                            onTapped: {
+                                smw.removeIndex = index
+                                smw.removeName = model.name
+                                removeAsk.open()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            width: fill
+            height: Math.max(38, Math.ceil((Cfg.fontSize + 1) * 1.34) + 12)
+            spacing: 8
+            Item { stretch: 1; height: 1 }
+            Button { text: dTr("Close"); highlighted: true; onClicked: { smw.close() } }
+        }
+    }
+
+    Dialog {
+        id: removeAsk
+        modal: true
+        title: dTr("Delete the session?")
+        acceptText: dTr("&Delete")
+        rejectText: dTr("Cancel")
+        onAccepted: { Sess.remove(smw.removeIndex) }
+        Label {
+            width: Math.min(Math.round(380 * smw.grow), smw.width - 80)
+            wrapMode: Text.WordWrap
+            text: dTr("\"%1\" will be taken out of the Sessions menu. Its windows are not touched.").arg(smw.removeName)
+        }
+    }
+}

@@ -1,0 +1,875 @@
+// Where the windows go -- see session.h.
+
+#include "src/session.h"
+
+#include "src/config.h"
+#include "src/listing.h"
+
+#include "dil/json/dil_json.h"
+#include "dil/runtime/dil_after.h"
+#include "dil/runtime/dil_log.h"
+#include "dil/support/dil_desktop.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shlobj.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace fx {
+namespace session {
+
+namespace {
+
+struct Closed
+{
+    std::wstring folder;
+    int          slot = 0;
+    ULONGLONG    at   = 0;   // GetTickCount64 when it closed
+};
+
+std::vector<Geo>          g_slots;      // by number, from 0; w == 0: never seen
+std::vector<bool>         g_used;
+std::vector<Geo>          g_closed;     // places windows closed at, the newest last
+std::vector<Closed>       g_closing;    // this run's closes, in order
+std::vector<std::wstring> g_last;       // the last session's windows
+std::wstring              g_last_folder;
+std::vector<std::wstring> g_slot_folders;   // by window number: the folder it showed last
+std::vector<std::wstring> g_pins;          // the Pinned section, once the user changed it
+bool                      g_pins_set = false;
+// The folders gone to, newest first: the tree's Recent section and the palette.
+std::vector<std::wstring> g_recent;
+const size_t              kMaxRecent = 50;
+
+struct View
+{
+    std::wstring folder;   // lower case
+    int          mode = 0, size = 96;
+};
+struct Columns
+{
+    std::wstring     folder;   // lower case
+    std::vector<int> pairs;    // field, width, field, width...
+};
+std::vector<Columns> g_columns;   // the newest last, as the views
+
+struct Sort
+{
+    std::wstring folder;   // lower case
+    int          key        = 0;
+    bool         descending = false;
+};
+std::vector<Sort> g_sorts;   // the newest last, as the views
+
+std::vector<View> g_views;   // the newest last; the oldest go when there are too many
+const size_t      kMaxViews = 3000;
+
+std::wstring lowered(std::wstring s)
+{
+    if (!s.empty())
+        ::CharLowerBuffW(&s[0], (DWORD)s.size());
+    return s;
+}
+
+// A folder's place in one of the lists above (newest last), looked up by its
+// lower-case path: each folder gone to asked all three lists, a backward pass
+// of string compares over up to 3,000 each. Made again only after a list
+// changed (a view, a sort or columns set: far rarer than a folder gone to).
+template <class T>
+struct Index
+{
+    std::unordered_map<std::wstring, size_t> at;
+    bool                                      dirty = true;
+
+    // The entry for `key` in `list`, or nullptr.
+    T* find(std::vector<T>& list, const std::wstring& key)
+    {
+        if (dirty) {
+            at.clear();
+            at.reserve(list.size());
+            for (size_t i = 0; i < list.size(); ++i)
+                at[list[i].folder] = i;   // a later one wins, as the backward pass had it
+            dirty = false;
+        }
+        const auto it = at.find(key);
+        return it == at.end() ? nullptr : &list[it->second];
+    }
+};
+Index<View>    g_views_at;
+Index<Columns> g_columns_at;
+Index<Sort>    g_sorts_at;
+dil::TimerHandle          g_save;
+
+std::wstring known(REFKNOWNFOLDERID id)
+{
+    PWSTR        raw = nullptr;
+    std::wstring out;
+    if (SUCCEEDED(::SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, nullptr, &raw)) && raw)
+        out = raw;
+    ::CoTaskMemFree(raw);
+    return out;
+}
+
+bool same_folder(const std::wstring& a, const std::wstring& b)
+{
+    return ::CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
+}
+
+std::wstring file() { return cfg::folder() + L"\\session.json"; }
+
+dil::json::Value to_json(const Geo& g)
+{
+    dil::json::Value v = dil::json::object();
+    v.set("x", dil::json::Value(g.x));
+    v.set("y", dil::json::Value(g.y));
+    v.set("width", dil::json::Value(g.w));
+    v.set("height", dil::json::Value(g.h));
+    v.set("placed", dil::json::Value(g.placed));
+    v.set("maximized", dil::json::Value(g.maximized));
+    v.set("tree", dil::json::Value(g.tree));
+    v.set("treeWidth", dil::json::Value(g.tree_w));
+    dil::json::Value cols = dil::json::array();
+    for (int c : g.col)
+        cols.push_back(dil::json::Value(c));
+    v.set("columns", cols);
+    dil::json::Value open = dil::json::array();
+    for (const std::string& o : g.tree_open)
+        open.push_back(dil::json::Value(o));
+    v.set("treeOpen", open);
+    return v;
+}
+
+Geo from_json(const dil::json::Value& v)
+{
+    Geo g;
+    g.x         = (int)v["x"].to_int();
+    g.y         = (int)v["y"].to_int();
+    g.w         = (int)v["width"].to_int();
+    g.h         = (int)v["height"].to_int();
+    g.placed    = v["placed"].to_bool();
+    g.maximized = v["maximized"].to_bool();
+    g.tree      = v["tree"].to_bool(true);
+    g.tree_w    = (int)v["treeWidth"].to_int();
+    for (int c = 0; c < 3; ++c)
+        g.col[c] = (int)v["columns"][c].to_int();
+    for (const dil::json::Value& o : v["treeOpen"])
+        if (o.is_string())
+            g.tree_open.push_back(o.str());
+    return g;
+}
+
+// Everything session.json holds, as it was at one moment: copied on the frame
+// thread, made into text and written on a worker. With a few thousand folders'
+// views, columns and sorts the file passes a megabyte, and it was made and
+// written on the frame thread 700 ms after every folder change.
+struct Snap
+{
+    std::vector<Geo>          slots, closed;
+    std::vector<std::wstring> last;
+    std::wstring              last_folder;
+    std::vector<std::wstring> slot_folders;
+    std::vector<View>         views;
+    std::vector<Columns>      columns;
+    std::vector<Sort>         sorts;
+    bool                      pins_set = false;
+    std::vector<std::wstring> pins, recent;
+    std::wstring              dir, file;   // cfg::folder(), and session.json in it
+    uint64_t                  serial = 0;  // later snapshots have larger ones
+};
+
+uint64_t g_snap_serial = 0;
+
+Snap snap()
+{
+    Snap s;
+    s.slots       = g_slots;
+    s.closed      = g_closed;
+    s.last        = g_last;
+    s.last_folder = g_last_folder;
+    s.slot_folders = g_slot_folders;
+    s.views      = g_views;
+    s.columns     = g_columns;
+    s.sorts       = g_sorts;
+    s.pins_set    = g_pins_set;
+    s.pins        = g_pins;
+    s.recent      = g_recent;
+    s.dir         = cfg::folder();
+    s.file        = file();
+    s.serial      = ++g_snap_serial;
+    return s;
+}
+
+// One write at a time, and never an older snapshot over a newer one (a worker
+// that was slow to start, the last write at the end).
+std::mutex g_write_lock;
+uint64_t   g_written = 0;
+
+void write(const Snap& s)
+{
+    dil::json::Value root  = dil::json::object();
+    dil::json::Value slots = dil::json::array();
+    for (const Geo& g : s.slots)
+        slots.push_back(to_json(g));
+    dil::json::Value closed = dil::json::array();
+    for (const Geo& g : s.closed)
+        closed.push_back(to_json(g));
+    dil::json::Value last = dil::json::array();
+    for (const std::wstring& f : s.last)
+        last.push_back(dil::json::Value(narrow(f)));
+    root.set("places", slots);
+    root.set("closed", closed);
+    root.set("lastWindows", last);
+    root.set("lastFolder", dil::json::Value(narrow(s.last_folder)));
+    dil::json::Value slot_folders = dil::json::array();
+    for (const std::wstring& f : s.slot_folders)
+        slot_folders.push_back(dil::json::Value(narrow(f)));
+    root.set("windowFolders", slot_folders);
+    dil::json::Value views = dil::json::array();
+    for (const View& v : s.views) {
+        dil::json::Value o = dil::json::object();
+        o.set("folder", dil::json::Value(narrow(v.folder)));
+        o.set("view", dil::json::Value(v.mode));
+        o.set("size", dil::json::Value(v.size));
+        views.push_back(o);
+    }
+    root.set("views", views);
+    dil::json::Value columns = dil::json::array();
+    for (const Columns& c : s.columns) {
+        dil::json::Value o     = dil::json::object();
+        dil::json::Value pairs = dil::json::array();
+        for (int v : c.pairs)
+            pairs.push_back(dil::json::Value(v));
+        o.set("folder", dil::json::Value(narrow(c.folder)));
+        o.set("fields", pairs);
+        columns.push_back(o);
+    }
+    root.set("columns", columns);
+    dil::json::Value sorts = dil::json::array();
+    for (const Sort& o : s.sorts) {
+        dil::json::Value v = dil::json::object();
+        v.set("folder", dil::json::Value(narrow(o.folder)));
+        v.set("by", dil::json::Value(o.key));
+        v.set("descending", dil::json::Value(o.descending));
+        sorts.push_back(v);
+    }
+    root.set("sorts", sorts);
+    if (s.pins_set) {
+        dil::json::Value pins = dil::json::array();
+        for (const std::wstring& f : s.pins)
+            pins.push_back(dil::json::Value(narrow(f)));
+        root.set("pins", pins);
+    }
+    dil::json::Value recent = dil::json::array();
+    for (const std::wstring& f : s.recent)
+        recent.push_back(dil::json::Value(narrow(f)));
+    root.set("recent", recent);
+    const std::string text = root.dump(2) + "\n";
+
+    std::lock_guard<std::mutex> lock(g_write_lock);
+    if (s.serial < g_written)
+        return;   // a later one is on disk already
+    g_written = s.serial;
+    make_folders(s.dir);   // (the long form: SHCreateDirectoryEx stops at MAX_PATH)
+    // (save_file: with session.json open in an editor the rename was refused,
+    // without a word, and the last folder and the windows were never saved.)
+    unsigned long err = 0;
+    if (!save_file(s.file, text, &err))
+        dil::log_info("filo", "session not saved: session.json could not be written (error %lu)", err);
+}
+
+void save_soon()
+{
+    g_save.cancel();
+    g_save = dil::after(700, [] {
+        // What there is now, copied here; made into text and written off the frame thread.
+        auto s = std::make_shared<Snap>(snap());
+        std::thread([s] { write(*s); }).detach();
+    });
+}
+
+Geo sized()
+{
+    Geo g;
+    g.w = cfg::i("win.width");
+    g.h = cfg::i("win.height");
+    return g;
+}
+
+// 0 stepped from the active window, 1 the centre of the mouse's screen, 2 over
+// the active window. `size`: the size to give it.
+Geo by_rule(int rule, const Geo* active, Geo size)
+{
+    Geo g       = size;
+    g.maximized = false;
+    if (rule != 1 && active && active->w > 0 && active->placed) {
+        const int step = rule == 0 ? cfg::i("win.cascadeStep") : 0;
+        g.x      = active->x + step;
+        g.y      = active->y + step;
+        g.w      = active->w;
+        g.h      = active->h;
+        g.tree   = active->tree;
+        g.tree_w = active->tree_w;
+        for (int c = 0; c < 3; ++c)
+            g.col[c] = active->col[c];
+        g.placed = true;
+        return g;
+    }
+    if (rule == 1) {
+        POINT at{};
+        ::GetCursorPos(&at);
+        MONITORINFO mi{ sizeof mi };
+        if (::GetMonitorInfoW(::MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mi)) {
+            const float s = dil::desktop::scale() > 0.0f ? dil::desktop::scale() : 1.0f;
+            const int   l = (int)((float)mi.rcWork.left / s), t = (int)((float)mi.rcWork.top / s);
+            const int   w = (int)((float)(mi.rcWork.right - mi.rcWork.left) / s);
+            const int   h = (int)((float)(mi.rcWork.bottom - mi.rcWork.top) / s);
+            g.x      = l + (w - g.w) / 2;
+            g.y      = t + (h - g.h) / 2;
+            if (g.y < t)
+                g.y = t;
+            g.placed = true;
+        }
+    }
+    return g;   // not placed: the system centres it
+}
+
+} // namespace
+
+void load()
+{
+    // (Delete shared too: another Filo's save renames its file over this one.)
+    HANDLE h = ::CreateFileW(long_path(file()).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    std::string   text;
+    LARGE_INTEGER size{};
+    // Thousands of folders' views, columns and sorts pass a megabyte: 64 MB is "not a session file".
+    if (::GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart < (64 << 20)) {
+        text.resize((size_t)size.QuadPart);
+        DWORD got = 0;
+        if (!::ReadFile(h, &text[0], (DWORD)text.size(), &got, nullptr))
+            got = 0;
+        text.resize(got);
+    }
+    ::CloseHandle(h);
+    dil::json::Value root;
+    if (text.empty() || !dil::json::parse(text, root) || !root.is_object())
+        return;
+    for (const dil::json::Value& v : root["places"])
+        g_slots.push_back(from_json(v));
+    for (const dil::json::Value& v : root["closed"])
+        g_closed.push_back(from_json(v));
+    for (const dil::json::Value& v : root["lastWindows"])
+        if (v.is_string())
+            g_last.push_back(widen(v.str()));
+    g_last_folder = widen(root["lastFolder"].to_string());
+    for (const dil::json::Value& v : root["windowFolders"])
+        g_slot_folders.push_back(v.is_string() ? widen(v.str()) : std::wstring());
+    for (const dil::json::Value& v : root["views"]) {
+        View w;
+        w.folder = widen(v["folder"].to_string());
+        w.mode   = (int)v["view"].to_int();
+        w.size   = (int)v["size"].to_int(96);
+        if (!w.folder.empty())
+            g_views.push_back(w);
+    }
+    for (const dil::json::Value& v : root["columns"]) {
+        Columns c;
+        c.folder = widen(v["folder"].to_string());
+        for (const dil::json::Value& n : v["fields"])
+            c.pairs.push_back((int)n.to_int());
+        if (!c.folder.empty())
+            g_columns.push_back(c);
+    }
+    for (const dil::json::Value& v : root["sorts"]) {
+        Sort o;
+        o.folder     = widen(v["folder"].to_string());
+        o.key        = (int)v["by"].to_int();
+        o.descending = v["descending"].to_bool();
+        if (!o.folder.empty() && o.key >= 0 && o.key <= 6)
+            g_sorts.push_back(o);
+    }
+    if (root["pins"].is_array()) {
+        g_pins_set = true;
+        for (const dil::json::Value& v : root["pins"])
+            if (v.is_string())
+                g_pins.push_back(widen(v.str()));
+    }
+    for (const dil::json::Value& v : root["recent"])
+        if (v.is_string() && g_recent.size() < kMaxRecent)
+            g_recent.push_back(widen(v.str()));
+}
+
+// `item` (its folder set) made the newest of `list`, an older one of the same
+// folder taken out, the oldest let go past kMaxViews.
+template <class T>
+void put_newest(std::vector<T>& list, Index<T>& index, T item)
+{
+    // The index kept up as it goes where that is one entry's change: a
+    // column's width dragged writes the same folder at every move, and a
+    // rebuild of the whole index (3,000 folders) each time was the cost.
+    T* const was = index.find(list, item.folder);   // (made first, when out of date)
+    if (was && was == &list.back()) {
+        *was = std::move(item);   // the newest already: changed in place, nothing moves
+        return;
+    }
+    if (!was && list.size() < kMaxViews) {
+        index.at[item.folder] = list.size();   // a new one at the end: nothing moves either
+        list.push_back(std::move(item));
+        return;
+    }
+    if (was)
+        list.erase(list.begin() + (ptrdiff_t)(was - list.data()));
+    list.push_back(std::move(item));
+    if (list.size() > kMaxViews)
+        list.erase(list.begin());
+    index.dirty = true;   // the others moved up a place
+}
+
+bool columns_of(const std::wstring& folder, std::vector<int>& field_width_pairs)
+{
+    const Columns* c = g_columns_at.find(g_columns, lowered(folder));
+    if (!c)
+        return false;
+    field_width_pairs = c->pairs;
+    return true;
+}
+
+void set_columns(const std::wstring& folder, const std::vector<int>& field_width_pairs)
+{
+    if (folder.empty())
+        return;
+    Columns c;
+    c.folder = lowered(folder);
+    c.pairs  = field_width_pairs;
+    put_newest(g_columns, g_columns_at, std::move(c));
+    save_soon();
+}
+
+bool sort_of(const std::wstring& folder, int& key, bool& descending)
+{
+    const Sort* o = g_sorts_at.find(g_sorts, lowered(folder));
+    if (!o)
+        return false;
+    key        = o->key;
+    descending = o->descending;
+    return true;
+}
+
+void set_sort(const std::wstring& folder, int key, bool descending)
+{
+    if (folder.empty())
+        return;
+    Sort o;
+    o.folder     = lowered(folder);
+    o.key        = key;
+    o.descending = descending;
+    put_newest(g_sorts, g_sorts_at, std::move(o));
+    save_soon();
+}
+
+void forget_layout(const std::wstring& folder)
+{
+    const std::wstring name = lowered(folder);
+    for (size_t i = g_sorts.size(); i-- > 0;)
+        if (g_sorts[i].folder == name)
+            g_sorts.erase(g_sorts.begin() + (ptrdiff_t)i);
+    for (size_t i = g_columns.size(); i-- > 0;)
+        if (g_columns[i].folder == name)
+            g_columns.erase(g_columns.begin() + (ptrdiff_t)i);
+    g_sorts_at.dirty   = true;
+    g_columns_at.dirty = true;
+    save_soon();
+}
+
+bool view_of(const std::wstring& folder, int& mode, int& size)
+{
+    const View* v = g_views_at.find(g_views, lowered(folder));
+    if (!v)
+        return false;
+    mode = v->mode;
+    size = v->size;
+    return true;
+}
+
+void set_view(const std::wstring& folder, int mode, int size)
+{
+    if (folder.empty())
+        return;
+    View v;
+    v.folder = lowered(folder);
+    v.mode   = mode;
+    v.size   = size;
+    put_newest(g_views, g_views_at, std::move(v));
+    save_soon();
+}
+
+// The usual six until the user changes the pins: asked of Windows once, not
+// at every look (each navigation, palette letter and menu asked all six).
+const std::vector<std::wstring>& default_pins()
+{
+    static const std::vector<std::wstring> usual_pins = [] {
+        std::vector<std::wstring> out;
+        const KNOWNFOLDERID* const usual[] = { &FOLDERID_Desktop,  &FOLDERID_Documents, &FOLDERID_Downloads,
+                                               &FOLDERID_Pictures, &FOLDERID_Music,     &FOLDERID_Videos };
+        for (const KNOWNFOLDERID* id : usual) {
+            const std::wstring path = known(*id);
+            if (!path.empty())
+                out.push_back(path);
+        }
+        return out;
+    }();
+    return usual_pins;
+}
+
+// The pins now, without a copy.
+const std::vector<std::wstring>& pin_list() { return g_pins_set ? g_pins : default_pins(); }
+
+std::vector<std::wstring> pins() { return pin_list(); }
+
+bool is_pinned(const std::wstring& folder)
+{
+    for (const std::wstring& f : pin_list())
+        if (same_folder(f, folder))
+            return true;
+    return false;
+}
+
+void toggle_pin(const std::wstring& folder)
+{
+    if (folder.empty())
+        return;
+    // From here on the list is the user's own.
+    g_pins     = pins();
+    g_pins_set = true;
+    bool was   = false;
+    for (size_t i = 0; i < g_pins.size(); ++i)
+        if (same_folder(g_pins[i], folder)) {
+            g_pins.erase(g_pins.begin() + (ptrdiff_t)i);
+            was = true;
+            break;
+        }
+    if (!was)
+        g_pins.push_back(folder);
+    save_soon();
+}
+
+void move_pin(int from, int to)
+{
+    g_pins     = pins();
+    g_pins_set = true;
+    const int n = (int)g_pins.size();
+    if (to < 0)
+        to = 0;
+    if (to >= n)
+        to = n - 1;
+    if (from < 0 || from >= n || from == to)
+        return;
+    std::wstring f = g_pins[(size_t)from];
+    g_pins.erase(g_pins.begin() + from);
+    g_pins.insert(g_pins.begin() + to, f);
+    save_soon();
+}
+
+void pin_at(const std::wstring& folder, int at)
+{
+    if (folder.empty())
+        return;
+    g_pins     = pins();
+    g_pins_set = true;
+    for (size_t i = 0; i < g_pins.size(); ++i)
+        if (same_folder(g_pins[i], folder)) {
+            g_pins.erase(g_pins.begin() + (ptrdiff_t)i);
+            break;
+        }
+    if (at < 0 || at > (int)g_pins.size())
+        at = (int)g_pins.size();
+    g_pins.insert(g_pins.begin() + at, folder);
+    save_soon();
+}
+
+namespace {
+
+// A path without its last '\' (a drive's root keeps it).
+std::wstring trimmed(std::wstring s)
+{
+    while (s.size() > 3 && s.back() == L'\\')
+        s.pop_back();
+    return s;
+}
+
+// The records of `list` whose folder moved, at their new place (lower case).
+// One record a folder: where the moved one meets an old record already at the
+// new path (a folder that was there once), the moved one stays; else the newest.
+template <class T, class Now>
+bool rekey(std::vector<T>& list, Index<T>& index, const Now& now_of)
+{
+    std::vector<uint8_t> moved(list.size(), 0);
+    bool                 any = false;
+    for (size_t i = 0; i < list.size(); ++i) {
+        const std::wstring now = now_of(list[i].folder);
+        if (now.empty())
+            continue;
+        list[i].folder = lowered(now);
+        moved[i]       = 1;
+        any            = true;
+    }
+    if (!any)
+        return false;
+    std::unordered_set<std::wstring> moved_keys, kept;
+    for (size_t i = 0; i < list.size(); ++i)
+        if (moved[i])
+            moved_keys.insert(list[i].folder);
+    std::vector<T> out;
+    out.reserve(list.size());
+    for (size_t i = list.size(); i-- > 0;) {
+        if (!moved[i] && moved_keys.count(list[i].folder))
+            continue;
+        if (!kept.insert(list[i].folder).second)
+            continue;
+        out.push_back(std::move(list[i]));
+    }
+    std::reverse(out.begin(), out.end());
+    list.swap(out);
+    index.dirty = true;
+    return true;
+}
+
+} // namespace
+
+void paths_moved(const std::vector<std::pair<std::wstring, std::wstring>>& pairs, bool& pins, bool& recent)
+{
+    pins = recent = false;
+    // Lower-case old path -> where it is now. (Never a drive's root.)
+    std::unordered_map<std::wstring, std::wstring> to_of;
+    for (const auto& pr : pairs) {
+        std::wstring from = lowered(trimmed(pr.first));
+        if (from.size() <= 3 || pr.second.empty())
+            continue;
+        to_of[std::move(from)] = trimmed(pr.second);
+    }
+    if (to_of.empty())
+        return;
+    // Where `path` is now: the deepest folder of it (or it) that moved, with
+    // the rest of it after; "" when nothing it is in moved. One look-up a
+    // folder of it -- not every record against every pair (a batch rename of
+    // thousands, the session's thousands of records).
+    auto now_of = [&](const std::wstring& path) -> std::wstring {
+        const std::wstring low = lowered(path);   // (the same length: the rest is cut from `path`)
+        for (size_t cut = low.size(); cut > 0;) {
+            const auto it = to_of.find(low.substr(0, cut));
+            if (it != to_of.end())
+                return it->second + path.substr(cut);
+            const size_t up = low.find_last_of(L'\\', cut - 1);
+            if (up == std::wstring::npos)
+                break;
+            cut = up;
+        }
+        return std::wstring();
+    };
+    // A list of paths (pins, Recent): each moved one where it is now, the
+    // first of two that are one folder now kept -- with `once` (two windows
+    // of the last session may show one folder).
+    auto follow = [&](std::vector<std::wstring>& list, bool once) {
+        bool any = false;
+        for (std::wstring& p : list) {
+            std::wstring now = now_of(p);
+            if (!now.empty()) {
+                p   = std::move(now);
+                any = true;
+            }
+        }
+        if (!any || !once)
+            return any;
+        std::vector<std::wstring> out;
+        for (const std::wstring& p : list) {
+            bool twice = false;
+            for (const std::wstring& o : out)
+                twice = twice || same_folder(o, p);
+            if (!twice)
+                out.push_back(p);
+        }
+        list.swap(out);
+        return true;
+    };
+    bool changed = false;
+    {
+        std::vector<std::wstring> list = pin_list();
+        if (follow(list, true)) {
+            g_pins     = std::move(list);
+            g_pins_set = true;
+            pins       = true;
+            changed    = true;
+        }
+    }
+    if (follow(g_recent, true)) {
+        recent  = true;
+        changed = true;
+    }
+    changed = follow(g_last, false) || changed;
+    changed = follow(g_slot_folders, false) || changed;
+    {
+        const std::wstring now = now_of(g_last_folder);
+        if (!now.empty()) {
+            g_last_folder = now;
+            changed       = true;
+        }
+    }
+    changed = rekey(g_views, g_views_at, now_of) || changed;
+    changed = rekey(g_columns, g_columns_at, now_of) || changed;
+    changed = rekey(g_sorts, g_sorts_at, now_of) || changed;
+    if (changed)
+        save_soon();
+}
+
+std::vector<std::wstring> recents() { return g_recent; }
+
+bool add_recent(const std::wstring& folder)
+{
+    if (folder.empty())
+        return false;
+    if (!g_recent.empty() && same_folder(g_recent.front(), folder))
+        return false;   // already the newest: nothing changed
+    for (size_t i = 0; i < g_recent.size(); ++i)
+        if (same_folder(g_recent[i], folder)) {
+            g_recent.erase(g_recent.begin() + (ptrdiff_t)i);
+            break;
+        }
+    g_recent.insert(g_recent.begin(), folder);
+    if (g_recent.size() > kMaxRecent)
+        g_recent.resize(kMaxRecent);
+    save_soon();
+    return true;
+}
+
+void forget_recent(const std::wstring& folder)
+{
+    for (size_t i = 0; i < g_recent.size(); ++i)
+        if (same_folder(g_recent[i], folder)) {
+            g_recent.erase(g_recent.begin() + (ptrdiff_t)i);
+            save_soon();
+            return;
+        }
+}
+
+int take_slot()
+{
+    for (size_t i = 0; i < g_used.size(); ++i)
+        if (!g_used[i]) {
+            g_used[i] = true;
+            return (int)i;
+        }
+    g_used.push_back(true);
+    return (int)g_used.size() - 1;
+}
+
+Geo place(int slot, const Geo* active)
+{
+    const int how      = cfg::i("win.placement");
+    const int fallback = cfg::i("win.fallback");
+    if (how == 0) {   // numbered places
+        if (slot >= 0 && slot < (int)g_slots.size() && g_slots[(size_t)slot].w > 0)
+            return g_slots[(size_t)slot];
+        return by_rule(fallback, active, sized());
+    }
+    if (how == 1) {   // where a window was last closed
+        if (!g_closed.empty()) {
+            const Geo g = g_closed.back();
+            g_closed.pop_back();
+            save_soon();
+            return g;
+        }
+        return by_rule(fallback, active, sized());
+    }
+    return by_rule(how - 2, active, sized());
+}
+
+void update(int slot, const Geo& g)
+{
+    if (slot < 0 || g.w <= 0)
+        return;
+    if ((int)g_slots.size() <= slot)
+        g_slots.resize((size_t)slot + 1);
+    g_slots[(size_t)slot] = g;
+    save_soon();
+}
+
+void release(int slot, const Geo& g, const std::wstring& folder)
+{
+    if (slot >= 0 && slot < (int)g_used.size())
+        g_used[(size_t)slot] = false;
+    if (g.w > 0) {
+        g_closed.push_back(g);
+        if (g_closed.size() > 16)
+            g_closed.erase(g_closed.begin());
+    }
+    Closed c;
+    c.folder = folder;
+    c.slot   = slot;
+    c.at     = ::GetTickCount64();
+    // end() takes only those closed within five seconds of the last: older
+    // ones are let go (every window closed in a run was kept until Filo ended).
+    g_closing.erase(std::remove_if(g_closing.begin(), g_closing.end(),
+                                   [&](const Closed& o) { return c.at - o.at > 60000; }),
+                    g_closing.end());
+    g_closing.push_back(c);
+    save_soon();
+}
+
+void end()
+{
+    // The last session: the windows closed within a few seconds of the last
+    // one (closed together: a shutdown, "close all"), in their numbers' order.
+    g_last.clear();
+    if (!g_closing.empty()) {
+        const ULONGLONG       final = g_closing.back().at;
+        std::vector<Closed>   kept;
+        for (const Closed& c : g_closing)
+            if (final - c.at <= 5000)
+                kept.push_back(c);
+        std::stable_sort(kept.begin(), kept.end(), [](const Closed& a, const Closed& b) { return a.slot < b.slot; });
+        for (const Closed& c : kept)
+            g_last.push_back(c.folder);
+    }
+    g_save.cancel();
+    write(snap());   // here and now: Filo may end right after
+}
+
+std::vector<std::wstring> last_windows() { return g_last; }
+
+std::wstring last_folder() { return g_last_folder; }
+
+void set_last_folder(const std::wstring& folder)
+{
+    if (folder == g_last_folder)
+        return;
+    g_last_folder = folder;
+    save_soon();
+}
+
+std::wstring slot_folder(int slot)
+{
+    return slot >= 0 && slot < (int)g_slot_folders.size() ? g_slot_folders[(size_t)slot] : std::wstring();
+}
+
+void set_slot_folder(int slot, const std::wstring& folder)
+{
+    if (slot < 0 || folder.empty() || folder == slot_folder(slot))
+        return;
+    if ((int)g_slot_folders.size() <= slot)
+        g_slot_folders.resize((size_t)slot + 1);
+    g_slot_folders[(size_t)slot] = folder;
+    save_soon();
+}
+
+} // namespace session
+} // namespace fx

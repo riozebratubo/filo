@@ -1,0 +1,1726 @@
+// The settings window: one for every Filo window, made by the host. Its list
+// is drawn from the table in src/config.cpp -- categories at the left, or with
+// something typed in the search box every setting that holds it -- and each
+// change is applied at once, everywhere, and saved.
+
+native {
+#include "src/about.h"
+#include "src/commands.h"
+#include "src/config.h"
+#include "src/keys.h"
+#include "src/menuorder.h"
+}
+
+import "globals.dil"
+
+// A key of an action on the Keys page: click it, then press the keys; x clears it.
+KeyBox : Rectangle {
+    id: kb
+
+    property string keyText: ""
+
+    callback captured(key: int, mods: int)
+    callback cleared()
+
+    width: 150
+    height: Cfg.fontSize + 14
+    // The x's room at the right: as the text grows (it was 9 px whatever the size).
+    readonly property real clearW: Math.max(24, Cfg.fontSize + 8)
+    radius: 4
+    activeFocusOnTab: true
+    color: Theme.base
+    border.width: kb.activeFocus ? 2 : 1
+    border.color: kb.activeFocus ? Theme.accent : Theme.controlStrokeSecondary
+
+    MouseArea {
+        anchors.fill: parent
+        onClicked: { kb.forceActiveFocus() }
+    }
+    // Tab and Shift+Tab go on to the next box (they move through the list:
+    // no action can have them anyway).
+    Keys.onPressed: {
+        if (key == Dil.Key_Tab && (modifiers == Dil.NoModifier || modifiers == Dil.ShiftModifier)) || key == Dil.Key_Backtab {
+            accepted = false
+        } else {
+            if key == Dil.Key_Escape && modifiers == Dil.NoModifier {
+                kb.focus = false
+            } else if KeyMap.text(key, modifiers) != "" {
+                kb.focus = false
+                kb.captured(key, modifiers)
+            }
+            accepted = true
+        }
+    }
+    Text {
+        x: 8
+        width: kb.width - kb.clearW - 6
+        anchors.verticalCenter: parent.verticalCenter
+        text: kb.activeFocus ? dTr("Press the keys...") : kb.keyText
+        elide: Text.ElideRight
+        font.pixelSize: Cfg.fontSize - 1
+        color: kb.activeFocus ? Theme.textTertiary : Theme.textPrimary
+    }
+    Text {
+        visible: kb.keyText != "" && !kb.activeFocus
+        x: kb.width - kb.clearW + 4
+        anchors.verticalCenter: parent.verticalCenter
+        text: "\uE711"
+        font.family: "SegoeIcons"
+        font.pixelSize: Math.max(9, Math.round(Cfg.fontSize * 0.56))
+        color: clearArea.containsMouse ? Theme.textPrimary : Theme.textTertiary
+    }
+    MouseArea {
+        id: clearArea
+        visible: kb.keyText != "" && !kb.activeFocus
+        x: kb.width - kb.clearW - 2
+        width: kb.clearW
+        height: kb.height
+        hoverEnabled: true
+        onClicked: { kb.cleared() }
+    }
+}
+
+// A small glyph button of a row on the Menus page: Up, Down, Remove.
+MenuGlyph : Rectangle {
+    id: mg
+
+    required property string glyph
+    property string tip: ""
+    property bool   on: true
+
+    callback tapped()
+
+    width: 32
+    height: Cfg.fontSize + 12
+    radius: 4
+    color: !mg.on ? "transparent"
+         : mgArea.pressed ? Theme.subtleFillTertiary
+         : mgArea.containsMouse ? Theme.subtleFillSecondary : "transparent"
+
+    Text {
+        anchors.centerIn: parent
+        text: mg.glyph
+        font.family: "SegoeIcons"
+        font.pixelSize: Math.max(11, Math.round(Cfg.fontSize * 0.75))
+        color: mg.on ? Theme.textPrimary : Theme.textDisabled
+    }
+    MouseArea {
+        id: mgArea
+        anchors.fill: parent
+        hoverEnabled: true
+        onClicked: { if mg.on { mg.tapped() } }
+    }
+    ToolTip.visible: mgArea.containsMouse && mg.tip != ""
+    ToolTip.text: mg.tip
+}
+
+SettingsWindow : Window {
+    id: sw
+
+    property model<SettingRow> rows bind "fx::cfg::rows()"
+    property model<CommandRow> commands bind "fx::commands::rows()"
+    // The Commands page is its own: the user's commands, each edited in place.
+    readonly property bool onCommands: sw.category == "Commands" && find.text == ""
+    // The Keys page: Filo's own actions and their two keys (src/keys.h).
+    readonly property bool onKeys: sw.category == "Keys" && find.text == ""
+    property model<KeyRow> keyRows bind "fx::keys::rows()"
+    // The About page: what Filo is, where it keeps things, this computer, licences (src/about.h).
+    readonly property bool onAbout: sw.category == "About" && find.text == ""
+    property model<AboutRow> aboutRows bind "fx::about::rows()"
+    // The Reset page: every setting back to Filo's start (resetAsk says which).
+    readonly property bool onReset: sw.category == "Reset" && find.text == ""
+
+    // The Menus page: the two context menus arranged, one at a time (src/menuorder.h).
+    readonly property bool onMenus: sw.category == "Menus" && find.text == ""
+    property model<MenuRow> menuRows bind "fx::menus::rows()"
+    property int  menuWhich: 0      // 0 the items menu, 1 the folder menu
+    property int  menuSel: -1       // the row picked: Add puts the new entry after it
+    property int  menuDrag: -1      // the row held by its handle, -1 none
+    property int  menuDrop: -1      // ...and where it would go
+    property real menuPointY: 0     // the pointer while one is held, in the list's own dp
+    // What the Add menu offers, read as it opens: actions and submenus, and commands.
+    property int          menuAddSerial: 0
+    property list<string> menuAddKeys: []
+    property list<string> menuAddLabels: []
+    property list<string> menuAddCmds: []
+    property list<string> menuAddCmdLabels: []
+    // A row: the handle, the entry's name and where it shows, and Up, Down, Remove
+    // from the right. Grown with the text, as the other pages' are.
+    readonly property real menuRowH: Math.ceil(Cfg.fontSize * 1.34) + 16
+    readonly property real menuBtnW: Math.ceil(32 * sw.ctlGrow)
+    readonly property real menuRemoveX: sw.rowW - 10 - sw.menuBtnW
+    readonly property real menuDownX: sw.menuRemoveX - 4 - sw.menuBtnW
+    readonly property real menuUpX: sw.menuDownX - 4 - sw.menuBtnW
+    readonly property real menuHandleW: Math.ceil(24 * sw.textGrow)
+    readonly property real menuTextX: 8 + sw.menuHandleW + 8
+    readonly property real menuTextW: Math.max(60, sw.menuUpX - 12 - sw.menuTextX)
+    // The drop line, in the list's dp: under the row it goes to when that is
+    // below the one held, over it when above.
+    readonly property real menuLineY: (sw.menuDrop > sw.menuDrag ? sw.menuDrop + 1 : sw.menuDrop) * sw.menuRowH - menuList.contentY
+
+    function pickMenu(which: int) {
+        sw.menuWhich = which
+        sw.menuSel = -1
+        sw.menuDrag = -1
+        Mnu.show(which)
+    }
+    function showMenuRow(at: int) {
+        if at >= 0 && at < sw.menuRows.count { menuList.positionViewAtIndex(at, ListView.Contain) }
+    }
+    function moveMenuRow(from: int, to: int) {
+        let n = sw.menuRows.count
+        if from < 0 || from >= n { return }
+        let t = Math.max(0, Math.min(n - 1, to))
+        if t == from { return }
+        Mnu.move(sw.menuWhich, from, t)
+        sw.menuSel = t
+        sw.showMenuRow(t)
+    }
+    function removeMenuRow(at: int) {
+        Mnu.remove(sw.menuWhich, at)
+        let n = sw.menuRows.count
+        sw.menuSel = n == 0 ? -1 : Math.min(at, n - 1)
+    }
+    function openAddMenu() {
+        sw.menuAddSerial = sw.menuAddSerial + 1
+        sw.menuAddKeys = Mnu.addable(sw.menuWhich, 0, sw.menuAddSerial)
+        sw.menuAddLabels = Mnu.addableLabels(sw.menuWhich, 0, sw.menuAddSerial)
+        sw.menuAddCmds = Mnu.addable(sw.menuWhich, 1, sw.menuAddSerial)
+        sw.menuAddCmdLabels = Mnu.addableLabels(sw.menuWhich, 1, sw.menuAddSerial)
+        addMenu.open()
+    }
+    function addMenuEntry(key: string) {
+        let at = Mnu.insert(sw.menuWhich, sw.menuSel, key)
+        if at >= 0 {
+            sw.menuSel = at
+            sw.showMenuRow(at)
+        }
+    }
+    // A row held by its handle: where the pointer (`y`, the list's dp) would put it.
+    function menuDragAt(y: real) {
+        sw.menuPointY = y
+        let n = sw.menuRows.count
+        let t = Math.floor((y + menuList.contentY) / sw.menuRowH)
+        sw.menuDrop = Math.max(0, Math.min(n - 1, t))
+    }
+    function menuDragEnd() {
+        if sw.menuDrag >= 0 && sw.menuDrop >= 0 && sw.menuDrop != sw.menuDrag { sw.moveMenuRow(sw.menuDrag, sw.menuDrop) }
+        sw.menuDrag = -1
+        sw.menuDrop = -1
+    }
+    // Held near the list's top or bottom edge: it scrolls, and the drop follows.
+    Timer {
+        interval: 30
+        repeat: true
+        running: sw.menuDrag >= 0 && (sw.menuPointY < sw.menuRowH * 0.5 || sw.menuPointY > menuList.height - sw.menuRowH * 0.5)
+        onTriggered: {
+            let most = Math.max(0, menuList.contentHeight - menuList.height)
+            let step = sw.menuPointY < menuList.height / 2 ? -Math.ceil(sw.menuRowH / 4) : Math.ceil(sw.menuRowH / 4)
+            menuList.contentY = Math.max(0, Math.min(most, menuList.contentY + step))
+            sw.menuDragAt(sw.menuPointY)
+        }
+    }
+
+    // Memory and windows open, read again while the About page shows.
+    Timer {
+        interval: 2000
+        repeat: true
+        running: sw.onAbout
+        onTriggered: { About.refresh() }
+    }
+    // A key pressed that another action (or a command) has: asked about first.
+    property string pendAction: ""
+    property int    pendSlot: 0
+    property int    pendKey: 0
+    property int    pendMods: 0
+    property string pendText: ""
+
+    // A colour setting's text: #RRGGBB, or #AARRGGBB (alpha first, as the zebra
+    // colours read it) when it is not solid.
+    function hex2(v: real) -> string {
+        let n: int = Math.round(Math.min(1, Math.max(0, v)) * 255)
+        return (n < 16 ? "0" : "") + n.toString(16).toUpperCase()
+    }
+    function hexColour(c: color) -> string {
+        let rgb: string = sw.hex2(c.r) + sw.hex2(c.g) + sw.hex2(c.b)
+        return c.a < 1 ? "#" + sw.hex2(c.a) + rgb : "#" + rgb
+    }
+    // A swatch picked: saved; the accent's also makes Accent colour "Another,
+    // given below" (its last choice, 10 in src/config.cpp), so it shows at once.
+    // A row whose first swatch is the theme's window fill: that one saves empty
+    // (the theme's, following light and dark), not the colour it shows now.
+    function pickColour(key: string, c: color, theme: bool) {
+        if theme && Dil.colorEqual(c, Theme.window) {
+            Cfg.setTextFrom(key, "", "settings: colour (theme's)")
+            return
+        }
+        Cfg.setTextFrom(key, sw.hexColour(c), "settings: colour")
+        if key == "ui.accentOther" { Cfg.setIntFrom("ui.accent", 10, "settings: another accent picked") }
+    }
+    // The theme's window fill, as a palette's first swatch, for a row that has it.
+    function themeLead(on: bool) -> list<color> {
+        let out: list<color> = []
+        if on { out.append(Theme.window) }
+        return out
+    }
+    // A row's own colours (SettingRow.paletteLead, as text) for its palette.
+    function colours(xs: list<string>) -> list<color> {
+        let out: list<color> = []
+        for x in xs {
+            out.append(Dil.color(x))
+        }
+        return out
+    }
+
+    // A key pressed in an action's box: set, or asked about first when it clashes.
+    function captured(action: string, slot: int, key: int, mods: int) {
+        if KeyMap.text(key, mods) == "" { return }
+        if KeyMap.fixed(key, mods) {
+            sw.pendText = KeyMap.clash(action, slot, key, mods)
+            fixedNote.open()
+            return
+        }
+        let clash = KeyMap.clash(action, slot, key, mods)
+        if clash == "" {
+            KeyMap.set(action, slot, key, mods)
+        } else {
+            sw.pendAction = action
+            sw.pendSlot = slot
+            sw.pendKey = key
+            sw.pendMods = mods
+            sw.pendText = clash
+            keyClash.open()
+        }
+    }
+    property string category: "General"
+    property list<string> cats: Cfg.categories()
+
+    // A value half typed in a box, taken (the box loses the focus, and takes
+    // it as Return would) before the list's rows change or the window goes: a
+    // click on a category takes no focus, so the rows used to change under
+    // the box and what was typed was lost. The box hears that it lost the
+    // focus on the next pass, not inside the click, so what changes the rows
+    // waits a tick for it.
+    function settle() {
+        if !find.activeFocus { list.forceActiveFocus() }
+    }
+    property string pendCategory: ""
+    function pickCategory(name: string) {
+        sw.settle()
+        sw.pendCategory = name
+        categoryLater.restart()
+    }
+    Timer {
+        id: categoryLater
+        interval: 1
+        onTriggered: {
+            find.text = ""
+            sw.category = sw.pendCategory
+            Cfg.showCategory(sw.pendCategory)
+            if sw.pendCategory == "Menus" { sw.pickMenu(sw.menuWhich) }
+            if sw.pendCategory == "About" { About.refresh() }
+        }
+    }
+    // Closed: once with the box's value taken, then for real.
+    property bool closeSettled: false
+    onClosing: (close) => {
+        if sw.closeSettled {
+            sw.closeSettled = false
+        } else {
+            close.accepted = false
+            sw.settle()
+            closeLater.restart()
+        }
+    }
+    Timer {
+        id: closeLater
+        interval: 1
+        onTriggered: {
+            sw.closeSettled = true
+            sw.close()
+        }
+    }
+
+    // A row's width, from the window's own (read through its Window value): the
+    // categories take sw.catW (210 at 16 px), a line 1, the list's margins 16, the scroll bar 12.
+    // Not from the list's width: a row made when the page changes is laid out
+    // once before a laid-out width can be read, and drew wrong for a frame.
+    property Window me: sw
+    // The categories' column: 210 at the usual 16 px, wider with the text (at
+    // 28 px "File operations" ran past the divider and "Reset every setting"
+    // was cut), at most about a third of the window.
+    readonly property real catW: Math.max(210, Math.min(Math.ceil(210 * Math.max(Cfg.fontSize / 16, sw.ctlGrow)),
+                                                        Math.floor(sw.me.width * 0.34)))
+    readonly property real rowW: Math.max(420, sw.me.width - sw.catW - 29)
+    // A setting's control box at the right (280 at 16 px), growing with the
+    // controls' text but never past half the row; the label takes the rest.
+    readonly property real ctlBoxW: Math.max(280, Math.min(Math.ceil(280 * sw.ctlGrow), Math.floor(sw.rowW * 0.5)))
+    readonly property real ctlBoxX: sw.rowW - 10 - sw.ctlBoxW
+    readonly property real ctlWideW: sw.ctlBoxW - 10   // a ComboBox's, a TextField's
+    readonly property real ctlSpinW: Math.min(sw.ctlBoxW, Math.ceil(150 * sw.ctlGrow))
+    readonly property real ctlAutoW: Math.ceil(80 * sw.ctlGrow)
+    readonly property real ctlBrowseW: Math.ceil(96 * sw.ctlGrow)   // a text setting's Browse...
+    // The About page's facts: the name column (190) and Open (100) grow with the text.
+    readonly property real aboutLabelW: Math.max(190, Math.min(Math.ceil(190 * sw.textGrow), Math.floor(sw.rowW * 0.4)))
+    readonly property real aboutOpenW: Math.ceil(100 * sw.ctlGrow)
+    // A command's row too narrow for its hotkey column (the name and program
+    // were rowW - 460 wide: nothing, and overlapped, under about 700 dp): the
+    // hotkey goes after the name, and the texts take what the buttons leave.
+    // Widths that were fixed numbers grow with the text from the usual size
+    // (16): the controls' own text by ctlGrow (their font is (size+1)/14 of
+    // the style's), the app's own texts (fontSize - 1) by textGrow. At 16 both
+    // are 1 and everything is where it was; from about 20 up "Duplicate",
+    // "Reset every key", a key box's "Ctrl+Shift+N" and the editor's
+    // "Parameters" were cut or ran into the next thing.
+    readonly property real ctlGrow: Math.max(1, (Cfg.fontSize + 1) / 17)
+    // A dialog's text column: `w` at the usual size, grown with the text, kept inside the window.
+    function dialogW(w: real) -> real { return Math.max(200, Math.min(w * sw.ctlGrow, sw.width - 80)) }
+    readonly property real textGrow: Math.max(1, (Cfg.fontSize - 1) / 15)
+    // A command's row: Remove, Duplicate, Edit from the right, the hotkey left of them.
+    readonly property real cmdRemoveW: Math.ceil(88 * sw.ctlGrow)
+    readonly property real cmdDupW: Math.ceil(104 * sw.ctlGrow)
+    readonly property real cmdEditW: Math.ceil(76 * sw.ctlGrow)
+    readonly property real cmdRemoveX: sw.rowW - 10 - sw.cmdRemoveW
+    readonly property real cmdDupX: sw.cmdRemoveX - 6 - sw.cmdDupW
+    readonly property real cmdEditX: sw.cmdDupX - 6 - sw.cmdEditW
+    readonly property real cmdKeyW: Math.ceil(140 * sw.textGrow)
+    readonly property real cmdKeyX: sw.cmdEditX - 10 - sw.cmdKeyW
+    readonly property bool cmdNarrow: sw.cmdKeyX < 200
+    readonly property real cmdTextW: Math.max(60, sw.cmdNarrow ? sw.cmdEditX - 20 : sw.cmdKeyX - 20)
+    // The Keys page the same way: too narrow for a name beside the two key
+    // boxes (at least 300 left of them), the boxes go under it.
+    readonly property real keyBoxW: Math.ceil(150 * sw.textGrow)
+    readonly property real keyBoxH: Cfg.fontSize + 14
+    readonly property real keyResetW: Math.ceil(94 * sw.ctlGrow)
+    readonly property real keyResetX: sw.rowW - 10 - sw.keyResetW
+    readonly property real key2X: sw.keyResetX - 16 - sw.keyBoxW
+    readonly property real key1X: sw.key2X - 10 - sw.keyBoxW
+    readonly property bool keysNarrow: sw.key1X < 320
+    readonly property real keyLabelW: sw.keysNarrow ? sw.rowW - 20 : sw.key1X - 20
+    // Narrow, and the two boxes and Reset not on one line either: Reset under them.
+    readonly property bool keyResetBelow: sw.keysNarrow && 10 + sw.keyBoxW * 2 + 6 > sw.keyResetX
+    // A row's second line under its first (fontSize + 1), a text's height
+    // down: at fontSize steps the two overlapped from about 25 px. (At the
+    // usual 16 px: where they were.) A setting's hint, a section's text, a
+    // command's program.
+    readonly property real firstH: Math.ceil((Cfg.fontSize + 1) * 1.34)
+    readonly property real hintY: Math.max(Cfg.fontSize + 20, 12 + sw.firstH)
+    readonly property real sectionY: Math.max(Cfg.fontSize + 26, 19 + sw.firstH)
+    readonly property real cmdY: Math.max(Cfg.fontSize + 18, 10 + sw.firstH)
+    readonly property real smallH: Math.ceil((Cfg.fontSize - 2) * 1.34)
+
+    title: dTr("Filo settings")
+    width: 880
+    height: 640
+    independent: true
+    rememberAs: "settings"
+
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.window
+    }
+
+    HorizontalLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        // ---- the categories -----------------------------------------------------
+        Rectangle {
+            width: sw.catW
+            height: fill
+            color: Theme.layerFill
+
+            VerticalLayout {
+                anchors.fill: parent
+                padding: 10
+                spacing: 2
+
+                TextField {
+                    id: find
+                    width: fill
+                    placeholderText: dTr("Search settings")
+                    onTextChanged: { Cfg.search(find.text) }
+                }
+                Item { width: 1; height: 8 }
+
+                // The categories scroll when the column is too short for them: 13
+                // rows of the text size's height overflowed a 640 dp window from
+                // about text 18 (About, Reset and the path below its edge).
+                Flickable {
+                    id: catScroll
+                    width: fill
+                    stretch: 1
+                    clip: true
+                    flickableDirection: Flickable.VerticalFlick
+                    contentHeight: catColumn.height
+                    ScrollBar.vertical: ScrollBar { dil_linger: Cfg.scrollbarMs }
+                Column {
+                    id: catColumn
+                    width: catScroll.width
+                    spacing: 2
+                Repeater {
+                    model: sw.cats
+                    // Everything in a row is placed from the list's width, not the row's:
+                    // a new row is laid out once before its own width has arrived, and what
+                    // hung on its right edge drew at the left for a frame.
+                    delegate: Rectangle {
+                        width: catColumn.width
+                        height: Cfg.fontSize + 19
+                        radius: 4
+                        color: sw.category == modelData && find.text == "" ? Theme.primaryContainer
+                             : catArea.containsMouse ? Theme.subtleFillSecondary : "transparent"
+                        Text {
+                            x: 10
+                            width: parent.width - 16
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData
+                            elide: Text.ElideRight
+                            font.pixelSize: Cfg.fontSize
+                            color: Theme.textPrimary
+                        }
+                        MouseArea {
+                            id: catArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: { sw.pickCategory(modelData) }
+                        }
+                    }
+                }
+                }
+                }
+
+                Text {
+                    width: fill
+                    text: Cfg.folder()
+                    wrapMode: Text.WrapAnywhere
+                    font.pixelSize: Cfg.fontSize - 4
+                    color: Theme.textTertiary
+                }
+            }
+        }
+
+        Rectangle { width: 1; height: fill; color: Theme.dividerStroke }
+
+        // ---- the settings ---------------------------------------------------------
+        Item {
+            stretch: 1
+            height: fill
+
+            Text {
+                visible: sw.rows.count == 0 && !sw.onCommands && !sw.onKeys && !sw.onAbout && !sw.onMenus && !sw.onReset
+                anchors.centerIn: parent
+                text: dTr("No setting matches")
+                font.pixelSize: Cfg.fontSize
+                color: Theme.textTertiary
+            }
+
+            ListView {
+                id: list
+                visible: !sw.onCommands && !sw.onKeys && !sw.onAbout && !sw.onMenus && !sw.onReset
+                anchors.fill: parent
+                anchors.margins: 8
+                clip: true
+                model: sw.rows
+                ScrollBar.vertical: ScrollBar { dil_linger: Cfg.scrollbarMs }
+
+                // With the focus (after a pick in a box), the keys scroll the page.
+                Keys.onPressed: {
+                    let most: real = Math.max(0, list.contentHeight - list.height)
+                    let y: real = list.contentY
+                    let used: bool = true
+                    if key == Dil.Key_Down {
+                        y = y + 48
+                    } else if key == Dil.Key_Up {
+                        y = y - 48
+                    } else if key == Dil.Key_PageDown {
+                        y = y + list.height * 0.9
+                    } else if key == Dil.Key_PageUp {
+                        y = y - list.height * 0.9
+                    } else if key == Dil.Key_Home {
+                        y = 0
+                    } else if key == Dil.Key_End {
+                        y = most
+                    } else {
+                        used = false
+                    }
+                    if used { list.contentY = Math.max(0, Math.min(most, y)) }
+                    accepted = used
+                }
+
+                delegate: Rectangle {
+                    id: srow
+                    width: sw.rowW
+                    // As tall as the hint needs: it was cut at two lines, and at
+                    // the window's first width 30 of the hints said less than half.
+                    height: Math.max(Cfg.fontSize * 2 + 44, sw.hintY + hintText.implicitHeight + 14)
+                    color: "transparent"
+
+                    // The setting an edit began on. A box's value is taken when it
+                    // loses the focus, by which time this row may show another
+                    // setting (the list changed under it): what was typed then
+                    // goes nowhere rather than into that other setting.
+                    property string editKey: ""
+                    // The setting whose list was opened: its pick goes only to it.
+                    property string pickKey: ""
+                    property string key: model.key
+                    onKeyChanged: {
+                        if !spin.visualFocus && !field.activeFocus { srow.editKey = "" }
+                        if !choice.opened { srow.pickKey = "" }
+                        srow.takeText()   // (the row may be another setting's now)
+                    }
+                    function mine() -> bool {
+                        return srow.editKey == "" || srow.editKey == model.key
+                    }
+                    // A control the user changed has written its own value, and a
+                    // value written replaces its `checked:` / `currentIndex:` /
+                    // `value:` binding: it no longer followed the setting when it
+                    // changed elsewhere (Reset every setting, Ctrl+H, a hand edit).
+                    // The setting's value is written into it again each time it changes.
+                    readonly property bool modelOn: model.on
+                    readonly property int  modelNum: model.num
+                    readonly property bool tenths: model.tenths
+                    onModelOnChanged: { if onSwitch.checked != model.on { onSwitch.checked = model.on } }
+                    onModelNumChanged: {
+                        if choice.currentIndex != model.num { choice.currentIndex = model.num }
+                        if !spin.visualFocus && spin.value != model.num { spin.value = model.num }
+                    }
+                    // The same for a text setting's field and a colour's button: a
+                    // field typed into kept its own text (a reset left it showing the
+                    // old one, and leaving the field wrote that back as the setting),
+                    // and a colour picked stayed on the button after Auto or a reset.
+                    readonly property string modelText: model.text
+                    onModelTextChanged: { srow.takeText() }
+                    function takeText() {
+                        if !field.activeFocus && field.text != model.text { field.text = model.text }
+                        pal.hasSelection = model.text != "" || model.themeFirst
+                        pal.selectedColor = model.text == "" && model.themeFirst ? Theme.window : Dil.color(model.text)
+                        pal.customColor = model.text != "" && pal.shown.indexOf(Dil.color(model.text)) < 0 ? Dil.color(model.text) : "#00000000"
+                    }
+
+                    Rectangle {
+                        y: parent.height - 1
+                        width: sw.rowW
+                        height: 1
+                        color: Theme.dividerStroke
+                    }
+                    Text {
+                        x: model.sub ? 34 : 10
+                        y: 10
+                        width: sw.ctlBoxX - (model.sub ? 34 : 10) - (model.autoable ? sw.ctlAutoW + 10 : 0)
+                        text: model.label
+                        elide: Text.ElideRight
+                        font.pixelSize: Cfg.fontSize + 1
+                        color: Theme.textPrimary
+                    }
+                    Text {
+                        id: hintText
+                        x: model.sub ? 34 : 10
+                        y: sw.hintY
+                        width: sw.ctlBoxX - (model.sub ? 34 : 10) - (model.autoable ? sw.ctlAutoW + 10 : 0)
+                        text: model.hint
+                        wrapMode: Text.WordWrap
+                        font.pixelSize: Cfg.fontSize - 2
+                        color: Theme.textSecondary
+                    }
+
+                    // The row's control, in a box of its own at the right: a fixed width,
+                    // so what is in it is placed right from the first frame.
+                    Item {
+                        x: sw.ctlBoxX
+                        width: sw.ctlBoxW
+                        height: parent.height
+
+                        Switch {
+                            id: onSwitch
+                            visible: model.kind == 1
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            checked: model.on
+                            onToggled: { if model.kind == 1 { Cfg.setBoolFrom(model.key, checked, "settings: switch") } }
+                        }
+                        SpinBox {
+                            id: spin
+                            visible: model.kind == 2
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: sw.ctlSpinW
+                            from: model.min
+                            to: model.max
+                            value: model.num
+                            editable: true
+                            // A one-decimal setting (the text size): the value in
+                            // tenths, a click 0.1, shown and typed as "16.5".
+                            textFromValue: function(value, locale) { return srow.tenths ? Cfg.tenthsText(value) : "{value}" }
+                            valueFromText: function(text, locale) { return srow.tenths ? Cfg.parseTenths(text) : spin.dil_parse(text) }
+                            dil_validatorBottom: srow.tenths ? model.min / 10 : model.min
+                            dil_validatorTop: srow.tenths ? model.max / 10 : model.max
+                            dil_validatorDecimals: srow.tenths ? 1 : 0
+                            onVisualFocusChanged: { if spin.visualFocus { srow.editKey = model.key } }
+                            onValueModified: { if model.kind == 2 && srow.mine() { Cfg.setIntFrom(model.key, value, "settings: number box") } }
+                            // Return takes what was typed (the box's field) and gives the
+                            // keys back to the page: a box that kept them took the arrows
+                            // meant for scrolling and stepped the text size.
+                            Keys.onReturnPressed: { list.forceActiveFocus() }
+                            Keys.onEnterPressed: { list.forceActiveFocus() }
+                        }
+                        // After a pick, or the list closed without one, the keys go
+                        // back to the page: a box that kept the focus took Home, End,
+                        // the arrows and letters while scrolled out of sight, and
+                        // saved what they picked (the accent went to "As Windows").
+                        // Tab still reaches it, for picking with the keys.
+                        ComboBox {
+                            id: choice
+                            visible: model.kind == 3
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: sw.ctlWideW
+                            model: model.choices
+                            currentIndex: model.num
+                            // Only the open list picks: closed, Home, End, the arrows
+                            // and letters go to the page (the accent went to "As
+                            // Windows" from a box that had the keyboard). Space,
+                            // Return and Alt+Down open it.
+                            dil_closedKeysPick: false
+                            // `activated` comes a pass after the pick: only for the
+                            // setting whose list was opened, never one this row has
+                            // come to show since.
+                            onActivated: (index) => {
+                                if model.kind == 3 && srow.pickKey != "" && srow.pickKey == model.key {
+                                    Cfg.setIntFrom(model.key, index, "settings: list pick")
+                                }
+                                srow.pickKey = ""
+                            }
+                            onOpenedChanged: {
+                                if opened { srow.pickKey = model.key } else { list.forceActiveFocus() }
+                            }
+                        }
+                        // A text picked rather than typed (the custom start folder,
+                        // another font): its field, and Browse... after it.
+                        TextField {
+                            id: field
+                            visible: model.kind == 4 && model.palette == ""
+                            x: parent.width - sw.ctlWideW
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: sw.ctlWideW - (model.browse != 0 ? sw.ctlBrowseW + 8 : 0)
+                            text: model.text
+                            onActiveFocusChanged: { if field.activeFocus { srow.editKey = model.key } }
+                            onEditingFinished: { if model.kind == 4 && model.palette == "" && srow.mine() { Cfg.setTextFrom(model.key, text, "settings: text field") } }
+                        }
+                        // What it picks is written into the setting (src/commands.cpp),
+                        // and the field shows it from there (takeText). The field's
+                        // focus goes first (a Button takes none when clicked): a
+                        // focused field kept its old text over the pick, and wrote
+                        // it back -- the pick undone -- when it lost the focus later.
+                        Button {
+                            visible: model.kind == 4 && model.palette == "" && model.browse != 0
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: sw.ctlBrowseW
+                            text: dTr("Browse...")
+                            onClicked: {
+                                if model.browse != 0 {
+                                    let current = field.text
+                                    if field.activeFocus { list.forceActiveFocus() }
+                                    Cfg.browse(model.key, model.browse, current)
+                                }
+                            }
+                        }
+                        // A colour: a button with the colour (or "Auto" while it is
+                        // automatic) whose menu holds the row's own colours (the zebra
+                        // rows' transparent and white), the preset's swatches and the
+                        // "+" (any colour, from a ColorDialog). A saved colour that is
+                        // none of them shows in the "+" swatch, ticked; an empty one
+                        // (automatic) ticks none -- transparent, saved as #00000000, is
+                        // a colour of its own. Closed, the keys go back to the page, as
+                        // a ComboBox's do (above).
+                        ColorPickerPalette {
+                            id: pal
+                            visible: model.kind == 4 && model.palette != ""
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            preset: model.palette != "" ? model.palette : "good"
+                            colors: sw.colours(model.paletteColors)
+                            leadingColors: sw.themeLead(model.themeFirst).concat(sw.colours(model.paletteLead))
+                            placeholderText: dTr("Auto")
+                            onOpenedChanged: { if !opened { list.forceActiveFocus() } }
+                            allowCustom: true
+                            // With the theme's swatch first, empty is that one, ticked.
+                            hasSelection: model.text != "" || model.themeFirst
+                            selectedColor: model.text == "" && model.themeFirst ? Theme.window : Dil.color(model.text)
+                            customColor: model.text != "" && pal.shown.indexOf(Dil.color(model.text)) < 0 ? Dil.color(model.text) : "#00000000"
+                            onEdited: { if model.kind == 4 && model.palette != "" { sw.pickColour(model.key, pal.selectedColor, model.themeFirst) } }
+                        }
+                        // A search's find on the Keys or Commands page: that page.
+                        Button {
+                            visible: model.kind == 5
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: sw.ctlAutoW
+                            flat: true
+                            text: dTr("Show")
+                            onClicked: { if model.kind == 5 { sw.pickCategory(model.text) } }
+                        }
+                    }
+                    // A colour that may be automatic: back to that.
+                    Button {
+                        visible: model.autoable
+                        x: sw.ctlBoxX - 10 - sw.ctlAutoW
+                        width: sw.ctlAutoW
+                        anchors.verticalCenter: parent.verticalCenter
+                        flat: true
+                        text: dTr("Auto")
+                        enabled: model.text != ""
+                        onClicked: { Cfg.setTextFrom(model.key, "", "settings: Auto") }
+                    }
+                }
+            }
+
+            // ---- the Reset page ---------------------------------------------------
+            // What resetting does, and its button: on a page of its own, where it
+            // cannot be read as resetting only the page in view. resetAsk asks
+            // whether the toolbar and the menus go back too.
+            Column {
+                visible: sw.onReset
+                x: 18
+                y: 18
+                width: parent.width - 36
+                spacing: 14
+
+                Text {
+                    text: dTr("Reset")
+                    font.pixelSize: Cfg.fontSize + 8
+                    font.weight: Font.DemiBold
+                    color: Theme.textPrimary
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: dTr("Every setting, on every page, goes back to what Filo starts with. You choose next whether the toolbar's buttons and the context menus (the Menus page) go back too, or keep the arrangement you gave them. Your commands and keys stay as they are.")
+                    font.pixelSize: Cfg.fontSize
+                    color: Theme.textSecondary
+                }
+                Button {
+                    text: dTr("Reset every setting...")
+                    onClicked: { resetAsk.open() }
+                }
+            }
+
+            // ---- the About page ---------------------------------------------------
+            // Rows from src/about.cpp: the title, section headings, facts (an Open
+            // button shows a fact's folder in a Filo window) and licences. Placed
+            // from sw.rowW and fixed numbers (see rowW above).
+            ListView {
+                visible: sw.onAbout
+                anchors.fill: parent
+                anchors.margins: 8
+                clip: true
+                model: sw.aboutRows
+                ScrollBar.vertical: ScrollBar { dil_linger: Cfg.scrollbarMs }
+
+                delegate: Item {
+                    width: sw.rowW
+                    height: model.kind == 0 ? Cfg.fontSize * 4 + 44
+                          : model.kind == 1 ? (model.text != "" ? Math.max(Cfg.fontSize * 2 + 38, sw.sectionY + sw.smallH + 9) : Math.max(Cfg.fontSize + 32, 18 + sw.firstH + 7))
+                          : model.kind == 2 ? Cfg.fontSize + 22
+                          : licenceBody.implicitHeight + Cfg.fontSize + 36
+
+                    // The title: Filo, its version and when it was built.
+                    Text {
+                        visible: model.kind == 0
+                        x: 10
+                        y: 12
+                        text: model.label
+                        font.pixelSize: Cfg.fontSize + 12
+                        font.bold: true
+                        color: Theme.textPrimary
+                    }
+                    Text {
+                        visible: model.kind == 0
+                        x: 10
+                        y: Cfg.fontSize * 2 + 20
+                        width: sw.rowW - 20
+                        text: model.text
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
+                        font.pixelSize: Cfg.fontSize - 1
+                        color: Theme.textSecondary
+                    }
+
+                    // A section's heading, with a line above it.
+                    Rectangle {
+                        visible: model.kind == 1
+                        y: 6
+                        width: sw.rowW
+                        height: 1
+                        color: Theme.dividerStroke
+                    }
+                    Text {
+                        visible: model.kind == 1
+                        x: 10
+                        y: 18
+                        text: model.label
+                        font.pixelSize: Cfg.fontSize + 1
+                        font.bold: true
+                        color: Theme.textPrimary
+                    }
+                    Text {
+                        visible: model.kind == 1 && model.text != ""
+                        x: 10
+                        y: sw.sectionY
+                        width: sw.rowW - 20
+                        text: model.text
+                        elide: Text.ElideRight
+                        font.pixelSize: Cfg.fontSize - 2
+                        color: Theme.textSecondary
+                    }
+
+                    // A fact: its name, its value, and Open when it names a folder.
+                    Text {
+                        visible: model.kind == 2
+                        x: 10
+                        width: sw.aboutLabelW
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: model.label
+                        elide: Text.ElideRight
+                        font.pixelSize: Cfg.fontSize - 1
+                        color: Theme.textSecondary
+                    }
+                    Text {
+                        visible: model.kind == 2
+                        x: sw.aboutLabelW + 20
+                        width: sw.rowW - sw.aboutLabelW - 20 - (model.path != "" ? sw.aboutOpenW + 20 : 10)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: model.text
+                        elide: Text.ElideMiddle
+                        font.pixelSize: Cfg.fontSize - 1
+                        color: Theme.textPrimary
+                    }
+                    Button {
+                        visible: model.kind == 2 && model.path != ""
+                        x: sw.rowW - 10 - sw.aboutOpenW
+                        width: sw.aboutOpenW
+                        anchors.verticalCenter: parent.verticalCenter
+                        flat: true
+                        text: dTr("Open")
+                        onClicked: { Fx.requestWindow(model.path) }
+                    }
+
+                    // A licence: what it covers, then its text.
+                    Text {
+                        visible: model.kind == 3
+                        x: 10
+                        y: 10
+                        width: sw.rowW - 20
+                        text: model.label
+                        elide: Text.ElideRight
+                        font.pixelSize: Cfg.fontSize - 1
+                        font.bold: true
+                        color: Theme.textPrimary
+                    }
+                    Text {
+                        id: licenceBody
+                        visible: model.kind == 3
+                        x: 10
+                        y: Cfg.fontSize + 18
+                        width: sw.rowW - 20
+                        text: model.kind == 3 ? model.text : ""
+                        wrapMode: Text.WordWrap
+                        font.pixelSize: Cfg.fontSize - 4
+                        color: Theme.textSecondary
+                    }
+                }
+            }
+
+            // ---- the Keys page ----------------------------------------------------
+            // Every built-in action: its main and its alternative key, each set by
+            // clicking its box and pressing the keys (x clears it), and Reset.
+            Item {
+                visible: sw.onKeys
+                anchors.fill: parent
+                anchors.margins: 8
+
+                Text {
+                    x: 10
+                    y: 12
+                    width: resetEveryKey.x - 20
+                    text: dTr("Click a box, then press the keys. Escape leaves a box as it was.")
+                    elide: Text.ElideRight
+                    font.pixelSize: Cfg.fontSize - 2
+                    color: Theme.textTertiary
+                }
+                Button {
+                    id: resetEveryKey
+                    width: Math.ceil(170 * sw.ctlGrow)
+                    x: sw.rowW - 10 - resetEveryKey.width
+                    y: 4
+                    flat: true
+                    text: dTr("Reset every key")
+                    onClicked: { resetKeysAsk.open() }
+                }
+
+                ListView {
+                    anchors.fill: parent
+                    // Under the button however tall the text makes it (it was 50 always).
+                    anchors.topMargin: Math.max(50, resetEveryKey.y + resetEveryKey.height + 6)
+                    clip: true
+                    model: sw.keyRows
+                    ScrollBar.vertical: ScrollBar { dil_linger: Cfg.scrollbarMs }
+
+                    // Narrow (sw.keysNarrow) the two key boxes and Reset go
+                    // under the action's name: beside it, from rowW - 430, the
+                    // name was rowW - 450 wide -- nothing, and overlapped by the
+                    // first box, under about 900 dp.
+                    delegate: Rectangle {
+                        width: sw.rowW
+                        // The red clash line's own height counted (it ran past
+                        // the row from about text size 25 up).
+                        readonly property bool  hasClash: model.clash != ""
+                        readonly property real  clashY: Cfg.fontSize + 12
+                        readonly property real  textBottom: hasClash ? clashY + (Cfg.fontSize - 3) * 1.3 + 4 : Cfg.fontSize * 1.3 + 10
+                        readonly property real  boxY: sw.keysNarrow ? textBottom + 4 : 4
+                        readonly property real  resetY: sw.keyResetBelow ? boxY + sw.keyBoxH + 6 : boxY - 2
+                        height: sw.keyResetBelow ? resetY + keyReset.height + 6
+                              : sw.keysNarrow ? boxY + sw.keyBoxH + 8
+                                              : Math.max(Cfg.fontSize + 26, textBottom + 6)
+                        color: "transparent"
+
+                        Rectangle { y: parent.height - 1; width: sw.rowW; height: 1; color: Theme.dividerStroke }
+                        Text {
+                            x: 10
+                            y: 8
+                            width: sw.keyLabelW
+                            text: model.label
+                            elide: Text.ElideRight
+                            font.pixelSize: Cfg.fontSize
+                            color: Theme.textPrimary
+                        }
+                        Text {
+                            visible: hasClash
+                            x: 10
+                            y: clashY
+                            width: sw.keyLabelW
+                            text: model.clash
+                            elide: Text.ElideRight
+                            font.pixelSize: Cfg.fontSize - 3
+                            color: Theme.error
+                        }
+
+                        // The main key (slot 0) and the alternative (slot 1).
+                        KeyBox {
+                            x: sw.keysNarrow ? 10 : sw.key1X
+                            y: boxY
+                            width: sw.keyBoxW
+                            keyText: model.main
+                            onCaptured: (key, mods) => { sw.captured(model.id, 0, key, mods) }
+                            onCleared: { KeyMap.clear(model.id, 0) }
+                        }
+                        KeyBox {
+                            x: sw.keysNarrow ? 16 + sw.keyBoxW : sw.key2X
+                            y: boxY
+                            width: sw.keyBoxW
+                            keyText: model.alt
+                            onCaptured: (key, mods) => { sw.captured(model.id, 1, key, mods) }
+                            onCleared: { KeyMap.clear(model.id, 1) }
+                        }
+                        Button {
+                            id: keyReset
+                            x: sw.keyResetBelow ? 10 : sw.keyResetX
+                            y: resetY
+                            width: sw.keyResetW
+                            flat: true
+                            text: dTr("Reset")
+                            enabled: !model.isDefault
+                            onClicked: { KeyMap.reset(model.id) }
+                        }
+                    }
+                }
+            }
+
+            // ---- the Commands page ------------------------------------------------
+            // The user's commands, a row each: its name, what it runs, its hotkey, and
+            // Edit, Duplicate, Remove. A command is edited in the editor below and
+            // written when that is saved. Everything in a row is placed from sw.rowW
+            // and fixed numbers (see rowW above).
+            Item {
+                visible: sw.onCommands
+                anchors.fill: parent
+                anchors.margins: 8
+
+                Button {
+                    id: addCommand
+                    x: 10
+                    y: 4
+                    text: dTr("Add a command")
+                    highlighted: true
+                    onClicked: { sw.openEditor(-1, "", "", "", "", "", 0, 0, false, false, false, false, 0, false) }
+                }
+                Text {
+                    visible: sw.commands.count == 0
+                    x: 10
+                    y: Math.max(70, addCommand.y + addCommand.height + 20)
+                    width: sw.rowW - 20
+                    wrapMode: Text.WordWrap
+                    text: dTr("A command starts a program with the selected items, by a hotkey. There are none yet.")
+                    font.pixelSize: Cfg.fontSize - 1
+                    color: Theme.textTertiary
+                }
+
+                ListView {
+                    id: commandList
+                    anchors.fill: parent
+                    // Under the button however tall the text makes it (it was 58 always).
+                    anchors.topMargin: Math.max(58, addCommand.y + addCommand.height + 8)
+                    clip: true
+                    model: sw.commands
+                    ScrollBar.vertical: ScrollBar { dil_linger: Cfg.scrollbarMs }
+
+                    delegate: Rectangle {
+                        width: sw.rowW
+                        height: Math.max(Cfg.fontSize * 2 + 34, sw.cmdY + sw.smallH + 9)
+                        color: "transparent"
+
+                        Rectangle { y: parent.height - 1; width: sw.rowW; height: 1; color: Theme.dividerStroke }
+                        Text {
+                            x: 10
+                            y: 8
+                            width: sw.cmdTextW
+                            text: sw.cmdNarrow && model.hotkey != "" ? model.name + "  (" + model.hotkey + ")" : model.name
+                            elide: Text.ElideRight
+                            font.pixelSize: Cfg.fontSize + 1
+                            color: Theme.textPrimary
+                        }
+                        Text {
+                            x: 10
+                            y: sw.cmdY
+                            width: sw.cmdTextW
+                            text: model.clash != "" ? model.clash
+                                : model.parameters == "" ? model.program : model.program + "  " + model.parameters
+                            elide: Text.ElideRight
+                            font.pixelSize: Cfg.fontSize - 2
+                            color: model.clash != "" ? Theme.error : Theme.textSecondary
+                        }
+                        Text {
+                            visible: !sw.cmdNarrow
+                            x: sw.cmdKeyX
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: sw.cmdKeyW
+                            horizontalAlignment: Text.AlignRight
+                            text: model.hotkey
+                            elide: Text.ElideRight
+                            font.pixelSize: Cfg.fontSize - 1
+                            color: model.clash != "" ? Theme.error : Theme.textPrimary
+                        }
+                        Button {
+                            x: sw.cmdEditX
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: sw.cmdEditW
+                            text: dTr("Edit")
+                            onClicked: {
+                                sw.openEditor(index, model.name, model.program, model.start, model.parameters, model.extensions,
+                                              model.key, model.mods, model.each, model.menu, model.toolbar, model.over, model.applies,
+                                              model.bin)
+                            }
+                        }
+                        Button {
+                            x: sw.cmdDupX
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: sw.cmdDupW
+                            flat: true
+                            text: dTr("Duplicate")
+                            onClicked: { Cmd.duplicate(index) }
+                        }
+                        Button {
+                            x: sw.cmdRemoveX
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: sw.cmdRemoveW
+                            flat: true
+                            text: dTr("Remove")
+                            onClicked: {
+                                sw.removeIndex = index
+                                sw.removeName = model.name
+                                removeAsk.open()
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- the Menus page ---------------------------------------------------
+            // The two context menus, one at a time: the items menu (a right click
+            // on an item) and the folder menu (on the list's empty space). A row
+            // an entry, in the menu's order: drag it by its handle or move it with
+            // the arrows, x takes it out, Add puts one after the row picked. Each
+            // change is saved at once and every window's menus follow. Placed from
+            // sw.rowW and the numbers above (see rowW).
+            Item {
+                visible: sw.onMenus
+                anchors.fill: parent
+                anchors.margins: 8
+
+                Button {
+                    id: pickItems
+                    x: 10
+                    y: 4
+                    width: Math.ceil(124 * sw.ctlGrow)
+                    text: dTr("Items menu")
+                    flat: sw.menuWhich != 0
+                    highlighted: sw.menuWhich == 0
+                    onClicked: { sw.pickMenu(0) }
+                }
+                Button {
+                    id: pickFolder
+                    x: pickItems.x + pickItems.width + 6
+                    y: 4
+                    width: Math.ceil(124 * sw.ctlGrow)
+                    text: dTr("Folder menu")
+                    flat: sw.menuWhich != 1
+                    highlighted: sw.menuWhich == 1
+                    onClicked: { sw.pickMenu(1) }
+                }
+                Button {
+                    id: menuReset
+                    width: Math.ceil(150 * sw.ctlGrow)
+                    x: sw.rowW - 10 - menuReset.width
+                    y: 4
+                    flat: true
+                    text: dTr("Reset to default")
+                    onClicked: { resetMenuAsk.open() }
+                }
+                Button {
+                    id: menuAdd
+                    width: Math.ceil(90 * sw.ctlGrow)
+                    // Beside Reset; in a narrow window under the two menus' buttons.
+                    readonly property bool below: pickFolder.x + pickFolder.width + 16 > menuReset.x - 6 - menuAdd.width
+                    x: menuAdd.below ? 10 : menuReset.x - 6 - menuAdd.width
+                    y: menuAdd.below ? pickItems.y + pickItems.height + 6 : 4
+                    text: dTr("Add") + "  ▾"
+                    onClicked: { sw.openAddMenu() }
+
+                    // Everything the menu does not have yet (a separator always),
+                    // then the user's commands switched on for the menus.
+                    Menu {
+                        id: addMenu
+                        menuWidth: Math.ceil(340 * sw.ctlGrow)
+                        Menu {
+                            title: dTr("Your commands")
+                            visible: sw.menuAddCmds.length > 0
+                            Instantiator {
+                                model: sw.menuAddCmds
+                                delegate: MenuItem {
+                                    text: index < sw.menuAddCmdLabels.length ? sw.menuAddCmdLabels[index] : modelData
+                                    onTriggered: { sw.addMenuEntry(modelData) }
+                                }
+                            }
+                        }
+                        MenuSeparator { visible: sw.menuAddCmds.length > 0; height: visible ? implicitHeight : 0 }
+                        Instantiator {
+                            model: sw.menuAddKeys
+                            delegate: MenuItem {
+                                text: index < sw.menuAddLabels.length ? sw.menuAddLabels[index] : modelData
+                                onTriggered: { sw.addMenuEntry(modelData) }
+                            }
+                        }
+                    }
+                }
+                Text {
+                    id: menusHint
+                    x: 10
+                    y: Math.max(pickItems.y + pickItems.height, menuAdd.y + menuAdd.height) + 8
+                    width: sw.rowW - 20
+                    wrapMode: Text.WordWrap
+                    text: (sw.menuWhich == 0 ? dTr("What a right click on an item shows.")
+                                             : dTr("What a right click on the list's empty space shows."))
+                          + " " + dTr("Drag a row by its handle, or move it with the arrows. An entry shows only where it can be used; a separator only between two entries shown.")
+                    font.pixelSize: Cfg.fontSize - 2
+                    color: Theme.textTertiary
+                }
+                Text {
+                    visible: sw.menuRows.count == 0
+                    x: 10
+                    y: menusHint.y + menusHint.height + 20
+                    width: sw.rowW - 20
+                    wrapMode: Text.WordWrap
+                    text: dTr("The menu is empty: a right click shows nothing of Filo's. Add puts entries back, Reset to default all of them.")
+                    font.pixelSize: Cfg.fontSize - 1
+                    color: Theme.textTertiary
+                }
+
+                ListView {
+                    id: menuList
+                    anchors.fill: parent
+                    anchors.topMargin: menusHint.y + menusHint.height + 8
+                    clip: true
+                    model: sw.menuRows
+                    ScrollBar.vertical: ScrollBar { dil_linger: Cfg.scrollbarMs }
+
+                    // Up and Down pick the row above or below; with Ctrl they move it.
+                    Keys.onPressed: {
+                        let n = sw.menuRows.count
+                        let used: bool = true
+                        if (key == Dil.Key_Up || key == Dil.Key_Down) && modifiers == Dil.ControlModifier {
+                            if sw.menuSel >= 0 { sw.moveMenuRow(sw.menuSel, key == Dil.Key_Up ? sw.menuSel - 1 : sw.menuSel + 1) }
+                        } else if key == Dil.Key_Up && modifiers == Dil.NoModifier {
+                            sw.menuSel = Math.max(0, sw.menuSel - 1)
+                            sw.showMenuRow(sw.menuSel)
+                        } else if key == Dil.Key_Down && modifiers == Dil.NoModifier {
+                            sw.menuSel = Math.min(n - 1, sw.menuSel + 1)
+                            sw.showMenuRow(sw.menuSel)
+                        } else if key == Dil.Key_Delete && modifiers == Dil.NoModifier {
+                            if sw.menuSel >= 0 { sw.removeMenuRow(sw.menuSel) }
+                        } else {
+                            used = false
+                        }
+                        accepted = used
+                    }
+
+                    delegate: Rectangle {
+                        id: menuRowBox
+                        width: sw.rowW
+                        height: sw.menuRowH
+                        radius: 4
+                        opacity: sw.menuDrag == index ? 0.45 : 1
+                        color: sw.menuSel == index ? Theme.primaryContainer
+                             : menuRowArea.containsMouse ? Theme.subtleFillSecondary : "transparent"
+
+                        MouseArea {
+                            id: menuRowArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: {
+                                sw.menuSel = index
+                                menuList.forceActiveFocus()
+                            }
+                        }
+                        // The handle (the strip over it, menuGrip, takes the drag).
+                        Text {
+                            x: 8
+                            width: sw.menuHandleW
+                            anchors.verticalCenter: parent.verticalCenter
+                            horizontalAlignment: Text.AlignHCenter
+                            text: ""
+                            font.family: "SegoeIcons"
+                            font.pixelSize: Math.max(12, Math.round(Cfg.fontSize * 0.85))
+                            color: Theme.textTertiary
+                        }
+                        // A separator: a line before its name.
+                        Rectangle {
+                            visible: model.kind == 1
+                            x: sw.menuTextX
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.min(80, sw.menuTextW / 3)
+                            height: 1
+                            color: Theme.controlStroke
+                        }
+                        // The name, and where it shows at the right of the text column.
+                        // The name first, whole (up to 55 % of the column); the note in
+                        // what is left, cut short when it must. (The note as wide as it
+                        // was took the room first: "More commands ›" came out "More comma..."
+                        // at the usual size, and in a narrow window the note ran left
+                        // over the handle with the name squeezed to 20 px.)
+                        readonly property real nameRoom: sw.menuTextX + sw.menuTextW - menuEntryName.x
+                        readonly property real noteW: model.note == "" ? 0
+                            : Math.min(menuEntryNote.implicitWidth,
+                                       Math.max(0, nameRoom - Math.min(menuEntryName.implicitWidth, nameRoom * 0.55) - 12))
+                        Text {
+                            id: menuEntryNote
+                            visible: model.note != "" && menuRowBox.noteW >= 24
+                            x: sw.menuTextX + sw.menuTextW - menuRowBox.noteW
+                            width: menuRowBox.noteW
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: model.note
+                            elide: Text.ElideRight
+                            font.pixelSize: Cfg.fontSize - 3
+                            color: Theme.textTertiary
+                        }
+                        Text {
+                            id: menuEntryName
+                            x: model.kind == 1 ? sw.menuTextX + Math.min(80, sw.menuTextW / 3) + 10 : sw.menuTextX
+                            width: Math.max(20, menuRowBox.nameRoom - (menuEntryNote.visible ? menuRowBox.noteW + 12 : 0))
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: model.kind == 2 ? model.label + "  ›" : model.label
+                            elide: Text.ElideRight
+                            font.pixelSize: Cfg.fontSize
+                            color: model.kind == 1 ? Theme.textTertiary : Theme.textPrimary
+                        }
+                        MenuGlyph {
+                            x: sw.menuUpX
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: sw.menuBtnW
+                            glyph: ""
+                            tip: dTr("Move up")
+                            on: index > 0
+                            onTapped: { sw.moveMenuRow(index, index - 1) }
+                        }
+                        MenuGlyph {
+                            x: sw.menuDownX
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: sw.menuBtnW
+                            glyph: ""
+                            tip: dTr("Move down")
+                            on: index < sw.menuRows.count - 1
+                            onTapped: { sw.moveMenuRow(index, index + 1) }
+                        }
+                        MenuGlyph {
+                            x: sw.menuRemoveX
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: sw.menuBtnW
+                            glyph: ""
+                            tip: dTr("Take it out of the menu")
+                            onTapped: { sw.removeMenuRow(index) }
+                        }
+                    }
+                }
+                // The handles' strip, over the list: a row pressed there is held,
+                // and goes where it is let go (the drop line shows where). Not in
+                // the rows themselves: a row held and scrolled out of view would be
+                // made again, and its press lost.
+                MouseArea {
+                    id: menuGrip
+                    x: menuList.x
+                    y: menuList.y
+                    width: 8 + sw.menuHandleW + 4
+                    height: menuList.height
+                    preventStealing: true
+                    hoverEnabled: true
+                    cursorShape: Dil.SizeAllCursor
+                    onPressed: (mouse) => {
+                        let r = Math.floor((mouse.y + menuList.contentY) / sw.menuRowH)
+                        if r >= 0 && r < sw.menuRows.count {
+                            sw.menuSel = r
+                            sw.menuDrag = r
+                            sw.menuDragAt(mouse.y)
+                            menuList.forceActiveFocus()
+                        }
+                    }
+                    onPositionChanged: (mouse) => { if menuGrip.pressed && sw.menuDrag >= 0 { sw.menuDragAt(mouse.y) } }
+                    onReleased: { sw.menuDragEnd() }
+                    // The press taken away mid-drag: nothing moved, and the row
+                    // no longer held (it stayed faint, the edge scroll running).
+                    onCanceled: {
+                        sw.menuDrag = -1
+                        sw.menuDrop = -1
+                    }
+                }
+                Rectangle {
+                    visible: sw.menuDrag >= 0 && sw.menuDrop >= 0 && sw.menuDrop != sw.menuDrag
+                             && sw.menuLineY >= 0 && sw.menuLineY <= menuList.height
+                    x: menuList.x + 4
+                    y: menuList.y + sw.menuLineY - 1
+                    width: sw.rowW - 8
+                    height: 2
+                    color: Theme.accent
+                }
+            }
+        }
+    }
+
+    // ---- a command's editor -------------------------------------------------
+    // One for every command: opened on a command's values (or empty, for a new
+    // one), and only Save writes them -- nothing typed is lost to a field that
+    // had not yet given up the keys.
+    property int    edIndex: -1
+    property int    edKey: 0
+    property int    edMods: 0
+    // A key refused by the hotkey box (one that types a character): said under it.
+    property string edKeyNote: ""
+    // Each opening of the editor has its number: what Browse... picks goes only
+    // into the opening that asked (it went into whichever was open by then).
+    property int    edOpening: 0
+    property int    removeIndex: -1
+    property string removeName: ""
+
+    function openEditor(index: int, name: string, program: string, start: string, parameters: string, extensions: string,
+                        key: int, mods: int, each: bool, menu: bool, toolbar: bool, over: bool, applies: int, inBin: bool) {
+        sw.edOpening = sw.edOpening + 1
+        sw.edIndex = index
+        sw.edKey = key
+        sw.edMods = mods
+        sw.edKeyNote = ""
+        edBin.checked = inBin
+        edName.text = name
+        edProgram.text = program
+        edStart.text = start
+        edParameters.text = parameters
+        edExtensions.text = extensions
+        edEach.checked = each
+        edMenu.checked = menu
+        edToolbar.checked = toolbar
+        edOver.checked = over
+        edApplies.currentIndex = applies
+        editor.open()
+        edName.forceActiveFocus()
+    }
+
+    // What a Browse picked goes into the editor's field that asked: the
+    // program's (0) or Start in's (1).
+    readonly property int browsedTick: Cmd.browsedSerial
+    onBrowsedTickChanged: {
+        if editor.opened && Cmd.browsedFor == sw.edOpening {
+            if Cmd.browsedWhat == 1 { edStart.text = Cmd.browsed } else { edProgram.text = Cmd.browsed }
+        }
+    }
+
+    // The editor's rows: as tall as the text size makes a field (they were 44
+    // dp apart whatever the size, and overlapped from about 22 px up).
+    readonly property real edStep: Math.max(44, Cfg.fontSize * 2 + 14)
+
+    Dialog {
+        id: editor
+        modal: true
+        title: sw.edIndex < 0 ? dTr("New command") : dTr("Edit command")
+        // Save is grey until there is a program to run: a command without
+        // one was saved, never ran, and showed nowhere.
+        standardButtons: Dialog.Save | Dialog.Cancel
+        disabledButtons: edProgram.text == "" ? Dialog.Save : Dialog.NoButton
+        onAccepted: {
+            Cmd.save(sw.edIndex, edName.text, edProgram.text, edStart.text, edParameters.text, edExtensions.text,
+                     sw.edKey, sw.edMods, edEach.checked, edMenu.checked, edToolbar.checked, edOver.checked, edApplies.currentIndex,
+                     edBin.checked)
+        }
+
+        Item {
+            id: edBox
+            // Each row's top, from the text size (edStep): see sw.edStep.
+            readonly property real labelDy: Math.max(4, (Cfg.fontSize + 20 - (Cfg.fontSize - 1) * 1.3) / 2)
+            // As wide as the settings window lets it be, up to 680 (it was 680
+            // always: a narrow settings window cut Browse and the fields off).
+            // The labels' column: 120 at the usual size, as wide as "Parameters"
+            // above it (it ran into its field from about text size 22); the
+            // editor that much wider when the window has room.
+            readonly property real fx: Math.max(120, Math.ceil((Cfg.fontSize - 1) * 5.4) + 24)
+            readonly property real w: Math.max(460, Math.min(680 + edBox.fx - 120, sw.me.width - 80))
+            readonly property real fieldW: edBox.w - edBox.fx
+            readonly property real browseW: Math.ceil(110 * sw.ctlGrow)
+            // The hotkey box, Clear, and "Use it anyway" after them.
+            readonly property real keyW: Math.ceil(250 * sw.textGrow)
+            readonly property real clearX: edBox.fx + edBox.keyW + 10
+            readonly property real clearW: Math.ceil(90 * sw.ctlGrow)
+            readonly property real overX: edBox.clearX + edBox.clearW + 10
+            readonly property real onlyW: Math.ceil(170 * sw.ctlGrow)
+            // Too narrow for "Use it anyway" beside the hotkey box, or for the
+            // two menu switches side by side: each goes to a row of its own.
+            readonly property bool overBelow: edBox.w < 650 || edBox.overX + edOver.implicitWidth > edBox.w
+            // "Use it anyway" shows only for a key Filo itself uses: its row
+            // below the hotkey is there only then (it was kept empty always).
+            readonly property bool overRow: edBox.overBelow && edOver.visible
+            readonly property real toolbarX: Math.max(400, edMenu.x + edMenu.implicitWidth + 24)
+            readonly property bool toolbarBelow: edBox.toolbarX + edToolbar.implicitWidth > edBox.w
+            // The help and the hotkey's note as tall as their wrapped text (the
+            // help was cut at 3 lines and the note at one: a narrow editor lost
+            // the end of both).
+            readonly property real keyY: sw.edStep * 4 + edHelp.height + 6
+            readonly property real noteY: edBox.keyY + sw.edStep - 4 + (edBox.overRow ? sw.edStep : 0)
+            readonly property real eachY: edBox.noteY + Math.max(Cfg.fontSize + 8, edNote.height + 6)
+            readonly property real menuY: edBox.eachY + sw.edStep
+            readonly property real binY: edBox.menuY + sw.edStep * (edBox.toolbarBelow ? 2 : 1)
+            readonly property real onlyY: edBox.binY + sw.edStep
+            width: edBox.w
+            height: edBox.onlyY + sw.edStep
+
+            Text { x: 0; y: edBox.labelDy; width: edBox.fx - 6; elide: Text.ElideRight; text: dTr("Name"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            TextField { id: edName; x: edBox.fx; y: 0; width: edBox.fieldW; placeholderText: dTr("What the menu and the top bar call it") }
+
+            Text { x: 0; y: sw.edStep + edBox.labelDy; width: edBox.fx - 6; elide: Text.ElideRight; text: dTr("Program"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            TextField { id: edProgram; x: edBox.fx; y: sw.edStep; width: edBox.fieldW - edBox.browseW - 10; placeholderText: dTr("A program, a script or a shortcut") }
+            Button { x: edBox.w - edBox.browseW; y: sw.edStep; width: edBox.browseW; text: dTr("Browse..."); onClicked: { Cmd.browse(sw.edOpening, 0, edProgram.text) } }
+
+            Text { x: 0; y: sw.edStep * 2 + edBox.labelDy; width: edBox.fx - 6; elide: Text.ElideRight; text: dTr("Start in"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            TextField { id: edStart; x: edBox.fx; y: sw.edStep * 2; width: edBox.fieldW - edBox.browseW - 10; placeholderText: dTr("Empty: the folder shown") }
+            // Opens on the folder typed, else on the program's own.
+            Button { x: edBox.w - edBox.browseW; y: sw.edStep * 2; width: edBox.browseW; text: dTr("Browse..."); onClicked: { Cmd.browse(sw.edOpening, 1, edStart.text != "" ? edStart.text : edProgram.text) } }
+
+            Text { x: 0; y: sw.edStep * 3 + edBox.labelDy; width: edBox.fx - 6; elide: Text.ElideRight; text: dTr("Parameters"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            TextField { id: edParameters; x: edBox.fx; y: sw.edStep * 3; width: edBox.fieldW; placeholderText: Cmd.itemsWord() }
+            Text {
+                id: edHelp
+                x: edBox.fx
+                y: sw.edStep * 4 - 2
+                width: edBox.fieldW
+                wrapMode: Text.WordWrap
+                text: Cmd.help()
+                font.pixelSize: Cfg.fontSize - 4
+                color: Theme.textTertiary
+            }
+
+            Text { x: 0; y: edBox.keyY + edBox.labelDy; width: edBox.fx - 6; elide: Text.ElideRight; text: dTr("Hotkey"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            // Click it, then press the combination. Tab, Enter and Escape are
+            // not taken: they go on to the next field, save, cancel. A key that
+            // types a character without Ctrl or Alt is refused (it belongs to
+            // type-to-filter), and said why.
+            Rectangle {
+                id: keyBox
+                x: edBox.fx
+                y: edBox.keyY
+                width: edBox.keyW
+                height: Math.max(36, Cfg.fontSize + 20)
+                radius: 4
+                activeFocusOnTab: true
+                color: Theme.base
+                border.width: keyBox.activeFocus ? 2 : 1
+                border.color: keyBox.activeFocus ? Theme.accent : Theme.controlStrokeSecondary
+                onClicked: { keyBox.forceActiveFocus() }
+                Keys.onPressed: {
+                    let passes = modifiers == Dil.NoModifier && (key == Dil.Key_Tab || key == Dil.Key_Escape
+                                 || key == Dil.Key_Return || key == Dil.Key_Enter)
+                    if passes || key == Dil.Key_Backtab || (key == Dil.Key_Tab && modifiers == Dil.ShiftModifier) {
+                        accepted = false
+                    } else {
+                        if Cmd.keyText(key, modifiers) != "" {
+                            if Cmd.plainKey(key, modifiers) {
+                                sw.edKeyNote = dTr("%1 types into the search: a hotkey needs Ctrl or Alt.").arg(Cmd.keyText(key, modifiers))
+                            } else {
+                                sw.edKeyNote = ""
+                                sw.edKey = key
+                                sw.edMods = modifiers
+                            }
+                        }
+                        accepted = true
+                    }
+                }
+                Text {
+                    x: 10
+                    width: keyBox.width - 20
+                    elide: Text.ElideRight
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: sw.edKey != 0 ? Cmd.keyText(sw.edKey, sw.edMods)
+                        : keyBox.activeFocus ? dTr("Press the keys...") : dTr("Click, then press the keys")
+                    font.pixelSize: Cfg.fontSize - 1
+                    color: sw.edKey != 0 ? Theme.textPrimary : Theme.textTertiary
+                }
+            }
+            Button {
+                x: edBox.clearX
+                y: edBox.keyY
+                width: edBox.clearW
+                flat: true
+                text: dTr("Clear")
+                enabled: sw.edKey != 0
+                onClicked: {
+                    sw.edKey = 0
+                    sw.edMods = 0
+                    sw.edKeyNote = ""
+                }
+            }
+            Switch {
+                id: edOver
+                visible: sw.edKey != 0 && Cmd.isOwnKey(sw.edKey, sw.edMods)
+                x: edBox.overBelow ? edBox.fx : edBox.overX
+                y: edBox.overBelow ? edBox.keyY + sw.edStep : edBox.keyY + 2
+                text: dTr("Use it anyway")
+            }
+            Text {
+                id: edNote
+                x: edBox.fx
+                y: edBox.noteY
+                width: edBox.fieldW
+                text: sw.edKeyNote != "" ? sw.edKeyNote : Cmd.keyClash(sw.edIndex, sw.edKey, sw.edMods, edOver.checked)
+                wrapMode: Text.WordWrap
+                font.pixelSize: Cfg.fontSize - 3
+                color: Theme.error
+            }
+
+            Switch { id: edEach; x: edBox.fx; y: edBox.eachY; text: dTr("Start it once for each item") }
+            Switch { id: edMenu; x: edBox.fx; y: edBox.menuY; text: dTr("Show it in the context menu") }
+            // (Past the menu switch's own width: a large text size ran the two together.)
+            Switch { id: edToolbar; x: edBox.toolbarBelow ? edBox.fx : edBox.toolbarX; y: edBox.toolbarBelow ? edBox.menuY + sw.edStep : edBox.menuY; text: dTr("Show it in the top bar") }
+            // Off: not in the menu or the bar inside the Recycle Bin, and its hotkey does nothing there.
+            Switch { id: edBin; x: edBox.fx; y: edBox.binY; text: dTr("Also in the Recycle Bin (gets the bin's own file names)") }
+
+            Text { x: 0; y: edBox.onlyY + edBox.labelDy; width: edBox.fx - 6; elide: Text.ElideRight; text: dTr("Only for"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            ComboBox {
+                id: edApplies
+                x: edBox.fx
+                y: edBox.onlyY
+                width: edBox.onlyW
+                model: [dTr("Anything"), dTr("Files"), dTr("Folders")]
+            }
+            // Folders have no extensions: greyed while "Only for" is Folders (what is in it is kept).
+            TextField { id: edExtensions; x: edBox.fx + edBox.onlyW + 10; y: edBox.onlyY; width: edBox.w - edBox.fx - edBox.onlyW - 10; enabled: edApplies.currentIndex != 2; placeholderText: dTr("Extensions, as png; jpg (empty: any)") }
+        }
+    }
+
+    Dialog {
+        id: removeAsk
+        modal: true
+        title: dTr("Remove the command?")
+        acceptText: dTr("&Remove")
+        rejectText: dTr("Cancel")
+        onAccepted: { Cmd.remove(sw.removeIndex) }
+        Label { text: sw.removeName; width: sw.dialogW(460); wrapMode: Text.WrapAtWordBoundaryOrAnywhere }
+    }
+
+    Dialog {
+        id: keyClash
+        modal: true
+        title: dTr("The key is taken")
+        acceptText: dTr("&Use it here")
+        rejectText: dTr("Cancel")
+        onAccepted: { KeyMap.set(sw.pendAction, sw.pendSlot, sw.pendKey, sw.pendMods) }
+        Label { text: sw.pendText; width: sw.dialogW(460); wrapMode: Text.WordWrap }
+    }
+
+    Dialog {
+        id: fixedNote
+        modal: true
+        title: dTr("Not this key")
+        acceptText: dTr("OK")
+        Label { text: sw.pendText; width: sw.dialogW(460); wrapMode: Text.WordWrap }
+    }
+
+    // A menu back to what Filo starts with (src/menuorder.h).
+    Dialog {
+        id: resetMenuAsk
+        modal: true
+        title: sw.menuWhich == 0 ? dTr("Reset the items menu?") : dTr("Reset the folder menu?")
+        acceptText: dTr("&Reset")
+        rejectText: dTr("Cancel")
+        onAccepted: {
+            Mnu.reset(sw.menuWhich)
+            sw.menuSel = -1
+        }
+        Label {
+            text: dTr("The menu gets the entries Filo starts with, in their order: the first six commands switched on for the menus in it, the others under More commands.")
+            width: sw.dialogW(460)
+            wrapMode: Text.WordWrap
+        }
+    }
+
+    Dialog {
+        id: resetKeysAsk
+        modal: true
+        title: dTr("Reset every key?")
+        acceptText: dTr("&Reset")
+        rejectText: dTr("Cancel")
+        onAccepted: { KeyMap.resetAll() }
+        Label { text: dTr("Every action gets the keys Filo starts with.") }
+    }
+
+    // The toolbar's arrangement (its edit mode, src/barorder.h) is not one of the
+    // settings listed: asked about here, rather than reset with them unasked.
+    // Escape, Back and a press outside are Cancel.
+    Dialog {
+        id: resetAsk
+        modal: true
+        title: dTr("Reset every setting?")
+        standardButtons: Dialog.Yes | Dialog.No | Dialog.Cancel
+        yesText: dTr("Settings, &toolbar and menus")
+        noText: dTr("&Settings only")
+        cancelText: dTr("Cancel")
+        onStandardButtonClicked: (button) => {
+            if button == Dialog.Yes {
+                Cfg.resetAll()
+                Bar.resetSaved()
+                Mnu.reset(0)
+                Mnu.reset(1)
+                sw.menuSel = -1
+            } else if button == Dialog.No {
+                Cfg.resetAll()
+            }
+        }
+        Label {
+            text: dTr("Every setting goes back to what Filo starts with. The toolbar's buttons and the context menus (Menus page) can go back to how they started too, or keep the arrangement you gave them.")
+            width: sw.dialogW(460)
+            wrapMode: Text.WordWrap
+        }
+    }
+}

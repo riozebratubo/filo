@@ -1,0 +1,57 @@
+# builds
+/build/
+/out/
+/cmake-build-*/
+CMakeUserPresets.json
+*.exe
+*.dll
+*.lib
+*.pdb
+*.ilk
+*.obj
+*.o
+*.map
+*.dmp
+*.zip
+
+# where DIL is on this machine (read by find-dil.cmake)
+dil-root.txt
+
+# what DIL's compiler generates from the .dil files
+*.dil.cpp
+*.dil.h
+*.dil.assets
+
+# Filo's own settings, when it is run as a portable copy from here
+/portable/
+settings.json
+session.json
+sessions.json
+keys.json
+commands.json
+pending.json
+marks.txt
+device-asides.txt
+settings-changes.log
+settings-changes.old.log
+*.log
+
+# signing keys
+/keys/
+*.pfx
+*.p12
+*.pem
+*.key
+
+# editors and tools
+.vs/
+.vscode/
+.idea/
+.zed/
+.claude/
+*.user
+*.orig
+*.bak
+__pycache__/
+Thumbs.db
+desktop.ini

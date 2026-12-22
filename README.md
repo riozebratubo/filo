@@ -4,8 +4,6 @@
 
 Filo is one small `.exe`, no need to install it and it needs no runtime. It opens a folder with half a million files in an instant, has undo for every file operation, a copy queue that knows your disks, batch rename, your own commands triggered by hotkeys and fast phone browsing that you can cancel. The last one alone may restore your love for Android.
 
-<!-- screenshot: docs/filo.png -->
-
 ## Download
 
 Get it here: https://github.com/riozebratubo/filo/releases/download/1.0.2/filo.exe.
@@ -124,34 +122,55 @@ All of them can be changed under **Settings → Keys**.
 
 ## Built with
 
-Filo is written in C++ on top of the Windows API, with its own written framework UI. Zip support uses [miniz](https://github.com/richgel999/miniz) (MIT). The full list of third-party code and licences is on the **About** page in Settings.
+Filo is written in C++ on top of the Windows API, with its UI built on [DIL](https://github.com/riozebratubo/dil), my own UI framework (MIT). Zip support uses [miniz](https://github.com/richgel999/miniz) (MIT). The full list of third-party code and licences is on the **About** page in Settings.
 
-### Freeware
+### Open source
 
-Filo is **free** for personal use. There are no ads, no trial period, no sign-up and no telemetry. Filo never connects to the internet on its own, even for update checks; it only touches the network folders you open. Don't take my word for it: watch it with your firewall or any network monitor, or use AI tools on Filo binaries to check any of those claims yourself.
+Filo is **free and open source**, under the [MIT License](LICENSE): you may use it anywhere, at home or at work, and copy, modify and share it, as long as the copyright and licence notice stay with it.
 
-**At work**
-- Filo may be commercially licensed in the future to use at work. For now, the only allowed use is personal.
+There are no ads, no trial period, no sign-up and no telemetry. Filo never connects to the internet on its own, even for update checks; it only touches the network folders you open. Don't take my word for it: read the source, or watch it with your firewall or any network monitor.
 
-**You may**
-- use Filo on as many computers of your own as you like;
-- decompile Filo to analyze it;
-- copy it and share the unmodified `filo.exe` with anyone, as long as you don't charge for it.
-
-**You may not**
-- sell Filo, or bundle it with something you sell, without permission;
-- modify or repackage `filo.exe` or hand it out under another name;
-- remove or change the About page or its third-party licence notices.
+To build it yourself, see [Building Filo](#building-filo).
 
 **No warranty. This is important.** Filo is provided "as is", without warranty of any kind. It copies, moves and deletes files, so keep backups of anything that matters. The author is not liable for lost data or any other damage that comes from using it.
 
 Third-party code built into Filo keeps its own licence. The full list is on **Settings → About**.
 
-Copyright © 2026 riozebratubo. All rights reserved.
+Copyright © 2026 riozebratubo.
+
+## Building Filo
+
+Filo is a Windows app built with [DIL](https://github.com/riozebratubo/dil), and it is DIL's build script that builds it. So you set up DIL first, then point it at this folder.
+
+**1. Get DIL and Filo, side by side.**
+
+```powershell
+git clone https://github.com/riozebratubo/dil
+git clone https://github.com/riozebratubo/filo
+```
+
+**2. Set up the machine (once).** DIL has a script that installs what its Windows builds need: Visual Studio with the C++ workload, its Clang tools, CMake and a Windows 11 SDK. Run it from a normal PowerShell, then open a new terminal.
+
+```powershell
+cd dil
+.\install-deps-windows.ps1 -NoAndroid     # add -DryRun to see what it would do first
+```
+
+`-NoAndroid` skips the JDK and the Android SDK, which Filo does not need. If you already have Visual Studio with the **Desktop development with C++** workload and the **C++ Clang tools for Windows** component, you can skip this step. To do it by hand, see DIL's [BUILD.md](https://github.com/riozebratubo/dil/blob/main/BUILD.md).
+
+**3. Build Filo, from the DIL folder.**
+
+```powershell
+.\build.ps1 ..\filo -Platform windows -LocalDil
+```
+
+The result is `out\filo-win64\filo.exe` inside the DIL folder. Add `-Run` to start it once it is built, or `-Compiler msvc` to build with `cl.exe` instead of clang-cl.
+
+`-LocalDil` builds against the DIL you just cloned. Filo's folder need not be beside DIL's: give `build.ps1` its path, wherever it is. To open Filo in an IDE or run `cmake` by hand instead, put a `dil-root.txt` in this folder whose first line is the path to your DIL checkout (it is in `.gitignore`); DIL's BUILD.md, "Which DIL builds an app", has the details.
 
 ## Donations are welcome
 
-If you like Winzee and want to support its development, you can buy me a coffee. Any amount is fine and appreciated, and your support means a lot to me. Thank you!
+If you like Filo and want to support its development, you can buy me a coffee. Any amount is fine and appreciated, and your support means a lot to me. Thank you!
 
 [PayPal donation](https://www.paypal.com/donate/?business=NUHKNZCBCPCLQ&no_recurring=0&currency_code=USD)
 
@@ -161,5 +180,3 @@ If you like Winzee and want to support its development, you can buy me a coffee.
 
 - [Winzee](https://github.com/riozebratubo/winzee): a lightweight taskbar replacement for Windows 11
 - [Tilecopy](https://github.com/riozebratubo/tilecopy): a local delta file copy tool for Windows that supports folders and raw drives
-
-<!-- TODO: licence -->

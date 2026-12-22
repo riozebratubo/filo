@@ -1,0 +1,482 @@
+// The file operations' own windows (src/jobs.h): one
+// progress window for every job of every Filo window -- a card a job, with
+// pause, cancel, and for those waiting in the queue up / down and Start now --
+// and the conflict window, which asks what to do with a name that is already
+// where an item goes. The host shows and hides both (ui/main.dil). With the
+// settings set to Windows' own dialogs, neither is used.
+
+native {
+#include "src/jobs.h"
+#include "dil/runtime/dil_screen.h"
+}
+
+import "globals.dil"
+
+// A small button of one glyph (Segoe Fluent Icons) on a job's card.
+JobButton : Rectangle {
+    id: jb
+
+    required property string glyph
+    property string tip: ""
+    property bool   on: true
+
+    callback tapped()
+
+    width: 30
+    height: 28
+    radius: 4
+    color: !jb.on ? "transparent"
+         : area.pressed ? Theme.subtleFillTertiary
+         : area.containsMouse ? Theme.subtleFillSecondary : "transparent"
+
+    Text {
+        anchors.centerIn: parent
+        text: jb.glyph
+        font.family: "SegoeIcons"
+        // Grows with the text (13 up to about 16 px), within the button.
+        font.pixelSize: Math.min(22, Math.round(13 * Math.max(1, (Cfg.fontSize + 1) / 17)))
+        color: jb.on ? Theme.textPrimary : Theme.textDisabled
+    }
+    MouseArea {
+        id: area
+        anchors.fill: parent
+        hoverEnabled: true
+        onClicked: { if jb.on { jb.tapped() } }
+    }
+    ToolTip.visible: area.containsMouse && jb.tip != ""
+    ToolTip.text: jb.tip
+}
+
+ProgressWindow : Window {
+    id: pw
+
+    property model<JobRow> jobs bind "fx::jobs::rows()"
+
+    // A card's width from the window's own (see settings.dil: a laid-out width
+    // read by a new delegate is 0 for its first frame).
+    // (Its floor is what a card needs for its buttons and a little title: at
+    // 380 the cards ran past the right edge of a narrowed window.)
+    property Window me: pw
+    readonly property real cardW: Math.max(220, pw.me.width - 28)
+    // A card's lines, a text's height apart: placed a fontSize apart while a
+    // line is about 1.34 of it, the title ran into the item and the item
+    // under the bar from about 20 px. (At the usual 16 px: as they were.)
+    readonly property real titleH: Math.ceil((Cfg.fontSize - 1) * 1.34)
+    readonly property real smallH: Math.ceil((Cfg.fontSize - 2) * 1.34)
+    readonly property real itemY: Math.max(Cfg.fontSize + 12, 6 + pw.titleH)
+    readonly property real barY: Math.max(Cfg.fontSize * 2 + 18, pw.itemY + pw.smallH + 1)
+    readonly property real errorY: Math.max(Cfg.fontSize * 2 + 20, pw.itemY + pw.smallH + 3)
+    readonly property real errorH: Math.max(Cfg.fontSize * 4 + 30, 4 * pw.smallH + 4)
+    readonly property real cardH: Math.max(Cfg.fontSize * 3 + 52, pw.barY + 10 + pw.smallH + 6)
+    readonly property real failedH: Math.max(Cfg.fontSize * 6 + 62, pw.errorY + pw.errorH + 12)
+
+    title: dTr("File operations")
+    width: 600
+    height: 360
+    // Room for a card's floor (cardW 220 + the list's margins) and one failed
+    // card above the button row: narrower, the cards ran past the right edge;
+    // at text 28 a short window left a failed card hardly seen.
+    readonly property real buttonRowH: Math.max(32, Math.ceil((Cfg.fontSize + 1) * 1.34) + 12)
+    minimumWidth: 260
+    minimumHeight: Math.max(200, Math.ceil(pw.failedH + pw.buttonRowH + 20 + 8 + 4))
+    independent: true
+    rememberAs: "progress"
+    // Closed: what has finished goes with it; what runs goes on.
+    // With no browser window left (the last one was closed with "finish in the
+    // background") this is all there is of Filo: it stays while a job runs
+    // -- "Cancel all" ends them, and Filo with them.
+    onClosing: (close) => {
+        if Ops.background && Ops.running {
+            close.accepted = false
+        } else {
+            Ops.dismissAll()
+        }
+    }
+    // Escape closes it, as its close button (what runs goes on).
+    Shortcut { sequence: "Escape"; onActivated: { pw.close() } }
+
+    // While it is up, its taskbar button shows the jobs' progress, not the
+    // windows that asked for them (src/jobs.h progress_window()).
+    function tellJobs(up: bool) native { fx::jobs::progress_window(self.me(), up); }
+    Component.onCompleted: { pw.tellJobs(pw.shown) }
+    onShownChanged: { pw.tellJobs(pw.shown) }
+
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.window
+    }
+
+    VerticalLayout {
+        anchors.fill: parent
+        padding: 10
+        spacing: 8
+
+        ListView {
+            id: list
+            width: fill
+            stretch: 1
+            clip: true
+            spacing: 8
+            model: pw.jobs
+            ScrollBar.vertical: ScrollBar { dil_linger: Cfg.scrollbarMs }
+
+            delegate: Rectangle {
+                width: pw.cardW
+                // A failed one is taller: its error over up to four lines.
+                height: model.state == 7 ? pw.failedH : pw.cardH
+                radius: 6
+                color: Theme.layerFill
+                border.width: 1
+                border.color: model.state == 7 ? Theme.error : Theme.cardStroke
+
+                // What it is, and the item it is at.
+                Text {
+                    x: 12
+                    y: 8
+                    width: pw.cardW - 24 - buttons.width
+                    text: model.title
+                    elide: Text.ElideMiddle
+                    font.pixelSize: Cfg.fontSize - 1
+                    font.bold: true
+                    color: Theme.textPrimary
+                }
+                Text {
+                    x: 12
+                    y: pw.itemY
+                    width: pw.cardW - 24 - buttons.width
+                    text: model.item
+                    elide: Text.ElideMiddle
+                    font.pixelSize: Cfg.fontSize - 2
+                    color: Theme.textSecondary
+                }
+                ProgressBar {
+                    x: 12
+                    y: pw.barY
+                    width: pw.cardW - 24
+                    visible: model.state >= 2 && model.state <= 5
+                    indeterminate: model.percent < 0
+                    from: 0
+                    to: 100
+                    value: model.percent < 0 ? 0 : model.percent
+                }
+                Text {
+                    visible: model.state != 7
+                    x: 12
+                    y: pw.barY + 10
+                    width: pw.cardW - 24
+                    text: model.state >= 2 && model.state <= 5 && model.percent >= 0
+                          ? dTr("%1 %  %2").arg(Math.floor(model.percent)).arg(model.detail) : model.detail
+                    elide: Text.ElideRight
+                    font.pixelSize: Cfg.fontSize - 2
+                    color: Theme.textTertiary
+                }
+                // A cut-off job's line: the whole of what Resume and Forget do
+                // under the pointer.
+                MouseArea {
+                    id: cutArea
+                    visible: model.state == 9
+                    x: 12
+                    y: pw.barY + 10
+                    width: pw.cardW - 24
+                    height: pw.smallH
+                    hoverEnabled: true
+                    ToolTip.visible: cutArea.containsMouse && model.state == 9 && model.tip != ""
+                    ToolTip.text: model.tip
+                }
+                // Why it failed: wrapped over up to four lines; all of it under
+                // the pointer, and onto the clipboard by the card's copy button.
+                Item {
+                    id: errorBox
+                    visible: model.state == 7
+                    x: 12
+                    y: pw.errorY
+                    width: pw.cardW - 24
+                    height: pw.errorH
+                    Text {
+                        width: pw.cardW - 24
+                        text: model.detail
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 4
+                        elide: Text.ElideRight
+                        font.pixelSize: Cfg.fontSize - 2
+                        color: Theme.error
+                    }
+                    MouseArea {
+                        id: errorArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                    }
+                    ToolTip.visible: errorArea.containsMouse && model.state == 7
+                    ToolTip.text: model.tip
+                }
+
+                Row {
+                    id: buttons
+                    x: pw.cardW - 8 - buttons.width
+                    y: 6
+                    height: 28
+                    spacing: 2
+
+                    // Waiting in the queue: up, down, start now.
+                    JobButton {
+                        visible: model.state == 1
+                        width: visible ? 30 : 0
+                        glyph: ""
+                        tip: dTr("Earlier in the queue")
+                        on: model.canUp
+                        onTapped: { Ops.move(model.job, -1) }
+                    }
+                    JobButton {
+                        visible: model.state == 1
+                        width: visible ? 30 : 0
+                        glyph: ""
+                        tip: dTr("Later in the queue")
+                        on: model.canDown
+                        onTapped: { Ops.move(model.job, 1) }
+                    }
+                    JobButton {
+                        visible: model.state == 1
+                        width: visible ? 30 : 0
+                        glyph: ""
+                        tip: dTr("Start now, beside what runs")
+                        onTapped: { Ops.startNow(model.job) }
+                    }
+                    // Running: pause or go on.
+                    JobButton {
+                        visible: model.state == 4 || model.state == 5
+                        width: visible ? 30 : 0
+                        glyph: model.state == 5 ? "" : ""
+                        tip: model.state == 5 ? dTr("Go on") : dTr("Pause")
+                        onTapped: { Ops.pause(model.job, model.state != 5) }
+                    }
+                    JobButton {
+                        visible: model.state <= 5
+                        width: visible ? 30 : 0
+                        glyph: ""
+                        tip: dTr("Cancel")
+                        onTapped: { Ops.cancel(model.job) }
+                    }
+                    // Cut off when Filo last ended: carried on where it stopped.
+                    JobButton {
+                        visible: model.state == 9
+                        width: visible ? 30 : 0
+                        glyph: ""
+                        tip: dTr("Resume: carry on where it stopped")
+                        onTapped: { Ops.resume(model.job) }
+                    }
+                    // Failed: its error onto the clipboard.
+                    JobButton {
+                        visible: model.state == 7
+                        width: visible ? 30 : 0
+                        glyph: ""
+                        tip: dTr("Copy the error")
+                        onTapped: { Ops.copyError(model.job) }
+                    }
+                    // Finished: away with it.
+                    JobButton {
+                        visible: model.state >= 6
+                        width: visible ? 30 : 0
+                        glyph: ""
+                        tip: model.state == 9 ? dTr("Forget it: what it copied stays, its half-copied file goes")
+                                              : dTr("Remove from the list")
+                        onTapped: { Ops.dismiss(model.job) }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            width: fill
+            // (With the text, as the other windows' button rows: at 32 the
+            // buttons were taller than their row from about text size 20.)
+            height: pw.buttonRowH
+            spacing: 8
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: list.count == 0 ? dTr("Nothing is running")
+                    : Ops.background && Ops.running ? dTr("Filo closes when these are finished")
+                    : Ops.running ? dTr("Working...") : dTr("All finished")
+                font.pixelSize: Cfg.fontSize - 2
+                color: Theme.textTertiary
+            }
+            Item { stretch: 1; height: 1 }
+            Button {
+                visible: Ops.background && Ops.running
+                text: dTr("Cancel all")
+                flat: true
+                onClicked: { Ops.cancelAll() }
+            }
+            Button {
+                text: dTr("Clear finished")
+                flat: true
+                onClicked: { Ops.dismissAll() }
+            }
+        }
+    }
+}
+
+// A name already there: replace it, skip the item, keep both (the one coming
+// gets "name (2)"), or replace it only when the one coming is newer -- for
+// this one, or for this and the rest of the job's.
+ConflictWindow : Window {
+    id: cw
+
+    title: dTr("Name already taken")
+    width: 560
+    height: 400   // (the sides' times have lines of their own)
+    // Never smaller than its parts at the text size: they all grow with it, and
+    // at 560 x 400 from about 20 px the buttons wrapped onto a second line under
+    // the window's bottom edge (a remembered smaller size is brought up to this).
+    readonly property real grow: Math.max(1, (Cfg.fontSize + 1) / 17)
+    // ...but never more than the screen it is on has room for: at text size 28
+    // that floor was 955 x 682 dp, more than a small laptop's work area (the
+    // buttons stayed below the screen's edge and the window could not be made
+    // smaller). (Screen.desktopAvailableHeight only makes it read again when
+    // the screens change.)
+    function workW(v: real) -> real reads() native {
+        (void)v;
+        const dil::screen::Info& s = dil::screen::screen_of(&cwBack);
+        return s.avail_width > 0 ? s.avail_width : 100000.0;
+    }
+    function workH(v: real) -> real reads() native {
+        (void)v;
+        const dil::screen::Info& s = dil::screen::screen_of(&cwBack);
+        return s.avail_height > 0 ? s.avail_height : 100000.0;
+    }
+    minimumWidth: Math.max(400, Math.min(Math.round(560 * cw.grow), cw.workW(Screen.desktopAvailableWidth) - 40))
+    minimumHeight: Math.max(300, Math.min(Math.round(400 * cw.grow), cw.workH(Screen.desktopAvailableHeight) - 60))
+    independent: true
+    rememberAs: "conflict"
+    // Closed without an answer: the job is cancelled.
+    // Another job waiting to ask takes the window over (Ops.asking stays on,
+    // with its clash): then it is not closed -- it was shown again and closed
+    // in the same breath, and that job waited for an answer nobody could give.
+    onClosing: (close) => {
+        if Ops.asking {
+            Ops.answer(-1, false)
+            if Ops.asking { close.accepted = false }
+        }
+    }
+
+    // Each new clash starts with "the rest too" off.
+    readonly property int serial: Ops.askSerial
+    onSerialChanged: { allBox.checked = false }
+
+    function pick(choice: int) {
+        Ops.answer(choice, allBox.checked && Ops.askLeft > 1)
+    }
+    // Escape is Cancel. (No Enter: the first button replaces a file, which
+    // a key pressed for something else should not do.)
+    Shortcut { sequence: "Escape"; onActivated: { Ops.answer(-1, false) } }
+
+    Rectangle {
+        id: cwBack
+        anchors.fill: parent
+        color: Theme.window
+    }
+
+    VerticalLayout {
+        anchors.fill: parent
+        padding: 16
+        spacing: 10
+
+        Text {
+            width: fill
+            text: Ops.askTitle
+            elide: Text.ElideMiddle
+            font.pixelSize: Cfg.fontSize - 2
+            color: Theme.textTertiary
+        }
+        Text {
+            width: fill
+            text: Ops.askOwn ? dTr("Two items of this operation go to \"%1\" in %2").arg(Ops.askName).arg(Ops.askWhere)
+                             : dTr("\"%1\" is already in %2").arg(Ops.askName).arg(Ops.askWhere)
+            wrapMode: Text.WordWrap
+            font.pixelSize: Cfg.fontSize + 1
+            font.bold: true
+            color: Theme.textPrimary
+        }
+        // Each side's size, then its time under it, a line each: on one line
+        // with the bytes, "(larger)" and "(newer)" it ran past the window's
+        // right edge. Lines a text's height apart (fontSize steps overlapped
+        // from about 24 px).
+        Rectangle {
+            id: sides
+            readonly property real line: Math.max(Cfg.fontSize + 6, Math.ceil((Cfg.fontSize - 1) * 1.34))
+            width: fill
+            height: 8 + 4 * sides.line + 6
+            radius: 6
+            color: Theme.layerFill
+            Text {
+                x: 12
+                y: 8
+                width: sides.width - 24
+                text: dTr("Coming:  %1").arg(Ops.askFrom)
+                elide: Text.ElideRight
+                font.pixelSize: Cfg.fontSize - 1
+                color: Theme.textPrimary
+            }
+            Text {
+                x: 28
+                y: 8 + sides.line
+                width: sides.width - 40
+                text: Ops.askFromTime + (Ops.askNewer > 0 ? dTr("  (newer)") : Ops.askNewer < 0 ? dTr("  (older)") : dTr("  (same time)"))
+                elide: Text.ElideRight
+                font.pixelSize: Cfg.fontSize - 1
+                color: Theme.textPrimary
+            }
+            Text {
+                x: 12
+                y: 8 + 2 * sides.line
+                width: sides.width - 24
+                text: Ops.askOwn ? dTr("The other one:  %1").arg(Ops.askTo) : dTr("There now:  %1").arg(Ops.askTo)
+                elide: Text.ElideRight
+                font.pixelSize: Cfg.fontSize - 1
+                color: Theme.textSecondary
+            }
+            Text {
+                x: 28
+                y: 8 + 3 * sides.line
+                width: sides.width - 40
+                text: Ops.askToTime
+                elide: Text.ElideRight
+                font.pixelSize: Cfg.fontSize - 1
+                color: Theme.textSecondary
+            }
+        }
+        Text {
+            visible: !Ops.askSameKind
+            width: fill
+            wrapMode: Text.WordWrap
+            text: Ops.askOwn ? dTr("A folder is among the two: both can be kept, or this one skipped.")
+                             : dTr("One of them is a folder and the other a file: one cannot replace the other, both can be kept.")
+            font.pixelSize: Cfg.fontSize - 2
+            color: Theme.textSecondary
+        }
+        // What Replace does when the other is this job's own.
+        Text {
+            visible: Ops.askOwn && Ops.askSameKind
+            width: fill
+            wrapMode: Text.WordWrap
+            text: dTr("Replace: this one goes there, and the other one is left where it is.")
+            font.pixelSize: Cfg.fontSize - 2
+            color: Theme.textSecondary
+        }
+        CheckBox {
+            id: allBox
+            visible: Ops.askLeft > 1
+            text: Ops.askLeft == 2 ? dTr("Do the same for the other name that is taken")
+                                   : dTr("Do the same for the other %1 names that are taken").arg(Ops.askLeft - 1)
+        }
+        Item { width: 1; stretch: 1 }
+        Flow {
+            width: fill
+            spacing: 8
+            Button { text: dTr("Replace"); highlighted: true; enabled: Ops.askSameKind; onClicked: { cw.pick(0) } }
+            Button { text: dTr("Replace if newer"); enabled: Ops.askSameKind; onClicked: { cw.pick(3) } }
+            Button { text: dTr("Keep both"); onClicked: { cw.pick(2) } }
+            Button { text: dTr("Skip"); onClicked: { cw.pick(1) } }
+            Button { text: dTr("Cancel"); flat: true; onClicked: { Ops.answer(-1, false) } }
+        }
+    }
+}

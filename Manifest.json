@@ -1,0 +1,11 @@
+{
+  "version": "1.0.3",
+  "dil": "local",
+  "platforms": ["windows"],
+  "name": "Filo",
+  "id": "filo",
+  "description": "Filo",
+  "icon": "res/icon.png",
+  "min_size": [480, 320],
+  "default_size": [1100, 720]
+}

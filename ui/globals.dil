@@ -1,0 +1,974 @@
+// What Filo's windows see of the C++ under them (src/bridge.h). Every window
+// has a pane -- a folder being shown, its history and its order -- named by a
+// number; the window reads the pane's rows and state, and asks through Fx.
+
+native {
+#include "src/about.h"
+#include "src/barorder.h"
+#include "src/bridge.h"
+#include "src/commands.h"
+#include "src/config.h"
+#include "src/hashes.h"
+#include "src/batch.h"
+#include "src/jobs.h"
+#include "src/keys.h"
+#include "src/listing.h"
+#include "src/menuorder.h"
+#include "src/palette.h"
+#include "src/props.h"
+#include "src/sessions.h"
+#include "dil/support/dil_desktop_win32.h"
+#include <cmath>
+#include <windows.h>
+#include "src/tree.h"
+}
+
+// One row of the file list, made only for the rows in view.
+struct FileRow
+{
+    name: string
+    where: string          // the folder it is in, under the one shown; only for what the subfolders hold
+    rich: string           // the name as styled text, matched letters in bold; empty with no filter
+    // What the columns after the name show: whichever fields the folder's
+    // details view has, in its order (PaneState.cols says which).
+    c1: string
+    c2: string
+    c3: string
+    c4: string
+    c5: string
+    c6: string
+    c7: string
+    c8: string
+    dir: bool
+    hidden: bool           // hidden or system: drawn dimmed
+    icon: string           // its picture's source ("image://fxicon/12"); empty: a plain glyph
+    thumb: string          // its thumbnail's source, in the Icons view only
+    picked: bool           // selected, in the List and Icons views (the details table keeps its own)
+    marked: bool           // marked by the user (src/marks.h): a dot on its icon
+}
+
+// What a window shows around its list.
+struct PaneState
+{
+    path: string           // "D:\dev\project"
+    title: string          // the folder's own name: the window's title
+    crumbs: list<string>   // "D:", "dev", "project"
+    loading: bool          // the folder is still being read
+    // The read has gone on 250 ms and the rows of the folder left were taken
+    // away (bridge read()): the list's waiting dots show at once, not 250 ms later.
+    readCleared: bool
+    // Moved at every read: the waiting dots start over (two reads in a row
+    // with nothing shown kept the first one's dots and "Waiting for...").
+    readSerial: int
+    error: string          // why it could not be read
+    canBack: bool
+    canForward: bool
+    canUp: bool
+    pinned: bool           // the folder is in the tree's Pinned section
+    // The Recycle Bin (src/bin.h): only putting back and deleting for good there.
+    inBin: bool            // the bin, or a deleted folder opened from it
+    binTop: bool           // the bin itself (its entries listed)
+    // Overview (This PC's first row): the drives as tiles instead of the list.
+    overview: bool
+    // A phone's or camera's folder (src/mtp.h): no Recycle Bin, no shell menu,
+    // no properties editor, zips or commands there.
+    onDevice: bool
+    // ...one of its storages or a folder in one (not the device's own page,
+    // which lists its storages): what holds files, what sizes are added up in.
+    onStorage: bool
+    driveFrom: string      // ...gone up to from this drive's root ("C:\"), else ""
+    // New items can be made here, and items pasted: not in This PC, the drive
+    // tiles, Network, a server's shares or the Recycle Bin.
+    canMake: bool
+    items: int
+    dirs: int
+    files: int
+    sizeText: string       // the files' sizes added up: "1.2 GB"
+    sortKey: int           // the field sorted by: 0 name, 1 modified, 2 type, 3 size, 4 created, 5 extension, 6 attributes,
+                           // 7..10 the hash in CRC-32, MD5, SHA-1, SHA-256, 11 the mark
+    // Items can be marked here (src/marks.h): a disk's folder (not a phone,
+    // a place the shell shows, a server's shares or the Recycle Bin).
+    canMark: bool
+    markCount: int         // how many names the folder has marked (0: Unmark all here, Next marked do nothing)
+    cols: list<int>        // the field of each of the eight columns after the name, in order; 0: not shown
+    colWidths: list<int>   // ...and its width, in dp
+    colsTotal: int         // those widths added up
+    hashField: int         // the Hash column's field (7..10), 0 when the folder does not show it
+    // A slow click on a hash not worked out yet: once it is, its box opens
+    // on this row (moved each time).
+    hashEditRow: int
+    hashEditSerial: int
+    hashCopying: bool      // Copy hash reading files: the status bar's note has a Cancel
+    sortDescending: bool
+    loadMs: real           // how long the last read took, for the status bar
+    filter: string         // typed to find; empty for none
+    partial: bool          // letters in order match too
+    deep: bool             // the filter looks in the subfolders too
+    rank: bool             // what the filter finds, best match first (else the folder's order)
+    walking: bool          // ...and is still looking
+    total: int             // the folder's entries, filtered or not
+    fullMatches: int       // of the items shown, those that hold the filter as written
+    view: int              // 0 details, 1 list, 2 icons
+    thumbSize: int         // the side of a thumbnail, in dp
+    listWidth: int         // the List view's column width (dp): the longest name shown, capped by view.listMaxWidth
+    pickedCount: int      // how many rows are selected in the List and Icons views
+    cursor: int            // the row the keys are at there, -1 for none
+    cursorSerial: int      // moved each time the cursor is: the view scrolls to it
+    focusRow: int          // the row to put the cursor on (an entry just made or renamed)...
+    focusRename: bool      // ...and whether its name is then typed
+    focusKeep: bool        // ...or only put in view: the selection is already made (items pasted or dropped)
+    focusSerial: int       // moved each time focusRow is said
+    focusScroll: real      // ...and where to scroll first (dp; a folder gone back to), -1 for nowhere, -2 the row centred, -3 the row at focusOffset
+    focusOffset: real      // how far down the view (dp) the row goes, with focusScroll -3 (-4: row focusAnchor)
+    focusAnchor: int       // with focusScroll -4: the row put at focusOffset (the item's old neighbour)
+    // A re-sort from a change on disk: the view scrolled to keepScroll so what
+    // was in view stays where it was (the selection is handed to the table by
+    // the bridge itself, arm_selection).
+    keepScroll: real
+    keepSerial: int
+    reselectAll: bool      // the bridge's own: the list started again
+    // A drag over the window (src/dnd.h): where it is, in the window's px, moved
+    // each time it moves -- the window says what is there (Fx.dragOn) -- and
+    // the row of the list or the tree a drop would go into, -1 for none.
+    dragSerial: int
+    dragging: bool         // a drag is over the window now
+    dragX: real
+    dragY: real
+    dropRow: int
+    dropTree: int
+    // A line for the status bar: "Undone: copy of 3 items", "Queued: ...".
+    note: string
+    noteSerial: int
+    // A path typed that does not exist: the window stays where it is and its
+    // path box opens again on what was typed (moved each time).
+    badPath: string
+    badSerial: int
+    // Enter with more items selected than the settings open without asking:
+    // the window asks (moved each time), and Fx.openHeld opens them.
+    openAskSerial: int
+    openAskCount: int
+    // An undo that deletes from a phone or camera (no Recycle Bin there): the
+    // window asks (moved each time); Fx.undoAnswer says yes or no.
+    undoAskSerial: int
+    undoAskText: string
+}
+
+// One file operation, as the progress window shows it (src/jobs.h).
+struct JobRow
+{
+    job: int               // which job (the buttons name it)
+    title: string          // "Copying 12 items to Downloads"
+    item: string           // the item it is at
+    detail: string         // "120 MB of 2.1 GB, 85 MB/s, 24 s left"; "Waiting for: ..."; the error
+    tip: string            // a failed one's error for its tooltip: the first lines of it
+    state: int             // 0 getting ready, 1 waiting, 2 checking, 3 asking, 4 running, 5 paused, 6 done, 7 failed, 8 cancelled,
+                           // 9 cut off when Filo last ended (Resume or Forget)
+    percent: real          // 0..100, -1 not known
+    canUp: bool            // waiting, with a waiting job above it
+    canDown: bool
+}
+
+// One built-in action on the settings window's Keys page (src/keys.h).
+struct KeyRow
+{
+    id: string             // "copy"
+    label: string          // "Copy"
+    main: string           // "Ctrl+C"; "" for none
+    alt: string            // the alternative key
+    isDefault: bool        // both as Filo starts with
+    clash: string          // a command that has one of its keys too
+}
+
+// One line of the palette (src/palette.h).
+struct PaletteRow
+{
+    kind: int              // 1 a folder, 2 an action, 3 one of the user's commands
+    title: string
+    rich: string           // the title with the matched letters in bold; "" with nothing typed
+    detail: string         // where the folder is; the action's keys
+    id: string             // the folder's path; "a:<action>"; "c:<command>"
+    icon: string
+}
+
+// One item of a batch rename's preview (src/batch.h).
+struct BatchRow
+{
+    from: string
+    to: string
+    changed: bool
+    clash: string          // why it cannot be renamed so; "" when it can
+}
+
+// Filo's own actions and their keys: what the windows' Shortcuts read (a bound
+// `sequences`), and what the Keys page asks.
+global KeyMap
+{
+    readonly property int serial: 0     // moved on every change: the Shortcuts read their keys again
+
+    // `serial` (KeyMap.serial) only makes a binding read it again when the keys change.
+    function of(action: string, serial: int) -> list<string> reads() native {
+        (void)serial;
+        return fx::keys::of(action);
+    }
+    // One of the action's keys is a text box's own (Backspace, Ctrl+V...): its
+    // Shortcut is off while something is typed (a window Shortcut comes first).
+    function editsText(action: string, serial: int) -> bool reads() native {
+        (void)serial;
+        return fx::keys::edits_text(action);
+    }
+    function text(key: int, modifiers: int) -> string reads() native { return fx::keys::key_text(key, modifiers); }
+    function clash(action: string, slot: int, key: int, modifiers: int) -> string reads() native {
+        return fx::keys::clash_text(action, slot, key, modifiers);
+    }
+    // A key that moves through the list (Enter, the arrows...): no action can have it.
+    // Also one that types a character without Ctrl or Alt: never an action's.
+    function fixed(key: int, modifiers: int) -> bool reads() native { return fx::keys::refused(key, modifiers); }
+    function set(action: string, slot: int, key: int, modifiers: int) native { fx::keys::set(action, slot, key, modifiers); }
+    function clear(action: string, slot: int) native { fx::keys::clear(action, slot); }
+    function reset(action: string) native { fx::keys::reset(action); }
+    function resetAll() native { fx::keys::reset_all(); }
+}
+
+// Batch rename (src/batch.h): the window's preview and what it asks.
+global Batch
+{
+    readonly property int    openSerial: 0   // moved when it is opened on new items
+    readonly property int    count: 0
+    readonly property int    changes: 0      // items whose name changes
+    readonly property int    clashes: 0      // items that cannot be renamed so
+    readonly property string error: ""       // the expression's mistake
+    readonly property string firstClash: ""  // the first that cannot go: "\"a.txt\": already there"
+    // The items' folders are still being listed (what is "already there" is
+    // not known yet): Rename waits.
+    readonly property bool   checking: false
+    // ...and the folder it has waited on for seconds ("" while none has).
+    readonly property string checkingAt: ""
+
+    function set(pattern: string, ext: string, start: int, step: int, digits: int, find: string, replace: string,
+                 regex: bool, caseMode: int) native {
+        fx::batch::set(pattern, ext, start, step, digits, find, replace, regex, caseMode);
+    }
+    function apply() -> bool native { return fx::batch::apply(); }
+    // Those found "already there" asked again (one taken away in another window meanwhile).
+    function recheck() native { fx::batch::recheck(); }
+    // The next row that cannot be renamed so, after `after` (wrapping round); -1 for none.
+    function nextClash(after: int) -> int native { return fx::batch::next_clash(after); }
+}
+
+// The properties editor (src/props.h): what the selected items have now.
+// An attribute is 0 off, 1 on, 2 the items differ; a date "" when they differ.
+global Props
+{
+    readonly property int    openSerial: 0
+    readonly property string title: ""
+    readonly property string where: ""
+    readonly property int    count: 0
+    readonly property string created: ""
+    readonly property string modified: ""
+    readonly property string accessed: ""
+    readonly property int    readOnly: 0
+    readonly property int    hidden: 0
+    readonly property int    system: 0
+    readonly property int    archive: 0
+    readonly property int    notIndexed: 0
+    readonly property int    compressed: 0
+    readonly property int    encrypted: 0
+    readonly property bool   canCompress: false
+    readonly property bool   canEncrypt: false
+    readonly property bool   cloud: false     // a cloud file among them: kept on this device or not
+    readonly property int    pinned: 0
+    readonly property bool   anyFolder: false
+
+    function now() -> string native { return fx::props::now_text(); }
+    function validDate(text: string) -> bool reads() native { return fx::props::valid_date(text); }
+    function datePart(text: string, i: int) -> int native { return fx::props::date_part(text, i); }
+    function dateText(year: int, month: int, day: int, hour: int, minute: int, second: int) -> string native {
+        return fx::props::date_text(year, month, day, hour, minute, second);
+    }
+    function apply(setCreated: bool, created: string, setModified: bool, modified: string, setAccessed: bool, accessed: string,
+                   readOnly: int, hidden: int, system: int, archive: int, notIndexed: int, compressed: int, encrypted: int,
+                   pinned: int, recursive: bool, createdFrom: int, modifiedFrom: int, accessedFrom: int) native {
+        fx::props::apply(setCreated, created, setModified, modified, setAccessed, accessed, readOnly, hidden, system,
+                         archive, notIndexed, compressed, encrypted, pinned, recursive, createdFrom, modifiedFrom, accessedFrom);
+    }
+}
+
+// The Hashes window (src/hashes.h): one file, its four hashes once Compute
+// is pressed (each "" until then), in lower-case hex. Its texts are made
+// natively, so the window only shows them.
+global Hash
+{
+    readonly property int    openSerial: 0
+    readonly property string name: ""
+    readonly property string where: ""
+    readonly property string info: ""        // "1.20 MB (1,258,291 bytes) · Modified 2026-11-16 14:02"
+    readonly property string crc32: ""
+    readonly property string md5: ""
+    readonly property string sha1: ""
+    readonly property string sha256: ""
+    readonly property bool   running: false
+    readonly property real   progress: 0       // 0..1, while running
+    readonly property string status: ""      // "Reading the file... 40%", or why it could not be
+    readonly property bool   failed: false   // ...status is an error
+    readonly property string verdict: ""     // what the hash in Verify is ("Matches the SHA-256")
+    readonly property int    verdictState: 0 // 0 nothing to say, 1 matches, 2 does not (or no hash)
+
+    function compute() native { fx::hashes::compute(); }
+    function cancel() native { fx::hashes::cancel(); }
+    function copy(text: string) native { fx::hashes::copy(text); }
+    function copyAll() native { fx::hashes::copy_all(); }
+    function verify(text: string) native { fx::hashes::verify(text); }
+}
+
+// File operations: the progress window, the conflict window and undo / redo.
+global Ops
+{
+    readonly property bool wanted: false     // the progress window has something to show
+    readonly property bool running: false    // some job is not finished
+    // The progress window is wanted in front: the status bar's job clicked, the
+    // palette, the last window closed with jobs to finish (moved each time).
+    readonly property int    showSerial: 0
+    // For the windows' status bars: "2 operations, 43%", "1 operation failed"; "" with no job.
+    readonly property string summary: ""
+    readonly property int    failed: 0       // jobs that failed and are still listed
+    // The status bars' current job (src/jobs.cpp tick()): the first running,
+    // else the first waiting, else the first failed; "" with none.
+    readonly property string jobTitle: ""
+    readonly property int    jobState: -1    // as JobRow.state
+    readonly property real   jobPercent: -1  // 0..100, -1 not known
+    readonly property string jobMore: ""     // the others: "+2 more", "1 failed"
+    // Every browser window is closed and Filo stays only to finish its jobs.
+    readonly property bool   background: false
+
+    readonly property bool   canUndo: false
+    readonly property bool   canRedo: false
+    readonly property string undoText: ""    // "Undo copy of 3 items"
+    readonly property string redoText: ""
+
+    // A name that clashes, asked by the conflict window.
+    readonly property bool   asking: false
+    readonly property int    askSerial: 0
+    readonly property string askTitle: ""    // the job's
+    readonly property string askName: ""
+    readonly property string askWhere: ""    // the folder it goes into
+    readonly property string askFrom: ""     // "12.3 MB (larger)", or "Folder"
+    readonly property string askTo: ""
+    readonly property string askFromTime: "" // "2026-11-16 14:02:11"
+    readonly property string askToTime: ""
+    readonly property bool   askSameKind: true   // both files or both folders: it can be replaced
+    // The other is not in the folder: it is another item of the same job going
+    // to that name (a subfolder search's two "a.txt" pasted into one folder).
+    readonly property bool   askOwn: false
+    readonly property int    askNewer: 0     // 1 the one coming is newer, -1 older, 0 the same
+    readonly property int    askLeft: 0      // this one and those after it in the job
+
+    // 0 replace, 1 skip, 2 keep both, 3 replace if newer, -1 cancel the job.
+    function answer(choice: int, all: bool) native { fx::jobs::answer(choice, all); }
+    function cancel(id: int) native { fx::jobs::cancel(id); }
+    function pause(id: int, paused: bool) native { fx::jobs::pause(id, paused); }
+    function startNow(id: int) native { fx::jobs::start_now(id); }
+    function move(id: int, by: int) native { fx::jobs::move(id, by); }
+    function dismiss(id: int) native { fx::jobs::dismiss(id); }
+    // A cut-off job's row (state 9): carried on.
+    function resume(id: int) native { fx::jobs::resume_cut(id); }
+    function dismissAll() native { fx::jobs::dismiss_all(); }
+    function cancelAll() native { fx::jobs::cancel_all(); }
+    function show() native { fx::jobs::show(); }
+    function copyError(id: int) native { fx::jobs::copy_error(id); }
+
+    function undo(pane: int) native { fx::bridge::undo(pane); }
+    function redo(pane: int) native { fx::bridge::redo(pane); }
+}
+
+// A drive, for the Storage section.
+struct DriveRow
+{
+    root: string           // "C:\"
+    label: string          // "Windows (C:)"
+    free: string           // "120 GB free of 476 GB"
+    used: real             // 0..1
+    icon: string           // the drive's own picture; empty: a plain glyph
+}
+
+// One line of the tree at the left (src/tree.h).
+struct TreeRow
+{
+    label: string
+    kind: int              // 0 a section's heading, 1 a folder, 2 a drive, 3 a pinned place, 4 a drive of Storage
+    sub: string            // a Storage row's second line: "120 GB free of 476 GB"
+    used: real             // a Storage row: how full the drive is, 0..1 (its bar)
+    depth: int
+    expandable: bool
+    expanded: bool
+    current: bool          // the folder the window shows
+    icon: string           // its picture's source; empty: a plain glyph
+}
+
+// One setting, as the settings window draws it (src/config.cpp).
+struct SettingRow
+{
+    key: string
+    label: string
+    hint: string
+    kind: int              // 1 on or off, 2 a number, 3 one of `choices`, 4 text; 5 (a search's) an action or a command, `text` its page
+    on: bool
+    num: int               // the number, or the choice's index
+    min: int
+    max: int
+    text: string
+    choices: list<string>
+    sub: bool              // shown under the switch it depends on, indented
+    palette: string        // a colour (kind 4, text #RRGGBB): picked from this ColorPickerPalette preset
+    autoable: bool         // a colour that may be empty (automatic): an Auto button empties it
+    paletteLead: list<string>  // colours shown before the preset's (transparent is one: #00000000)
+    paletteColors: list<string> // the palette's colours instead of the preset's
+    themeFirst: bool       // first, the theme's window fill: the text empty is it
+    tenths: bool           // a number with one decimal: num, min and max are tenths (165 = 16.5)
+    browse: int            // a text with a Browse button: 1 picks a folder, 2 a font (0: none)
+}
+
+// One of the user's commands, as the settings window's Commands page edits it (src/commands.h).
+struct CommandRow
+{
+    name: string
+    program: string
+    start: string          // the folder it starts in; empty: the folder shown
+    parameters: string     // with {items} {item} {folder} {name} {stem} {ext}; empty: {items}
+    extensions: string     // "png; jpg": only for these; empty: any
+    hotkey: string         // "Ctrl+Alt+E"; empty: none
+    each: bool             // started once for each selected item, not once with all
+    menu: bool             // also in the context menu
+    toolbar: bool          // also in the top bar
+    over: bool             // its hotkey is one Filo uses, and the command has it
+    bin: bool              // also offered inside the Recycle Bin
+    ownKey: bool           // its hotkey is one Filo uses
+    applies: int           // 0 anything, 1 files, 2 folders
+    clash: string          // what stands in the hotkey's way, said to the user
+    key: int               // the hotkey as key codes, for the editor
+    mods: int
+}
+
+// A saved session, as the Manage window shows it (src/sessions.h).
+struct SessionRow
+{
+    name: string
+    when: string           // when it was saved, as the list's dates are written
+    windows: string        // "3 windows"
+    folders: string        // its windows' folders, one a line
+    fixed: bool            // Default: never deleted
+    loaded: bool           // the loaded session
+}
+
+// Saved sessions (src/sessions.h): ☰ > Sessions and the Manage window.
+global Sess
+{
+    readonly property list<string> labels: []   // the menu's entries: "Name (loaded)  —  2026-12-01 14:05"
+    readonly property int          count: 0
+    readonly property int          loaded: -1      // the loaded session's index; -1: none
+    readonly property bool         enabled: false  // Settings > Sessions' main switch
+    readonly property bool         autoSave: false
+    readonly property int          openSerial: 0   // moved when the Manage window is wanted
+
+    function save(name: string) native { fx::sessions::save(name); }
+    function nextName() -> string native { return fx::sessions::next_name(); }
+    function add(index: int) native { fx::sessions::add(index); }
+    function load(index: int) native { fx::sessions::load_session(index); }
+    function needsAsk(index: int) -> bool native { return fx::sessions::needs_ask(index); }
+    function saveLoaded() native { fx::sessions::save_loaded(); }
+    function unsavedAsk() -> bool native { return fx::sessions::unsaved_ask(); }
+    function exitAll() native { fx::sessions::exit_all(); }
+    function setAutoSave(on: bool) native { fx::sessions::set_auto_save(on); }
+    function rename(index: int, name: string) native { fx::sessions::rename(index, name); }
+    function move(index: int, by: int) native { fx::sessions::move(index, by); }
+    function remove(index: int) native { fx::sessions::remove(index); }
+    function manage() native { fx::sessions::manage(); }
+}
+
+// The user's commands: what the windows read of them, and what the settings page asks.
+global Cmd
+{
+    readonly property list<string> taken: []       // Filo's own hotkeys a command has taken over
+    readonly property list<string> menuNames: []   // the commands shown in the context menu...
+    readonly property list<int>    menuIndex: []   // ...and which each is
+    readonly property list<string> barIcons: []    // the commands shown in the top bar: their programs' icons,
+    readonly property list<string> barTips: []     // their names,
+    readonly property list<int>    barIndex: []    // and which each is
+    readonly property list<string> barIds: []      // ...their ids, which the bar's arrangement knows them by
+    readonly property list<bool>   barBin: []      // ...and whether each is offered in the Recycle Bin
+    // The menu's lists for a window in the Recycle Bin: the commands switched on there.
+    // (The bar has no such lists: it hides the others there by barBin.)
+    readonly property list<string> binMenuNames: []
+    readonly property list<int>    binMenuIndex: []
+    // The context menus' commands by id, parallel to menuNames / menuIndex
+    // (src/menuorder.h places them), and whether each is offered in the Recycle Bin.
+    readonly property list<string> menuIds: []
+    readonly property list<bool>   menuBin: []
+    // A command wants to be confirmed (many items): which window asks, and what.
+    readonly property int    askSerial: 0
+    readonly property int    askPane: 0
+    readonly property string askText: ""
+
+    // What Browse picked for the editor, and a number moved each time it did.
+    readonly property string browsed: ""
+    readonly property int    browsedFor: 0      // the editor opening that asked (Browse...)
+    readonly property int    browsedWhat: 0     // which picker: 0 the program, 1 the Start in folder
+    readonly property int    browsedSerial: 0
+
+    function save(index: int, name: string, program: string, start: string, parameters: string, extensions: string,
+                  key: int, modifiers: int, each: bool, menu: bool, toolbar: bool, over: bool, applies: int,
+                  inBin: bool) -> int native {
+        return fx::commands::save(index, name, program, start, parameters, extensions, key, modifiers, each, menu, toolbar, over, applies, inBin);
+    }
+    function remove(index: int) native { fx::commands::remove(index); }
+    function duplicate(index: int) native { fx::commands::duplicate(index); }
+    // A picker (0 the program, 1 a folder) opened on `current`.
+    function browse(asker: int, what: int, current: string) native { fx::commands::browse(asker, what, current); }
+    function keyText(key: int, modifiers: int) -> string reads() native { return fx::commands::hotkey_text(key, modifiers); }
+    // A key that types a character, without Ctrl or Alt: never a hotkey.
+    function plainKey(key: int, modifiers: int) -> bool reads() native { return fx::commands::is_plain_key(key, modifiers); }
+    function isOwnKey(key: int, modifiers: int) -> bool reads() native { return fx::commands::is_own_key(key, modifiers); }
+    function keyClash(index: int, key: int, modifiers: int, over: bool) -> string reads() native {
+        return fx::commands::hotkey_clash(index, key, modifiers, over);
+    }
+    // The command a key is the hotkey of, -1 for none.
+    function forKey(key: int, modifiers: int) -> int native { return fx::commands::by_key(key, modifiers); }
+    function runPending(pane: int) native { fx::commands::run_pending(pane); }
+    function dropPending(pane: int) native { fx::commands::drop_pending(pane); }
+    // Texts that name the placeholders (a .dil string would take their braces for values).
+    function help() -> string reads() native { return fx::commands::help_text(); }
+    function itemsWord() -> string reads() native { return fx::commands::items_word(); }
+}
+
+// What a window's top bar shows (src/barorder.h, fx::bar::plan).
+struct BarPlan
+{
+    pv: list<bool>        // each fixed button, in fx::bar::Slot order: shown
+    dv: list<bool>        // each divider, by its place among the order's dividers: shown
+    cv: list<bool>        // each command of the bar (Cmd.barIds), by index: shown
+    more: list<string>    // the pieces ⋯ lists, in the bar's order
+    moreShown: bool       // ⋯ is there
+    pathW: real           // the path's width, worked out rather than read back
+}
+
+// The top bar's arrangement and its edit mode (src/barorder.h).
+global Bar
+{
+    function defaults(cmdIds: list<string>) -> list<string> reads() native { return fx::bar::defaults(cmdIds); }
+    function merge(order: string, known: string, cmdIds: list<string>) -> list<string> reads() native {
+        return fx::bar::merge(order, known, cmdIds);
+    }
+    function save(keys: list<string>, cmdIds: list<string>) native { fx::bar::save(keys, cmdIds); }
+    function resetSaved() native { fx::bar::reset_saved(); }
+    function moved(keys: list<string>, from: int, to: int) -> list<string> reads() native { return fx::bar::moved(keys, from, to); }
+    function removed(keys: list<string>, at: int) -> list<string> reads() native { return fx::bar::removed(keys, at); }
+    function inserted(keys: list<string>, at: int, key: string) -> list<string> reads() native {
+        return fx::bar::inserted(keys, at, key);
+    }
+    function deleted(keys: list<string>, cmdIds: list<string>) -> list<string> reads() native { return fx::bar::deleted(keys, cmdIds); }
+    function deletable(key: string) -> bool reads() native { return fx::bar::deletable(key); }
+    function divs(keys: list<string>) -> int reads() native { return fx::bar::divs(keys); }
+    function cmdIndex(key: string, cmdIds: list<string>) -> int reads() native { return fx::bar::cmd_index(key, cmdIds); }
+    function plan(keys: list<string>, cmdIds: list<string>, cmdBin: list<bool>, ww: real, inBin: bool, binTop: bool,
+                  onDevice: bool, editing: bool, searchW: real, searchOnTop: bool) -> BarPlan reads() native {
+        return fx::bar::plan(keys, cmdIds, cmdBin, ww, inBin, binTop, onDevice, editing, searchW, searchOnTop);
+    }
+    function apply(pane: int, keys: list<string>, cmdIds: list<string>) native { fx::bar::apply(pane, keys, cmdIds); }
+    function setDragged(pane: int, at: int) native { fx::bar::set_dragged(pane, at); }
+}
+
+// What a context menu shows as it opens (src/menuorder.h, fx::menus::plan): its
+// entries -- actions and commands, the order without separators and submenus,
+// a row each of the menu's Repeater -- and the rest.
+struct MenuPlan
+{
+    keys: list<string>         // the entries, in the order
+    text: list<string>         // each one's text
+    shown: list<bool>          // ...whether it shows here
+    on: list<bool>             // ...and whether it can be picked
+    seps: list<bool>           // each separator, by its place among the order's: shown
+    sortShown: bool            // the Sort by submenu
+    hashShown: bool            // the Copy hash submenu
+    moreShown: bool            // the More commands submenu, and what it lists
+    moreNames: list<string>
+    moreIndex: list<int>
+}
+
+// A row of the settings window's Menus page (src/menuorder.h).
+struct MenuRow
+{
+    key: string
+    label: string
+    note: string           // where it shows, when that is narrower than anywhere
+    kind: int              // 0 an action, 1 a separator, 2 a submenu, 3 a command
+}
+
+// The context menus' arrangement: what a window's menus show, and what the
+// Menus page edits (src/menuorder.h). `which`: 0 the items menu, 1 the folder menu.
+global Mnu
+{
+    function order(which: int, saved: string, cmdIds: list<string>) -> list<string> reads() native {
+        return fx::menus::order(which, saved, cmdIds);
+    }
+    function entries(keys: list<string>) -> list<string> reads() native { return fx::menus::entries(keys); }
+    function seps(keys: list<string>) -> int reads() native { return fx::menus::seps(keys); }
+    function plan(which: int, keys: list<string>, ctx: int, view: int, zipBase: string, zipStem: string,
+                  undoText: string, redoText: string, cmdIds: list<string>, cmdNames: list<string>,
+                  cmdIndex: list<int>, cmdBin: list<bool>) -> MenuPlan reads() native {
+        return fx::menus::plan(which, keys, ctx, view, zipBase, zipStem, undoText, redoText, cmdIds, cmdNames, cmdIndex, cmdBin);
+    }
+    function apply(pane: int, which: int, keys: list<string>) native { fx::menus::apply(pane, which, keys); }
+
+    // The Menus page.
+    function show(which: int) native { fx::menus::show(which); }
+    function move(which: int, from: int, to: int) native { fx::menus::move(which, from, to); }
+    function remove(which: int, at: int) native { fx::menus::remove(which, at); }
+    function insert(which: int, at: int, key: string) -> int native { return fx::menus::insert(which, at, key); }
+    function reset(which: int) native { fx::menus::reset(which); }
+    // Read as the Add menu opens; `serial` moved each time, so it is asked again.
+    function addable(which: int, kind: int, serial: int) -> list<string> reads() native {
+        (void)serial;
+        return fx::menus::addable(which, kind);
+    }
+    function addableLabels(which: int, kind: int, serial: int) -> list<string> reads() native {
+        (void)serial;
+        return fx::menus::addable_labels(which, kind);
+    }
+}
+
+// A row of the settings window's About page (src/about.h).
+struct AboutRow
+{
+    kind: int              // 0 the title, 1 a section's heading, 2 a fact, 3 a licence
+    label: string
+    text: string
+    path: string           // a folder an Open button shows in a Filo window; "" for none
+}
+
+global About
+{
+    // The live facts (memory, windows open) read again.
+    function refresh() native { fx::about::refresh(); }
+}
+
+// The settings the windows read, kept by src/bridge.cpp push_settings(), and
+// what the settings window asks.
+global Cfg
+{
+    readonly property int  rowHeight: 28
+    readonly property real fontSize: 16         // one decimal (16.5)
+    readonly property int  theme: 0           // 0 as Windows, 1 light, 2 dark
+    // The accent colour chosen, as 0..255 each; accentOwn false: Windows' own.
+    readonly property bool accentOwn: false
+    readonly property int  accentRed: 0
+    readonly property int  accentGreen: 120
+    readonly property int  accentBlue: 212
+    readonly property bool showStorage: true
+    readonly property bool searchOnTop: false
+    // Where the path's last crumb is cut when too wide (ui.pathElide): a Text elide word.
+    readonly property string pathElide: "ElideMiddle"
+    // The bar's arrangement as saved (src/barorder.h): its pieces in order, and
+    // every piece that order was made against; both "" for the default bar.
+    readonly property string barOrder: ""
+    readonly property string barKnown: ""
+    // The context menus' arrangement (src/menuorder.h): the items menu's and the
+    // folder menu's entries in order, "" for the default menu.
+    readonly property string menuItems: ""
+    readonly property string menuFolder: ""
+    readonly property int  hashAlgorithm: 0        // the Hash column's algorithm when put there (0 CRC-32 .. 3 SHA-256)
+    readonly property bool typeToFilter: true
+    readonly property bool recycle: true
+    readonly property bool confirmDelete: true     // ask before the Recycle Bin
+    readonly property bool confirmForever: true    // ask before a delete for good
+    readonly property bool clickRename: true       // a slow second click on a name renames
+    readonly property bool showExtensions: true    // names are shown with their extensions (rename selects up to it)
+    readonly property bool foldersFirst: true      // folders above files, whatever the sort (the sort menus' tick)
+    readonly property bool keysFromChild: false    // coming back: the keys go on from the moved item, not the view
+    readonly property int  scrollbarMs: 3000       // how long a scroll bar stays
+    // Zebra rows: on in the details view / the tree, and each one's two colours --
+    // the user's own (transparent: none), or (…Auto) the background / a very light grey.
+    readonly property bool  zebraList: false
+    readonly property bool  zebraTree: false
+    readonly property bool  listZebraFirstAuto: true
+    readonly property bool  listZebraSecondAuto: true
+    readonly property color listZebraFirst: "transparent"
+    readonly property color listZebraSecond: "transparent"
+    readonly property bool  treeZebraFirstAuto: true
+    readonly property bool  treeZebraSecondAuto: true
+    readonly property color treeZebraFirst: "transparent"
+    readonly property color treeZebraSecond: "transparent"
+    // Behind the file list and the tree: the user's colour, or (…Auto) the theme's window fill.
+    readonly property bool  paneBackgroundAuto: true
+    readonly property color paneBackground: "transparent"
+
+    // The settings window is wanted.
+    signal settingsRequested()
+    function open() native { ui::Cfg::settingsRequested(); }
+
+    function setBool(key: string, on: bool) native { fx::cfg::set_bool(key, on, "ui"); }
+    function toggle(key: string) native { fx::cfg::set_bool(key, !fx::cfg::b(key.c_str()), "menu or key: toggle"); }
+    function setInt(key: string, value: int) native { fx::cfg::set_int(key, value, "ui"); }
+    function setText(key: string, text: string) native { fx::cfg::set_text(key, text, "ui"); }
+    // The same, saying what changed it (settings-changes.log).
+    function setBoolFrom(key: string, on: bool, why: string) native { fx::cfg::set_bool(key, on, why); }
+    function setIntFrom(key: string, value: int, why: string) native { fx::cfg::set_int(key, value, why); }
+    function setTextFrom(key: string, text: string, why: string) native { fx::cfg::set_text(key, text, why); }
+    // A text setting's Browse (SettingRow.browse: 1 a folder, 2 a font): what is picked is written into it.
+    function browse(key: string, what: int, current: string) native { fx::commands::browse_setting(key, what, current); }
+    // A one-decimal setting's tenths shown ("16.5") and typed text read back.
+    function tenthsText(v: int) -> string reads() native { return fx::cfg::tenths_text(v); }
+    function parseTenths(text: string) -> int reads() native { return fx::cfg::parse_tenths(text); }
+    function resetAll() native { fx::cfg::reset_all(); }
+    function categories() -> list<string> reads() native { return fx::cfg::categories(); }
+    function showCategory(name: string) native { fx::cfg::show_category(name); }
+    function search(text: string) native { fx::cfg::search(text); }
+    function folder() -> string reads() native { return fx::narrow(fx::cfg::folder()); }
+}
+
+global Fx
+{
+    // Files are on the clipboard: Paste has something to do.
+    readonly property bool canPaste: false
+    // Items cut, waiting to be pasted (their rows dimmed): Escape cancels it.
+    readonly property bool hasCut: false
+
+    function newItem(pane: int, folder: bool) native { fx::bridge::new_item(pane, folder); }
+    function rename(pane: int, row: int, name: string) native { fx::bridge::rename(pane, row, name); }
+    function remove(pane: int, rows: list<int>, permanent: bool) native { fx::bridge::remove(pane, rows, permanent); }
+    function copy(pane: int, rows: list<int>, cut: bool) native { fx::bridge::copy(pane, rows, cut); }
+    function paste(pane: int) native { fx::bridge::paste(pane); }
+    function cancelCut() native { fx::bridge::cancel_cut(); }
+    // The Recycle Bin: the rows put back where they were deleted from; inside a
+    // deleted folder, the whole of it; every entry deleted for good.
+    function restore(pane: int, rows: list<int>) native { fx::bridge::restore(pane, rows); }
+    function restoreWhole(pane: int) native { fx::bridge::restore_whole(pane); }
+    function emptyBin(pane: int) native { fx::bridge::empty_bin(pane); }
+
+    // The folder's columns: a width, a field shown or not, a column moved.
+    function setColumnWidth(pane: int, column: int, width: real) native {
+        fx::bridge::set_column_width(pane, column, (int)lround(width));
+    }
+    function toggleField(pane: int, field: int) native { fx::bridge::toggle_field(pane, field); }
+
+    // Marks (src/marks.h). `how`: 0 toggle (all marked: unmarked, else all
+    // marked), 1 mark, 2 unmark.
+    function markRows(pane: int, rows: list<int>, how: int) native { fx::bridge::mark_rows(pane, rows, how); }
+    // 2 every row of `rows` is marked, 1 some, 0 none (the items menu's Mark / Unmark).
+    function markState(pane: int, rows: list<int>) -> int native { return fx::bridge::mark_state(pane, rows); }
+    // The next marked row after `from` (`by` 1) or before it (-1): selected and
+    // put in view; the status bar says when there is none.
+    function markStep(pane: int, from: int, by: int) native { fx::bridge::mark_step(pane, from, by); }
+    function selectMarked(pane: int) native { fx::bridge::select_marked(pane); }
+    function unmarkAll(pane: int) native { fx::bridge::unmark_all(pane); }
+    // The Hash column on or off (in the algorithm the settings name), and its algorithm (field 7..10).
+    function toggleHash(pane: int) native { fx::bridge::toggle_hash(pane); }
+    function setHashField(pane: int, field: int) native { fx::bridge::set_hash_field(pane, field); }
+    // The rows' files' hashes in the Hash column's algorithm onto the clipboard
+    // (worked out first when not known): one per line, or with their names.
+    function copyHashes(pane: int, rows: list<int>, names: bool) native { fx::bridge::copy_hashes(pane, rows, names); }
+    function cancelHashCopy(pane: int) native { fx::bridge::cancel_hash_copy(pane); }
+    // Worked out for the column, over its size limit too; `open`: its box then
+    // opens on that row (a slow click on one not known).
+    function computeHashes(pane: int, rows: list<int>) native { fx::bridge::compute_hashes(pane, rows, false); }
+    function computeHashOpen(pane: int, row: int) native { fx::bridge::compute_hashes(pane, {row}, true); }
+    // What the row's hash cell shows is a hash (not "", "...", "-").
+    function rowHasHash(pane: int, row: int) -> bool native { return fx::bridge::row_has_hash(pane, row); }
+    function moveColumn(pane: int, column: int, by: int) native { fx::bridge::move_column(pane, column, by); }
+    function resetLayout(pane: int) native { fx::bridge::reset_layout(pane); }
+    function layoutAsDefault(pane: int) native { fx::bridge::layout_as_default(pane); }
+
+    function setFilter(pane: int, text: string) native { fx::bridge::set_filter(pane, text); }
+    function setDeep(pane: int, deep: bool) native { fx::bridge::set_deep(pane, deep); }
+    function setPartial(pane: int, partial: bool) native { fx::bridge::set_partial(pane, partial); }
+    function setRank(pane: int, rank: bool) native { fx::bridge::set_rank(pane, rank); }
+
+    function treeToggle(pane: int, row: int) native { fx::tree::toggle(pane, row); }
+    // A tree row with folders under it that is not open yet (what a drag resting on it opens).
+    function treeCanOpen(pane: int, row: int) -> bool native { return fx::tree::can_open(pane, row); }
+    function treeOpen(pane: int, row: int) native {
+        const std::string path = fx::tree::path_of(pane, row);
+        if (!path.empty())
+            fx::bridge::go(pane, path);
+    }
+
+    // A window is wanted, showing `path` (empty: the start folder): Ctrl+N,
+    // or Filo.exe started again.
+    signal openRequested(path: string)
+    // A window asked to close (a session loaded in its place): the window of that pane closes.
+    signal closeRequested(pane: int)
+    // A session's window used last, once its windows are up: that window comes to the front.
+    signal activateRequested(pane: int)
+
+    // A name as a menu item is to show it: its '&' doubled (a menu item takes
+    // one for its access key's mark: "Tom & Jerry" showed "Tom  Jerry").
+    function menuText(s: string) -> string reads() native { return fx::menu_safe(s); }
+
+    function startPath() -> string native { return fx::bridge::start_path(); }
+    function requestWindow(path: string) native { fx::bridge::request_window(path); }
+    function requestWindowFrom(pane: int, path: string) native { fx::bridge::request_window_from(pane, path); }
+    function sessionWindows() -> list<string> native { return fx::bridge::session_windows(); }
+
+    function placeX(pane: int) -> int reads() native { return fx::bridge::place_x(pane); }
+    function placeY(pane: int) -> int reads() native { return fx::bridge::place_y(pane); }
+    function placeWidth(pane: int) -> int reads() native { return fx::bridge::place_width(pane); }
+    function placeHeight(pane: int) -> int reads() native { return fx::bridge::place_height(pane); }
+    function placed(pane: int) -> bool reads() native { return fx::bridge::placed(pane); }
+    function placeMaximized(pane: int) -> bool reads() native { return fx::bridge::place_maximized(pane); }
+    function placeMinimized(pane: int) -> bool reads() native { return fx::bridge::place_minimized(pane); }
+    function placeTree(pane: int) -> bool reads() native { return fx::bridge::place_tree(pane); }
+    function moved(pane: int, x: real, y: real, width: real, height: real, visibility: int, tree: bool) native {
+        fx::bridge::moved(pane, (int)lround(x), (int)lround(y), (int)lround(width), (int)lround(height), visibility, tree);
+    }
+
+    function newPane(path: string) -> int native { return fx::bridge::new_pane(path); }
+    function closePane(pane: int) native { fx::bridge::close_pane(pane); }
+    function destroyPane(pane: int) native { fx::bridge::destroy_pane(pane); }
+
+    function placeTreeWidth(pane: int) -> int reads() native { return fx::bridge::place_tree_width(pane); }
+    function placeColumn(pane: int, column: int) -> int reads() native { return fx::bridge::place_column(pane, column); }
+    function layoutChanged(pane: int, tree: real, modified: real, type: real, size: real) native {
+        fx::bridge::layout_changed(pane, (int)lround(tree), (int)lround(modified), (int)lround(type), (int)lround(size));
+    }
+    function togglePin(pane: int) native { fx::bridge::toggle_pin(pane); }
+
+    // The view of the pane's folder, and the selection of the List and Icons views.
+    function setView(pane: int, mode: int) native { fx::bridge::set_view(pane, mode); }
+    function setThumbSize(pane: int, size: int) native { fx::bridge::set_thumb_size(pane, size); }
+    function noteView(pane: int, scrollY: real, first: int, last: int, unit: real, cols: int) native { fx::bridge::note_view(pane, scrollY, first, last, unit, cols); }
+    function pick(pane: int, row: int, ctrl: bool, shift: bool) native { fx::bridge::pick(pane, row, ctrl, shift); }
+    function pickStep(pane: int, by: int, shift: bool) native { fx::bridge::pick_step(pane, by, shift); }
+    // The row the keys are at, the selection left as it is (List and Icons).
+    function setCursor(pane: int, row: int) native { fx::bridge::set_cursor(pane, row); }
+    function pickAll(pane: int) native { fx::bridge::pick_all(pane); }
+    function pickNone(pane: int) native { fx::bridge::pick_none(pane); }
+    function isPicked(pane: int, row: int) -> bool native { return fx::bridge::is_picked(pane, row); }
+    function picked(pane: int) -> list<int> native { return fx::bridge::picked(pane); }
+    // The details table's selected rows, top to bottom (read from its selected runs).
+    function tableRows(pane: int) -> list<int> native { return fx::bridge::table_rows(pane); }
+    // A band dragged over the list: the rows, or the icons' cells, it covers are the selection.
+    function selectSpan(pane: int, first: int, last: int) native { fx::bridge::select_span(pane, first, last); }
+    function pickBlock(pane: int, line0: int, line1: int, col0: int, col1: int, cols: int) native { fx::bridge::pick_block(pane, line0, line1, col0, col1, cols); }
+    // The delete question: what it is asked about is kept, and that is what an answer deletes.
+    function holdRemove(pane: int, rows: list<int>) native { fx::bridge::hold_remove(pane, rows); }
+    function removeHeld(pane: int, permanent: bool) native { fx::bridge::remove_held(pane, permanent); }
+    // The selection's size of the folder's total; the other arguments only say when to read it again.
+    function selectionSize(pane: int, tick: int, count: int, cursor: int, total: string) -> string reads() native {
+        (void)tick; (void)count; (void)cursor; (void)total;
+        return fx::bridge::selection_size(pane);
+    }
+    function ctrlDown() -> bool native { return fx::bridge::ctrl_down(); }
+    function nameOfRow(pane: int, row: int) -> string native { return fx::bridge::name_of_row(pane, row); }
+    function shownNameOfRow(pane: int, row: int) -> string native { return fx::bridge::shown_name_of_row(pane, row); }
+    // A row's path, and the row a path is on now (-1: no longer shown): what a
+    // menu or a dialog opened on a row acts on, since rows move while it is open.
+    function pathOfRow(pane: int, row: int) -> string native { return fx::bridge::path_of_row(pane, row); }
+    function rowOfPath(pane: int, path: string, hint: int) -> int native { return fx::bridge::row_of_path(pane, path, hint); }
+    function renameAt(pane: int, path: string, row: int, name: string) native { fx::bridge::rename_at(pane, path, row, name); }
+    // How many browser windows are open; and the last one closing with "finish
+    // the jobs in the background".
+    function openWindows() -> int native { return fx::bridge::open_windows(); }
+    function keepForJobs() native { fx::bridge::keep_for_jobs(); }
+
+    // Drag and drop (src/dnd.h): what a drag over the window is over (1 the
+    // list's row, -1 for none; 2 the tree's row; 0 neither), and rows dragged out.
+    function dragOn(pane: int, zone: int, row: int) native { fx::bridge::drag_on(pane, zone, row); }
+    function startDrag(pane: int, rows: list<int>) -> bool native { return fx::bridge::start_drag(pane, rows); }
+
+    // Runs one of the user's commands on the rows selected. False when it does not take them.
+    function runCommand(pane: int, command: int, rows: list<int>) -> bool native { return fx::bridge::run_command(pane, command, rows); }
+
+    // The context menu.
+    function rowIsFolder(pane: int, row: int) -> bool native { return fx::bridge::row_is_folder(pane, row); }
+    function openInNewWindow(pane: int, row: int) native { fx::bridge::open_in_new_window(pane, row); }
+    function copyPaths(pane: int, rows: list<int>) native { fx::bridge::copy_paths(pane, rows); }
+    function properties(pane: int, rows: list<int>) native { fx::bridge::properties(pane, rows); }
+    function hashes(pane: int, rows: list<int>) native { fx::bridge::open_hashes(pane, rows); }
+    function pinRow(pane: int, row: int) native { fx::bridge::pin_row(pane, row); }
+    function shellMenu(pane: int, rows: list<int>) native { fx::bridge::shell_menu(pane, rows); }
+    function shellMenuAt(pane: int, rows: list<int>, x: real, y: real) native { fx::bridge::shell_menu_at(pane, rows, x, y); }
+    function shiftDown() -> bool native { return fx::bridge::shift_down(); }
+
+    // Zips: the rows into a .zip beside them; a .zip extracted (0 here, 1 into
+    // a folder named after it, 2 somewhere picked).
+    function rowIsZip(pane: int, row: int) -> bool native { return fx::bridge::row_is_zip(pane, row); }
+    function compress(pane: int, rows: list<int>) native { fx::bridge::compress(pane, rows); }
+    function zipName(pane: int, rows: list<int>) -> string native { return fx::bridge::zip_name(pane, rows); }
+    function extract(pane: int, row: int, how: int) native { fx::bridge::extract(pane, row, how); }
+
+    // The palette: what is typed, and a row picked ("" when a folder was gone
+    // to; "a:<action>" or "c:<command>" for the window to do).
+    function paletteQuery(pane: int, text: string) native { fx::palette::set_query(pane, text); }
+    function palettePick(pane: int, index: int) -> string native { return fx::palette::pick(pane, index); }
+    function paletteEnter(pane: int, index: int) -> string native { return fx::palette::enter(pane, index); }
+    // "c:3" -> 3: the command a palette line stands for; -1 when it names none
+    // (atoi read anything that was not a number as 0: the first command ran).
+    function commandOf(picked: string) -> int native { return fx::bridge::command_of(picked); }
+
+    // Pins moved in the tree; a tree row's place among the pins (-1: not a pin).
+    function movePin(pane: int, row: int, by: int) native { fx::bridge::move_pin(pane, row, by); }
+    function movePinOver(pane: int, row: int, overRow: int) native { fx::bridge::move_pin_over(pane, row, overRow); }
+    function pinLine(pane: int, row: int, overRow: int) -> int native { return fx::bridge::pin_line(pane, row, overRow); }
+    function pinOfRow(pane: int, row: int) -> int native { return fx::bridge::pin_of_row(pane, row); }
+    function pinCount() -> int native { return fx::bridge::pin_count(); }
+
+    // Batch rename and the properties editor, on the rows (or a tree row's folder).
+    function batchRename(pane: int, rows: list<int>) native { fx::bridge::batch_rename(pane, rows); }
+    function editProps(pane: int, rows: list<int>) native { fx::bridge::edit_props(pane, rows); }
+    function editPropsPath(pane: int, path: string) native { fx::bridge::edit_props_path(pane, path); }
+    function editPropsHere(pane: int) native { fx::bridge::edit_props(pane, {}); }
+
+    // The tree's context menu: a row's path, and the entries on it.
+    function treePath(pane: int, row: int) -> string native { return fx::tree::path_of(pane, row); }
+    function pathIsPlain(path: string) -> bool native { return fx::bridge::path_is_plain(path); }
+    function sizeStorage(pane: int) native { fx::bridge::size_storage(pane); }
+    function pathIsPinned(path: string) -> bool reads() native { return fx::bridge::path_is_pinned(path); }
+    function openPath(pane: int, path: string) native { fx::bridge::open_path(pane, path); }
+    // The Overview's tiles: the drive of tile `i` opened; the tile of a drive's root (-1 for none).
+    function openDrive(pane: int, i: int) native { fx::bridge::open_drive(pane, i); }
+    function driveIndex(root: string) -> int native { return fx::bridge::drive_index(root); }
+    // ...and the root of tile `i` ("" for none): the Menu key's menu on it.
+    function driveRoot(i: int) -> string native { return fx::bridge::drive_root(i); }
+    // Typed on the tiles: the tile whose name or letter starts with `prefix`, after `from`; -1 for none.
+    function driveJump(prefix: string, from: int) -> int native { return fx::bridge::drive_jump(prefix, from); }
+    // A tree row's or tile's menu: the shell's Properties / menu, Filo's properties editor.
+    function pathShellKnown(path: string) -> bool reads() native { return fx::bridge::path_shell_known(path); }
+    function pathPropsEditable(path: string) -> bool reads() native { return fx::bridge::path_props_editable(path); }
+    function thisPcPath() -> string native { return fx::bridge::this_pc_path(); }
+    function openPathInNewWindow(pane: int, path: string) native { fx::bridge::open_path_in_new_window(pane, path); }
+    function clipPath(path: string, cut: bool) native { fx::bridge::clip_path(path, cut); }
+    function pasteInto(pane: int, folder: string) native { fx::bridge::paste_into(pane, folder); }
+    function pathCanMake(path: string) -> bool reads() native { return fx::bridge::path_can_make(path); }
+    // Rename, cut, delete or zip asked where the rows are drives, shares or places: said why not.
+    function cantChange(pane: int) native { fx::bridge::cant_change(pane); }
+    // A line in the window's status bar for a few seconds.
+    function sayNote(pane: int, text: string) native { fx::bridge::note(pane, text, 4000); }
+    function copyPathText(pane: int, path: string) native { fx::bridge::copy_path_text(pane, path); }
+    function renamePath(pane: int, path: string, name: string) native { fx::bridge::rename_path(pane, path, name); }
+    function removePath(pane: int, path: string, permanent: bool) native { fx::bridge::remove_path(pane, path, permanent); }
+    function pinPath(path: string) native { fx::bridge::pin_path(path); }
+    function propertiesPath(path: string) native { fx::bridge::properties_path(path); }
+    function shellMenuPath(pane: int, path: string) native { fx::bridge::shell_menu_path(pane, path); }
+    function leafOf(path: string) -> string native {
+        const size_t cut = path.find_last_of('\\');
+        return cut == std::string::npos ? path : path.substr(cut + 1);
+    }
+
+    function go(pane: int, path: string) native { fx::bridge::go(pane, path); }
+    function goCrumb(pane: int, crumb: int) native { fx::bridge::go_crumb(pane, crumb); }
+    function crumbFit(names: list<string>, textSize: real, boxW: real, scale: real) -> list<real> reads() native { return fx::bridge::crumb_fit(names, textSize, boxW, scale); }
+    function back(pane: int) native { fx::bridge::back(pane); }
+    function forward(pane: int) native { fx::bridge::forward(pane); }
+    function up(pane: int) native { fx::bridge::up(pane); }
+    function refresh(pane: int) native { fx::bridge::refresh(pane); }
+    function sortBy(pane: int, key: int) native { fx::bridge::sort_by(pane, key); }
+    // The sort menus and actions: by a field (0 name ... 6 attributes), and the other way round.
+    function sortByField(pane: int, field: int) native { fx::bridge::sort_by_field(pane, field); }
+    function sortReverse(pane: int) native { fx::bridge::sort_reverse(pane); }
+
+    // Enter or a double click on a row: a folder is gone into, a file opened.
+    function activate(pane: int, row: int) native { fx::bridge::activate(pane, row); }
+    // The same with the rows selected: several of them are all opened (asked
+    // first past the settings' count; openHeld is the yes).
+    function activateRows(pane: int, row: int, rows: list<int>) native { fx::bridge::activate_rows(pane, row, rows); }
+    function openHeld(pane: int) native { fx::bridge::open_held(pane); }
+    function undoAnswer(pane: int, yes: bool) native { fx::bridge::undo_answer(pane, yes); }
+}
