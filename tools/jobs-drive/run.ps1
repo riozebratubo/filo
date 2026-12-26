@@ -241,6 +241,10 @@ try {
     New-Work
     $out.Add('==== the tree'); foreach ($l in (Get-Shape $from)) { $out.Add($l) }
 
+    # A folder typed into the path box (lower case, a ".." in it), then worked in: the bridge's own way there.
+    $typed = (Join-Path $to '..\FROM').ToLower()
+    Scenario 'typed-path-zip' @{} $to "{path};wait:400;text:$typed;{enter};wait:1500;$zip" @($from, $to)
+
     foreach ($e in @(@('own', @{ 'ops.engine' = 0 }), @('shell', @{ 'ops.engine' = 1 }))) {
         $n = $e[0]; $s = $e[1]
         Scenario "delete-for-good-$n" $s $from "{all};wait:300;{forever};wait:4000" @($from)
