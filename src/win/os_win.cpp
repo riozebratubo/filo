@@ -7,6 +7,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <psapi.h>
 #include <shlobj.h>
 
 #include <vector>
@@ -60,6 +61,157 @@ bool read_file(const PathStr& path, std::string& out, int64_t limit, unsigned fl
         *whole = read_ok;
     return true;
 }
+
+uint32_t last_error() { return ::GetLastError(); }
+
+uint32_t attrs(const PathStr& path) { return ::GetFileAttributesW(path.c_str()); }
+
+namespace {
+int64_t ticks_of(const FILETIME& t) { return ((int64_t)t.dwHighDateTime << 32) | t.dwLowDateTime; }
+FILETIME ft_of(int64_t ticks)
+{
+    FILETIME t;
+    t.dwLowDateTime  = (DWORD)(uint64_t)ticks;
+    t.dwHighDateTime = (DWORD)((uint64_t)ticks >> 32);
+    return t;
+}
+DateTime date_of(const SYSTEMTIME& t)
+{
+    DateTime d;
+    d.year = t.wYear, d.month = t.wMonth, d.day = t.wDay;
+    d.hour = t.wHour, d.minute = t.wMinute, d.second = t.wSecond, d.ms = t.wMilliseconds;
+    d.weekday = t.wDayOfWeek;
+    return d;
+}
+} // namespace
+
+bool stat(const PathStr& path, Info& out)
+{
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (!::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a))
+        return false;
+    out.attrs = a.dwFileAttributes;
+    out.size  = (int64_t)(((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow);
+    out.ctime = ticks_of(a.ftCreationTime);
+    out.atime = ticks_of(a.ftLastAccessTime);
+    out.mtime = ticks_of(a.ftLastWriteTime);
+    return true;
+}
+
+uint32_t list_dir(const PathStr& pattern, unsigned flags, const std::function<bool(const DirItem&)>& each, bool* opened)
+{
+    WIN32_FIND_DATAW f;
+    const HANDLE     h = ::FindFirstFileExW(pattern.c_str(), (flags & kListShortNames) ? FindExInfoStandard : FindExInfoBasic, &f,
+                                            (flags & kListFolders) ? FindExSearchLimitToDirectories : FindExSearchNameMatch,
+                                            nullptr, FIND_FIRST_EX_LARGE_FETCH);
+    if (opened)
+        *opened = h != INVALID_HANDLE_VALUE;
+    if (h == INVALID_HANDLE_VALUE)
+        return ::GetLastError();
+    bool ended = false;
+    do {
+        DirItem it;
+        it.name       = f.cFileName;
+        it.short_name = (flags & kListShortNames) ? f.cAlternateFileName : L"";
+        it.attrs      = f.dwFileAttributes;
+        it.size       = (int64_t)(((uint64_t)f.nFileSizeHigh << 32) | f.nFileSizeLow);
+        it.ctime      = ticks_of(f.ftCreationTime);
+        it.mtime      = ticks_of(f.ftLastWriteTime);
+        if (!each(it)) {
+            ended = true;
+            break;
+        }
+    } while (::FindNextFileW(h, &f));
+    const DWORD e = ended ? ERROR_NO_MORE_FILES : ::GetLastError();
+    ::FindClose(h);
+    return e == ERROR_NO_MORE_FILES ? 0 : e;
+}
+
+bool replace_file(const PathStr& from, const PathStr& to)
+{
+    return ::MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING) != FALSE;
+}
+
+bool copy_file(const PathStr& from, const PathStr& to, bool keep)
+{
+    return ::CopyFileW(from.c_str(), to.c_str(), keep ? TRUE : FALSE) != FALSE;
+}
+
+bool append_file(const PathStr& path, const std::string& text)
+{
+    HANDLE h = ::CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD      put = 0;
+    const bool ok  = ::WriteFile(h, text.data(), (DWORD)text.size(), &put, nullptr) != FALSE;
+    ::CloseHandle(h);
+    return ok;
+}
+
+// (The size it needs asked first: a 32,768-letter buffer made and zeroed at
+// every call was felt where this is asked at every letter typed.)
+PathStr full_path(const PathStr& p)
+{
+    const DWORD need = ::GetFullPathNameW(p.c_str(), 0, nullptr, nullptr);
+    if (need <= 1)
+        return PathStr();
+    std::wstring full(need, L'\0');
+    const DWORD  n = ::GetFullPathNameW(p.c_str(), need, &full[0], nullptr);
+    if (n == 0 || n >= need)
+        return PathStr();
+    full.resize(n);
+    return full;
+}
+
+void sleep_ms(unsigned ms) { ::Sleep(ms); }
+
+DateTime local_now()
+{
+    SYSTEMTIME t{};
+    ::GetLocalTime(&t);
+    return date_of(t);
+}
+
+} // namespace os
+
+// (src/listing.h: the zone's rules for the date's own year.)
+bool utc_to_local(const ::_FILETIME& utc, ::_SYSTEMTIME& local);
+bool local_to_utc(const ::_SYSTEMTIME& local, ::_FILETIME& utc);
+
+namespace os {
+
+bool utc_to_local(int64_t ticks, DateTime& local)
+{
+    const FILETIME utc = ft_of(ticks);
+    SYSTEMTIME     t{};
+    if (!fx::utc_to_local(utc, t))
+        return false;
+    local = date_of(t);
+    return true;
+}
+
+bool local_to_utc(const DateTime& local, int64_t& ticks)
+{
+    SYSTEMTIME t{};
+    t.wYear = (WORD)local.year, t.wMonth = (WORD)local.month, t.wDay = (WORD)local.day;
+    t.wHour = (WORD)local.hour, t.wMinute = (WORD)local.minute, t.wSecond = (WORD)local.second;
+    t.wMilliseconds = (WORD)local.ms;
+    FILETIME utc{};
+    if (!fx::local_to_utc(t, utc))
+        return false;
+    ticks = ticks_of(utc);
+    return true;
+}
+
+Char upper_char(Char c)
+{
+    wchar_t one[2] = { c, 0 };
+    ::CharUpperW(one);
+    return one[0];
+}
+
+bool is_alnum(Char c) { return ::IsCharAlphaNumericW(c) != FALSE; }
 
 void upper(PathStr& s)
 {
@@ -142,6 +294,99 @@ bool work_area_near(const Rect& of, Rect& out)
     if (!::GetMonitorInfoW(::MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mi))
         return false;
     out = { mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom };
+    return true;
+}
+
+std::vector<PathStr> drive_roots()
+{
+    std::vector<PathStr> out;
+    wchar_t              all[512];
+    const DWORD          n = ::GetLogicalDriveStringsW(511, all);
+    for (const wchar_t* d = all; n > 0 && n < 512 && *d; d += wcslen(d) + 1)
+        if (::GetDriveTypeW(d) != DRIVE_NO_ROOT_DIR)
+            out.push_back(d);
+    return out;
+}
+
+// Into the longest buffer: an item past MAX_PATH gave no volume and no flags.
+uint32_t volume_flags(const PathStr& path)
+{
+    DWORD                flags = 0;
+    std::vector<wchar_t> root(32768, L'\0');
+    if (::GetVolumePathNameW(path.c_str(), root.data(), (DWORD)root.size()))
+        ::GetVolumeInformationW(root.data(), nullptr, 0, nullptr, nullptr, &flags, nullptr, 0);
+    return flags;
+}
+
+namespace {
+
+std::wstring reg_text(const wchar_t* name)
+{
+    wchar_t buf[256];
+    DWORD   size = sizeof buf;
+    if (::RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", name, RRF_RT_REG_SZ, nullptr,
+                       buf, &size) != ERROR_SUCCESS)
+        return std::wstring();
+    return buf;
+}
+
+DWORD reg_number(const wchar_t* name)
+{
+    DWORD v = 0, size = sizeof v;
+    if (::RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", name, RRF_RT_REG_DWORD, nullptr,
+                       &v, &size) != ERROR_SUCCESS)
+        return 0;
+    return v;
+}
+
+std::string narrow_text(const std::wstring& s)
+{
+    if (s.empty())
+        return std::string();
+    const int   n = ::WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0, nullptr, nullptr);
+    std::string out((size_t)(n > 0 ? n : 0), '\0');
+    if (n > 0)
+        ::WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), &out[0], n, nullptr, nullptr);
+    return out;
+}
+
+} // namespace
+
+// "Windows 11 Pro 25H2 (build 26300.1234)". The registry's product name still
+// says "Windows 10" on Windows 11; the build number tells them apart.
+std::string system_text()
+{
+    std::wstring product = reg_text(L"ProductName");
+    const std::wstring build = reg_text(L"CurrentBuildNumber");
+    const int          number = build.empty() ? 0 : _wtoi(build.c_str());
+    if (number >= 22000) {
+        const size_t at = product.find(L"Windows 10");
+        if (at != std::wstring::npos)
+            product.replace(at, 10, L"Windows 11");
+    }
+    if (product.empty())
+        product = L"Windows";
+    std::wstring out = product;
+    const std::wstring display = reg_text(L"DisplayVersion");
+    if (!display.empty())
+        out += L" " + display;
+    if (!build.empty()) {
+        out += L" (build " + build;
+        if (const DWORD ubr = reg_number(L"UBR"))
+            out += L"." + std::to_wstring(ubr);
+        out += L")";
+    }
+    return narrow_text(out);
+}
+
+bool memory_use(uint64_t& priv, uint64_t& resident)
+{
+    PROCESS_MEMORY_COUNTERS_EX m{};
+    m.cb = sizeof m;
+    if (!::GetProcessMemoryInfo(::GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&m, sizeof m))
+        return false;
+    priv     = m.PrivateUsage;
+    resident = m.WorkingSetSize;
     return true;
 }
 

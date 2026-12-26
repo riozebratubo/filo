@@ -13,8 +13,10 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace fx {
 
@@ -85,9 +87,71 @@ const unsigned kReadNoShareWrite = 2;
 bool read_file(const PathStr& path, std::string& out, int64_t limit, unsigned flags = 0, uint32_t* error = nullptr,
                bool* whole = nullptr);
 
+// The system's error for what this thread asked last and was refused.
+uint32_t last_error();
+
+// What `path` is: its attributes (kAttrNone when there is no such item, with
+// last_error() saying why), or all of `Info` (times in FILETIME ticks, UTC).
+struct Info
+{
+    uint32_t attrs = 0;
+    int64_t  size  = 0;
+    int64_t  ctime = 0, atime = 0, mtime = 0;
+};
+uint32_t attrs(const PathStr& path);
+bool     stat(const PathStr& path, Info& out);
+
+// A folder's items handed to `each` one at a time, "." and ".." among them
+// where the system lists them; `each` returning false ends it. `pattern` is
+// the folder with "*" after its separator. 0 when it ran to the folder's end
+// or was ended; else the error that stopped it -- before the first item
+// (`opened` false: err::not_found for a folder with nothing to give) or part
+// way (a share gone for a moment). The item's strings live for the call only.
+struct DirItem
+{
+    const Char* name;
+    const Char* short_name;   // its 8.3 name ("" for none), with kListShortNames
+    uint32_t    attrs;
+    int64_t     size;
+    int64_t     ctime, mtime;
+};
+const unsigned kListShortNames = 1;
+const unsigned kListFolders    = 2;   // folders are all that is wanted: a hint, files may still come
+uint32_t list_dir(const PathStr& pattern, unsigned flags, const std::function<bool(const DirItem&)>& each,
+                  bool* opened = nullptr);
+
+// `from` put in place of `to` (which may be there); `from` copied to `to`
+// (written over unless `keep`); `text` added at the end of `path`, made when
+// missing, in one write (whole lines, even from two programs at once).
+bool replace_file(const PathStr& from, const PathStr& to);
+bool copy_file(const PathStr& from, const PathStr& to, bool keep = false);
+bool append_file(const PathStr& path, const std::string& text);
+
+// `p` with its "." and ".." parts worked out ("C:\a\..\b" is "C:\b"); "" when
+// the system cannot say.
+PathStr full_path(const PathStr& p);
+
+void sleep_ms(unsigned ms);
+
+// A moment as a calendar shows it.
+struct DateTime
+{
+    int year = 0, month = 0, day = 0;   // month 1..12
+    int hour = 0, minute = 0, second = 0, ms = 0;
+    int weekday = 0;                    // 0 Sunday
+};
+DateTime local_now();
+// FILETIME ticks (UTC) as the local time it was on that date, by the time
+// zone's rules for that year, and back. False when it cannot be turned.
+bool utc_to_local(int64_t ticks, DateTime& local);
+bool local_to_utc(const DateTime& local, int64_t& ticks);
+
 // `s` in upper / lower case, as the system folds its own names (no locale).
 void upper(PathStr& s);
 void lower(PathStr& s);
+// One letter in upper case; whether it is a letter or a digit.
+Char upper_char(Char c);
+bool is_alnum(Char c);
 // The same text, case aside, compared by code unit as the system compares names.
 bool same_text(const PathStr& a, const PathStr& b);
 bool same_text(const Char* a, int na, const Char* b, int nb);
@@ -114,6 +178,19 @@ struct Rect
 };
 bool work_area_at_pointer(Rect& out);
 bool work_area_near(const Rect& of, Rect& out);
+
+// The roots there are to browse from: the drives ("C:\") on Windows.
+std::vector<PathStr> drive_roots();
+
+// What the volume `path` is on can do (FILE_FILE_COMPRESSION, FILE_SUPPORTS_ENCRYPTION, ...:
+// GetVolumeInformation's flags); 0 when it cannot be asked.
+uint32_t volume_flags(const PathStr& path);
+
+// For the About page: the system's name and version ("Windows 11 Pro 25H2
+// (build 26300.1234)"), and the memory this process holds, in bytes (false
+// when it cannot be asked).
+std::string system_text();
+bool        memory_use(uint64_t& priv, uint64_t& resident);
 
 } // namespace os
 

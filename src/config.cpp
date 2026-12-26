@@ -20,12 +20,6 @@
 #include "dil/runtime/dil_after.h"
 #include "dil/runtime/dil_log.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <shlobj.h>
-
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -310,12 +304,7 @@ std::wstring file() { return folder_now() + L"\\settings.json"; }
 // ---- where, and who --------------------------------------------------------------
 
 // The running filo.exe, whole.
-std::wstring exe_path()
-{
-    std::vector<wchar_t> exe(32768);
-    const DWORD          n = ::GetModuleFileNameW(nullptr, exe.data(), (DWORD)exe.size());
-    return std::wstring(exe.data(), n < exe.size() ? n : 0);
-}
+std::wstring exe_path() { return os::exe_path(); }
 
 // A folder's path as one folder name: "D:\apps\Filo" -> "D-apps-Filo". Each
 // Filo keeps its settings under the folder its exe runs from, so a test copy
@@ -380,15 +369,14 @@ std::wstring folder_now()
     const size_t cut    = beside.find_last_of(L'\\');
     if (cut != std::wstring::npos)
         beside.erase(cut);
-    if (!beside.empty() && ::GetFileAttributesW(long_path(beside + L"\\settings.json").c_str()) != INVALID_FILE_ATTRIBUTES)
+    if (!beside.empty() && os::attrs(long_path(beside + L"\\settings.json")) != os::kAttrNone)
         g_folder = beside;
     else {
-        PWSTR roaming = nullptr;
-        if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_CREATE, nullptr, &roaming)) && roaming)
-            g_folder = std::wstring(roaming) + L"\\Filo\\" + flat_name(beside);
+        const std::wstring roaming = os::known_folder(os::Folder::Settings, os::Known::Made);
+        if (!roaming.empty())
+            g_folder = roaming + L"\\Filo\\" + flat_name(beside);
         else
             g_folder = beside;
-        ::CoTaskMemFree(roaming);
     }
     return g_folder;
 }
@@ -410,32 +398,24 @@ void journal(const std::string& line)
     // (Through the long form, as every file of the settings folder: a portable
     // Filo's beside an exe past MAX_PATH were never read or written.)
     const std::wstring path = long_path(dir + L"\\settings-changes.log");
-    WIN32_FILE_ATTRIBUTE_DATA a{};
-    const bool                there = ::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a) != FALSE;
-    if (there && (a.nFileSizeHigh != 0 || a.nFileSizeLow > (1u << 20)))
-        ::MoveFileExW(path.c_str(), long_path(dir + L"\\settings-changes.old.log").c_str(), MOVEFILE_REPLACE_EXISTING);
+    os::Info   a;
+    const bool there = os::stat(path, a);
+    if (there && a.size > (1 << 20))
+        os::replace_file(path, long_path(dir + L"\\settings-changes.old.log"));
     // The folder made only when there is no log yet (a first run): it was
     // asked of the disk again at every line.
     if (!there)
         make_folders(dir);
-    HANDLE h = ::CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                             nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        return;
-    SYSTEMTIME t{};
-    ::GetLocalTime(&t);
+    const os::DateTime t = os::local_now();
     char stamp[40];
-    snprintf(stamp, sizeof stamp, "%04u-%02u-%02u %02u:%02u:%02u.%03u  ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
-             t.wSecond, t.wMilliseconds);
-    const std::string text = stamp + line + "\r\n";
-    DWORD put = 0;
-    ::WriteFile(h, text.data(), (DWORD)text.size(), &put, nullptr);   // one write: whole lines, even from two Filos
-    ::CloseHandle(h);
+    snprintf(stamp, sizeof stamp, "%04u-%02u-%02u %02u:%02u:%02u.%03u  ", (unsigned)t.year, (unsigned)t.month, (unsigned)t.day,
+             (unsigned)t.hour, (unsigned)t.minute, (unsigned)t.second, (unsigned)t.ms);
+    os::append_file(path, stamp + line + "\r\n");   // one write: whole lines, even from two Filos
 }
 
 std::string pid_text()
 {
-    return "pid " + std::to_string((unsigned long)::GetCurrentProcessId());
+    return "pid " + std::to_string((unsigned long)os::pid());
 }
 
 // A setting's value as the log writes it: a choice with its name, a switch as
@@ -444,10 +424,10 @@ std::string value_text(const Def& d, int v, const std::string& text);
 
 int64_t file_time()
 {
-    WIN32_FILE_ATTRIBUTE_DATA a;
-    if (!::GetFileAttributesExW(long_path(file()).c_str(), GetFileExInfoStandard, &a))
+    os::Info a;
+    if (!os::stat(long_path(file()), a))
         return 0;
-    return ((int64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
+    return a.mtime;
 }
 
 void defaults_into(Ints& ints, Texts& texts)
@@ -518,28 +498,19 @@ Read parse_file(Ints& ints, Texts& texts)
     // Opened sharing everything, delete too: Filo's own save (and another
     // Filo's) replaces the file by renaming over it, which an open without
     // FILE_SHARE_DELETE refuses.
-    HANDLE h = INVALID_HANDLE_VALUE;
-    for (int tries = 0; tries < 5 && h == INVALID_HANDLE_VALUE; ++tries) {
-        h = ::CreateFileW(long_path(file()).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                          nullptr, OPEN_EXISTING, 0, nullptr);
-        if (h != INVALID_HANDLE_VALUE)
+    std::string text;
+    bool        opened = false, read_ok = false;
+    for (int tries = 0; tries < 5 && !opened; ++tries) {
+        uint32_t e = 0;
+        opened     = os::read_file(long_path(file()), text, 1 << 20, 0, &e, &read_ok);
+        if (opened)
             break;
-        const DWORD e = ::GetLastError();
-        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND)
+        if (e == os::err::not_found || e == os::err::path_not_found)
             return Read::Missing;
-        ::Sleep(20);
+        os::sleep_ms(20);
     }
-    if (h == INVALID_HANDLE_VALUE)
+    if (!opened)
         return Read::Busy;
-    std::string   text;
-    LARGE_INTEGER size{};
-    bool          read_ok = ::GetFileSizeEx(h, &size) != 0;
-    if (read_ok && size.QuadPart > 0 && size.QuadPart < (1 << 20)) {
-        text.resize((size_t)size.QuadPart);
-        DWORD got = 0;
-        read_ok   = ::ReadFile(h, &text[0], (DWORD)text.size(), &got, nullptr) && got == text.size();
-    }
-    ::CloseHandle(h);
     if (!read_ok)
         return Read::Busy;
     dil::json::Value root;
@@ -697,27 +668,26 @@ bool write_file()
         const std::wstring here = long_path(file());
         const std::wstring bad  = here + L".bad";
         std::wstring       kept;
-        DWORD              err = 0;
-        if (::CopyFileW(here.c_str(), bad.c_str(), FALSE))
+        uint32_t           err = 0;
+        if (os::copy_file(here, bad))
             kept = L"settings.json.bad";
         else {
-            SYSTEMTIME t{};
-            ::GetLocalTime(&t);
+            const os::DateTime t = os::local_now();
             wchar_t stamp[40];
-            swprintf(stamp, 40, L".bad-%04u%02u%02u-%02u%02u%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
-                     t.wSecond);
-            if (::CopyFileW(here.c_str(), (here + stamp).c_str(), FALSE))
+            swprintf(stamp, 40, L".bad-%04u%02u%02u-%02u%02u%02u", (unsigned)t.year, (unsigned)t.month, (unsigned)t.day,
+                     (unsigned)t.hour, (unsigned)t.minute, (unsigned)t.second);
+            if (os::copy_file(here, here + stamp))
                 kept = std::wstring(L"settings.json") + stamp;
             else {
-                err = ::GetLastError();
+                err = os::last_error();
                 // Gone meanwhile (deleted by hand): nothing left to keep.
-                if (::GetFileAttributesW(here.c_str()) == INVALID_FILE_ATTRIBUTES)
+                if (os::attrs(here) == os::kAttrNone)
                     kept = L"-";
             }
         }
         if (kept.empty()) {
             dil::log_info("filo", "settings not saved: settings.json is not settings, and it could not be put aside "
-                                   "(error %lu)", err);
+                                   "(error %lu)", (unsigned long)err);
             journal("not saved: settings.json is not settings and could not be put aside (error " +
                     std::to_string((unsigned long)err) + ")");
             return false;
