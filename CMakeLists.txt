@@ -39,7 +39,7 @@ dil_app(
         src/win/shellfolder.cpp
         src/win/bin.cpp
         src/win/shellmenu.cpp
-        src/ops.cpp
+        src/win/ops.cpp
         src/tree.cpp
         src/walk.cpp
         src/win/watch.cpp

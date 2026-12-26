@@ -56,7 +56,8 @@ foreach ($f in $list) {
         }
         elseif ($in -and $x -match '^\}') {
             $in = $false
-            $body = $l[($start + 1)..($i - 1)] -join "`n"
+            # (the code only: a comment may name what the code no longer calls)
+            $body = ($l[($start + 1)..($i - 1)] | ForEach-Object { $_ -replace '(^|\s)//.*$', '' }) -join "`n"
             $apis = [regex]::Matches($body, $win) | ForEach-Object { $_.Value } | Sort-Object -Unique
             $fns += [pscustomobject]@{ Name = $name; Lines = $i - $start - 1; Apis = $apis; From = $j + 1; To = $i + 1 }
         }
