@@ -1177,7 +1177,7 @@ void read_unheld(const std::wstring& dir, const std::atomic<bool>& cancel, F rea
         }
         if (cancel.load())
             return;
-        ::Sleep(100);
+        os::sleep_ms(100);
     }
 }
 
@@ -1355,14 +1355,8 @@ std::wstring real_case(const std::wstring& p)
     for (size_t i = 1; i < parts.size(); ++i) {
         if (out.back() != L'\\')
             out += L'\\';
-        WIN32_FIND_DATAW fd;
-        const HANDLE     h = ::FindFirstFileExW(long_path(out + parts[i]).c_str(), FindExInfoBasic, &fd,
-                                                FindExSearchNameMatch, nullptr, 0);
-        if (h != INVALID_HANDLE_VALUE) {
-            out += fd.cFileName;
-            ::FindClose(h);
-        } else
-            out += parts[i];
+        std::wstring spelled;
+        out += os::spelled_name(long_path(out + parts[i]), spelled) ? spelled : parts[i];
     }
     return out;
 }
@@ -2458,9 +2452,8 @@ void try_focus(Pane& p)
             }
             for (size_t r = 0; r < p.order.size(); ++r) {
                 const Entry& e = l.entries[p.order[r]];
-                if (e.len == name.size() && ::CompareStringOrdinal(l.name(e), e.len, name.data(), e.len, TRUE) == CSTR_EQUAL &&
-                    (!path_too || ::CompareStringOrdinal(entry_path(p, l, p.order[r]).c_str(), -1, p.want_path.c_str(), -1,
-                                                         TRUE) == CSTR_EQUAL))
+                if (e.len == name.size() && os::same_text(l.name(e), e.len, name.data(), e.len) &&
+                    (!path_too || os::same_text(entry_path(p, l, p.order[r]).c_str(), -1, p.want_path.c_str(), -1)))
                     return (int)r;
             }
             return -1;
@@ -3804,18 +3797,18 @@ void watch_failed(Pane& p, const std::wstring& moved_to)
     const uint32_t     gen  = p.watch_gen;
     const std::wstring path = p.path;
     std::thread([id, gen, path, moved_to] {
-        const DWORD  attrs = ::GetFileAttributesW(long_path(path).c_str());
+        const DWORD  attrs = os::attrs(long_path(path));
         const bool   there = attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY);
         std::wstring up, follow;
         if (!there && !moved_to.empty() && !bin::in_bin(moved_to)) {
-            const DWORD a = ::GetFileAttributesW(long_path(moved_to).c_str());
+            const DWORD a = os::attrs(long_path(moved_to));
             if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
                 follow = moved_to;
         }
         if (!there && follow.empty()) {
             up = parent_of(path);
             while (!up.empty()) {
-                const DWORD a = ::GetFileAttributesW(long_path(up).c_str());
+                const DWORD a = os::attrs(long_path(up));
                 if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
                     break;
                 up = parent_of(up);
@@ -5372,8 +5365,7 @@ void read(Pane& p)
             if (!q || q->closed || q->read_gen != wgen || !q->st.loading || q->preview || q->order.empty())
                 return;
             const std::wstring& had = q->listing->dir;
-            if (!had.empty() && ::CompareStringOrdinal(had.c_str(), (int)had.size(), q->path.c_str(), (int)q->path.size(),
-                                                       TRUE) == CSTR_EQUAL)
+            if (!had.empty() && os::same_text(had.c_str(), (int)had.size(), q->path.c_str(), (int)q->path.size()))
                 return;
             q->st.readCleared = true;
             free_later(std::move(q->listing), std::move(q->by_name));
@@ -5406,7 +5398,7 @@ void read(Pane& p)
     p.mtp_fresh                                     = false;
     std::shared_ptr<Listing>                 pre;
     pre.swap(p.pre_listed);
-    if (pre && ::CompareStringOrdinal(pre->dir.c_str(), -1, dir.c_str(), -1, TRUE) != CSTR_EQUAL)
+    if (pre && !os::same_text(pre->dir.c_str(), -1, dir.c_str(), -1))
         pre.reset();
     std::thread([id, gen, dir, spec, cancel, sized, fresh, pre] {
         const auto t0      = std::chrono::steady_clock::now();
@@ -5416,7 +5408,7 @@ void read(Pane& p)
             return ::GetEnvironmentVariableW(L"FILO_TEST_SLOW_READ", v, 16) ? (DWORD)_wtoi(v) : 0u;
         }();
         if (s_slow)
-            ::Sleep(s_slow);
+            os::sleep_ms(s_slow);
         auto       listing = std::make_shared<Listing>();
         // A folder that takes long is shown as it is read: what is new since
         // the last time goes over as a listing of its own.
@@ -5788,7 +5780,7 @@ void shell_open(const std::wstring& file, const std::wstring& dir)
         DWORD pid = 0;
         if (owner)
             ::GetWindowThreadProcessId(owner, &pid);
-        if (pid != ::GetCurrentProcessId())
+        if (pid != os::pid())
             owner = nullptr;
     }
     std::thread([file, dir, owner] {
@@ -6519,7 +6511,7 @@ std::wstring usable_start(std::wstring f)
         }
         if (remote)
             return f;
-        const DWORD attrs = ::GetFileAttributesW(long_path(f).c_str());
+        const DWORD attrs = os::attrs(long_path(f));
         if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY))
             return f;
     }
@@ -6846,7 +6838,7 @@ std::wstring argument_path()
         std::wstring p = clean_path(widen(a), g_start_dir);
         if (shellfolder::is_shell(p) || is_server(p))
             return p;   // a place the shell shows: "::{20D04FE0-...}", "shell:..."; a server's shares
-        const DWORD  attrs = ::GetFileAttributesW(long_path(p).c_str());
+        const DWORD  attrs = os::attrs(long_path(p));
         if (attrs == INVALID_FILE_ATTRIBUTES)
             continue;
         if (attrs & FILE_ATTRIBUTE_DIRECTORY)
@@ -7108,7 +7100,7 @@ bool start()
     // its own -- a first Filo slow to start (a cold disk, a scanner) made two,
     // both writing the same settings and session.
     g_one = ::CreateMutexW(nullptr, TRUE, (L"Local\\Filo-dil-one-instance-" + g_ipc_class).c_str());
-    if (::GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (os::last_error() == ERROR_ALREADY_EXISTS) {
         // Another Filo is up (or coming up): it opens the window.
         HWND first = nullptr;
         for (int i = 0; i < 600 && !first; ++i) {   // (half a minute at most: one that is stuck)
@@ -7119,7 +7111,7 @@ bool start()
             if (w == WAIT_OBJECT_0 || w == WAIT_ABANDONED)
                 break;   // it ended before it had a window: this one is the instance (and owns the mutex now)
             if (w == WAIT_FAILED)
-                ::Sleep(50);
+                os::sleep_ms(50);
         }
         if (first) {
             DWORD pid = 0;
@@ -7169,8 +7161,7 @@ bool start()
                              for (auto& it : g_panes) {
                                  const Pane& p = *it.second;
                                  if (!p.closed && p.path.size() == folder.size() &&
-                                     ::CompareStringOrdinal(p.path.c_str(), (int)p.path.size(), folder.c_str(),
-                                                            (int)folder.size(), TRUE) == CSTR_EQUAL) {
+                                     os::same_text(p.path.c_str(), (int)p.path.size(), folder.c_str(), (int)folder.size())) {
                                      note(p.id, narrow(text), 10000);
                                      told = true;
                                  }
@@ -7190,8 +7181,8 @@ bool start()
     devclip::set_renderer([](const std::vector<std::wstring>& paths, std::wstring& folder) {
         static std::atomic<int> s_n{ 0 };
         folder = device_temp_root() + L"\\clip-" + std::to_wstring(++s_n);
-        ::CreateDirectoryW(long_path(device_temp_root()).c_str(), nullptr);
-        if (!::CreateDirectoryW(long_path(folder).c_str(), nullptr))
+        os::make_dir(long_path(device_temp_root()));
+        if (!os::make_dir(long_path(folder)))
             return false;
         struct Wait
         {
@@ -7784,7 +7775,7 @@ void go_device_relative(Pane& p, const std::wstring& rel, const std::string& typ
             uint32_t    id = 0;
             if (mtp::device(w.device, d))
                 for (const mtp::Storage& s : d.storages)
-                    if (::CompareStringOrdinal(s.description.c_str(), -1, part.c_str(), -1, TRUE) == CSTR_EQUAL)
+                    if (os::same_text(s.description.c_str(), -1, part.c_str(), -1))
                         id = s.id;
             if (!id) {
                 say_bad_path(p, typed, rel);
@@ -7861,7 +7852,7 @@ void go(int pane, const std::string& path)
         while (!typed.empty() && (typed[0] == L' ' || typed[0] == L'"'))
             typed.erase(0, 1);
         auto same_text = [](const std::wstring& a, const std::wstring& b) {
-            return !a.empty() && ::CompareStringOrdinal(a.c_str(), (int)a.size(), b.c_str(), (int)b.size(), TRUE) == CSTR_EQUAL;
+            return !a.empty() && os::same_text(a.c_str(), (int)a.size(), b.c_str(), (int)b.size());
         };
         if (shellfolder::is_shell(p->path) && same_text(typed, widen(p->st.path))) {
             refresh(pane);
@@ -7924,7 +7915,7 @@ void go(int pane, const std::string& path)
     const uint32_t gen = p->nav_gen;
     std::thread([pane, gen, to, path, device_alt] {
         // A device's name typed that the folder does not hold: that device.
-        if (!device_alt.empty() && ::GetFileAttributesW(long_path(to).c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (!device_alt.empty() && os::attrs(long_path(to)) == INVALID_FILE_ATTRIBUTES) {
             dil::post([pane, gen, device_alt] {
                 Pane* q = find(pane);
                 if (!q || q->closed || q->nav_gen != gen)
@@ -7948,8 +7939,8 @@ void go(int pane, const std::string& path)
             enumerate_shares(dest, *shares);
             error = shares->error;
         } else {
-            attrs = ::GetFileAttributesW(long_path(dest).c_str());
-            error = attrs == INVALID_FILE_ATTRIBUTES ? ::GetLastError() : 0;
+            attrs = os::attrs(long_path(dest));
+            error = attrs == INVALID_FILE_ATTRIBUTES ? os::last_error() : 0;
         }
         // Not there at all (mistyped): the window stays where it is. Anything
         // else that keeps it from being read (no access, a drive not ready)
@@ -7984,7 +7975,7 @@ void go(int pane, const std::string& path)
             }
             // The folder shown already (Ctrl+L, Enter): read again and compared,
             // as F5 -- it was gone to anew, its selection and scroll lost.
-            const bool here = ::CompareStringOrdinal(dest.c_str(), -1, q->path.c_str(), -1, TRUE) == CSTR_EQUAL;
+            const bool here = os::same_text(dest.c_str(), -1, q->path.c_str(), -1);
             if (here && file.empty()) {
                 refresh(pane);
                 return;
@@ -8197,8 +8188,7 @@ void came_back(Pane& p, const std::wstring& from)
     // it was, out of sight too, and the keys put on the row beside the old
     // item -- Enter opened that one.)
     if (by_item && !name.empty() &&
-        ::CompareStringOrdinal(name.c_str(), (int)name.size(), it->second.name.c_str(), (int)it->second.name.size(),
-                               TRUE) != CSTR_EQUAL) {
+        !os::same_text(name.c_str(), (int)name.size(), it->second.name.c_str(), (int)it->second.name.size())) {
         p.want_at = false;
         p.want_next.clear();
         p.want_side = 0;
@@ -8789,7 +8779,7 @@ namespace {
 
 bool is_link(const std::wstring& path)
 {
-    return path.size() > 4 && ::CompareStringOrdinal(path.c_str() + path.size() - 4, 4, L".lnk", 4, TRUE) == CSTR_EQUAL;
+    return path.size() > 4 && os::same_text(path.c_str() + path.size() - 4, 4, L".lnk", 4);
 }
 
 // What a shortcut points to ("" when it cannot be read, or points to no file
@@ -8810,7 +8800,7 @@ std::wstring link_target(const std::wstring& file)
                 // shell finds it (link tracking, then a short search), with no
                 // box and the shortcut left unwritten; a second at most. It
                 // went to the shell, which opened the found folder in Explorer.
-                if (::GetFileAttributesW(long_path(out).c_str()) == INVALID_FILE_ATTRIBUTES &&
+                if (os::attrs(long_path(out)) == INVALID_FILE_ATTRIBUTES &&
                     SUCCEEDED(link->Resolve(nullptr, SLR_NO_UI | SLR_NOUPDATE | (1000u << 16)))) {
                     wchar_t again[2048] = {};
                     if (link->GetPath(again, (int)(sizeof again / sizeof *again), nullptr, 0) == S_OK)
@@ -8829,7 +8819,7 @@ std::wstring link_target(const std::wstring& file)
 // the next start).
 std::wstring device_temp_root()
 {
-    return temp_folder() + L"Filo-mtp-" + std::to_wstring(::GetCurrentProcessId());
+    return temp_folder() + L"Filo-mtp-" + std::to_wstring(os::pid());
 }
 
 // True when all of it went (a file still open in a program stays).
@@ -8846,7 +8836,7 @@ bool remove_folder_tree(const std::wstring& dir)
     auto remove_it = [](const std::wstring& path) {
         if (fastops::remove_item(path))
             return true;
-        const DWORD e = ::GetLastError();
+        const DWORD e = os::last_error();
         return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
     };
     // The folders to empty, then each removed deepest first once emptied.
@@ -8855,23 +8845,18 @@ bool remove_folder_tree(const std::wstring& dir)
         const std::wstring at = std::move(to_walk.back());
         to_walk.pop_back();
         folders.push_back(at);
-        WIN32_FIND_DATAW f;
-        // (Basic: no 8.3 names asked for; large fetch: fewer trips.)
-        const HANDLE h = ::FindFirstFileExW(long_path(join(at, L"*", 1)).c_str(), FindExInfoBasic, &f, FindExSearchNameMatch,
-                                            nullptr, FIND_FIRST_EX_LARGE_FETCH);
-        if (h == INVALID_HANDLE_VALUE)
-            continue;
-        do {
-            if (f.cFileName[0] == L'.' && (f.cFileName[1] == 0 || (f.cFileName[1] == L'.' && f.cFileName[2] == 0)))
-                continue;
-            std::wstring sub = join(at, f.cFileName, (int)wcslen(f.cFileName));
+        // (No 8.3 names asked for; fetched in large pieces: fewer trips.)
+        os::list_dir(long_path(join(at, L"*", 1)), 0, [&](const os::DirItem& f) {
+            if (f.name[0] == L'.' && (f.name[1] == 0 || (f.name[1] == L'.' && f.name[2] == 0)))
+                return true;
+            std::wstring sub = join(at, f.name, (int)wcslen(f.name));
             // (A link to a folder is removed itself, never followed.)
-            if ((f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+            if ((f.attrs & os::kAttrDir) && !(f.attrs & os::kAttrLink))
                 to_walk.push_back(std::move(sub));
             else if (!remove_it(sub))
                 all = false;
-        } while (::FindNextFileW(h, &f));
-        ::FindClose(h);
+            return true;
+        });
     }
     // A folder is listed after the one it is in: from the back, each is empty
     // (or holds what could not go, and stays).
@@ -8893,25 +8878,20 @@ void clean_device_temps()
         // Filo's own folders. (The prefix's length is measured, not written
         // out: the pid is read from right after it.)
         for (const wchar_t* prefix : { L"Filo-mtp-" }) {
-            const size_t     prefix_n = wcslen(prefix);
-            WIN32_FIND_DATAW f;
-            const HANDLE     h = ::FindFirstFileExW(long_path(temp + prefix + L"*").c_str(), FindExInfoBasic, &f,
-                                                    FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
-            if (h == INVALID_HANDLE_VALUE)
-                continue;
-            do {
-                if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-                    continue;
+            const size_t prefix_n = wcslen(prefix);
+            os::list_dir(long_path(temp + prefix + L"*"), 0, [&](const os::DirItem& f) {
+                if (!(f.attrs & os::kAttrDir) || (f.attrs & os::kAttrLink))
+                    return true;
                 // Only "<prefix><digits>": anything else of that start is not Filo's.
-                const wchar_t* digits = f.cFileName + prefix_n;
+                const wchar_t* digits = f.name + prefix_n;
                 wchar_t*       end    = nullptr;
                 const DWORD    pid    = (DWORD)wcstoul(digits, &end, 10);
-                if (!pid || end == digits || *end != 0 || pid == ::GetCurrentProcessId())
-                    continue;
+                if (!pid || end == digits || *end != 0 || pid == os::pid())
+                    return true;
                 if (!filo_alive(pid))
-                    remove_folder_tree(temp + f.cFileName);
-            } while (::FindNextFileW(h, &f));
-            ::FindClose(h);
+                    remove_folder_tree(temp + f.name);
+                return true;
+            });
         }
     }).detach();
 }
@@ -8942,7 +8922,7 @@ void prune_clip_copies()
     if (g_clip_copies.empty())
         return;
     const std::wstring on  = devclip::clipboard_folder();
-    const ULONGLONG    now = ::GetTickCount64();
+    const ULONGLONG    now = os::ticks_ms();
     for (ClipCopy& c : g_clip_copies) {
         if (c.removing)
             continue;
@@ -9053,7 +9033,7 @@ void open_device_file(Pane& p, const std::wstring& file)
             const auto it = g_opened.find(key);
             if (it != g_opened.end()) {
                 const OpenedCopy& c   = it->second;
-                const DWORD       a   = ::GetFileAttributesW(long_path(c.target).c_str());
+                const DWORD       a   = os::attrs(long_path(c.target));
                 if (known && a != INVALID_FILE_ATTRIBUTES && c.size == info.size && c.mtime == info.mtime && info.mtime != 0) {
                     it->second.used = ++g_open_tick;
                     g_opening.erase(key);
@@ -9081,8 +9061,8 @@ void copy_and_open(int pane, const std::wstring& file, const mtp::Info& info)
     const std::wstring dir   = device_temp_root() + L"\\" + std::to_wstring(++s_next);
     std::wstring       key   = file;
     fold(key);
-    ::CreateDirectoryW(long_path(device_temp_root()).c_str(), nullptr);
-    if (!::CreateDirectoryW(long_path(dir).c_str(), nullptr) && ::GetLastError() != ERROR_ALREADY_EXISTS) {
+    os::make_dir(long_path(device_temp_root()));
+    if (!os::make_dir(long_path(dir)) && os::last_error() != ERROR_ALREADY_EXISTS) {
         g_opening.erase(key);
         note(pane, "Could not make a folder to open it from", 5000);
         return;
@@ -9151,7 +9131,7 @@ void open_file(Pane& p, const std::wstring& file, bool new_window)
         const std::wstring target = link_target(file);
         if (SUCCEEDED(co))
             ::CoUninitialize();
-        const DWORD attrs  = target.empty() ? INVALID_FILE_ATTRIBUTES : ::GetFileAttributesW(long_path(target).c_str());
+        const DWORD attrs  = target.empty() ? INVALID_FILE_ATTRIBUTES : os::attrs(long_path(target));
         const bool  folder = attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY);
         dil::post([id, gen, file, dir, target, folder, new_window] {
             if (!folder) {
@@ -9920,7 +9900,7 @@ void prune_found(const std::vector<std::wstring>& gone)
         std::thread([id, gen, found, maybe, paths] {
             auto out = std::make_shared<std::vector<uint32_t>>();
             for (size_t k = 0; k < maybe.size(); ++k)
-                if (::GetFileAttributesW(long_path(paths[k]).c_str()) == INVALID_FILE_ATTRIBUTES)
+                if (os::attrs(long_path(paths[k])) == INVALID_FILE_ATTRIBUTES)
                     out->push_back(maybe[k]);
             if (out->empty())
                 return;
@@ -10223,7 +10203,7 @@ void restore(int pane, const std::vector<int>& rows)
         std::thread([pane, dest, items] {
             std::vector<std::wstring> made;   // deepest first
             for (std::wstring f = dest; !f.empty(); f = parent_of(f)) {
-                if (::GetFileAttributesW(long_path(f).c_str()) != INVALID_FILE_ATTRIBUTES)
+                if (os::attrs(long_path(f)) != INVALID_FILE_ATTRIBUTES)
                     break;
                 made.push_back(f);
                 if (is_root(f))
@@ -10240,7 +10220,7 @@ void restore(int pane, const std::vector<int>& rows)
                         return;
                     std::thread([made] {
                         for (const std::wstring& f : made)   // (only an empty folder goes)
-                            if (!::RemoveDirectoryW(long_path(f).c_str()))
+                            if (!os::remove_dir(long_path(f)))
                                 break;
                     }).detach();
                 }, true);
@@ -10400,7 +10380,7 @@ void pin_folders(const std::vector<std::wstring>& paths)
     std::thread([paths] {
         std::vector<std::wstring> dirs;
         for (const std::wstring& f : paths) {
-            const DWORD a = ::GetFileAttributesW(long_path(f).c_str());
+            const DWORD a = os::attrs(long_path(f));
             if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
                 dirs.push_back(f);
         }
@@ -10754,7 +10734,7 @@ int row_of_path(int pane, const std::string& path, int hint)
     const Listing&     l    = shown(*p);
     auto is = [&](int row) {
         return row >= 0 && row < (int)p->order.size() && p->order[(size_t)row] < l.entries.size() &&
-               ::CompareStringOrdinal(entry_path(*p, l, p->order[(size_t)row]).c_str(), -1, want.c_str(), -1, TRUE) == CSTR_EQUAL;
+               os::same_text(entry_path(*p, l, p->order[(size_t)row]).c_str(), -1, want.c_str(), -1);
     };
     if (is(hint))
         return hint;
@@ -11041,7 +11021,7 @@ void item_renamed(const std::wstring& from, const std::wstring& to) { items_rena
 void focus_made(int pane, const std::wstring& path, bool rename)
 {
     Pane* p = find(pane);
-    if (!p || ::CompareStringOrdinal(parent_of(path).c_str(), -1, p->path.c_str(), -1, TRUE) != CSTR_EQUAL)
+    if (!p || !os::same_text(parent_of(path).c_str(), -1, p->path.c_str(), -1))
         return;
     p->want_name   = leaf_name(path);
     p->want_path   = path;
@@ -11058,7 +11038,7 @@ void select_made(int pane, const std::vector<std::wstring>& paths)
         return;
     std::vector<std::wstring> names;
     for (const std::wstring& path : paths)
-        if (::CompareStringOrdinal(parent_of(path).c_str(), -1, p->path.c_str(), -1, TRUE) == CSTR_EQUAL)
+        if (os::same_text(parent_of(path).c_str(), -1, p->path.c_str(), -1))
             names.push_back(leaf_name(path));
     if (names.empty())
         return;
@@ -11223,7 +11203,7 @@ int drive_jump(const std::string& prefix, int from)
     auto starts = [&](const std::string& s) {
         const std::wstring w = widen(s);
         return w.size() >= want.size() &&
-               ::CompareStringOrdinal(w.c_str(), (int)want.size(), want.c_str(), (int)want.size(), TRUE) == CSTR_EQUAL;
+               os::same_text(w.c_str(), (int)want.size(), want.c_str(), (int)want.size());
     };
     // One letter: on to the next one that has it (typing "c" again goes on);
     // more: the one picked stays while it still matches.
@@ -11251,7 +11231,7 @@ int drive_index(const std::string& root)
     const std::wstring want = widen(root);
     for (size_t i = 0; i < g_drives.rows().size(); ++i) {
         const std::wstring r = widen(g_drives.rows()[i].root);
-        if (::CompareStringOrdinal(r.c_str(), (int)r.size(), want.c_str(), (int)want.size(), TRUE) == CSTR_EQUAL)
+        if (os::same_text(r.c_str(), (int)r.size(), want.c_str(), (int)want.size()))
             return (int)i;
     }
     return -1;
@@ -11622,7 +11602,7 @@ bool path_within(const std::wstring& path, const std::wstring& folder)
         --n;
     if (f == 0 || n < f)
         return false;
-    if (::CompareStringOrdinal(path.data(), (int)f, folder.data(), (int)f, TRUE) != CSTR_EQUAL)
+    if (!os::same_text(path.data(), (int)f, folder.data(), (int)f))
         return false;
     return n == f || path[f] == L'\\';
 }

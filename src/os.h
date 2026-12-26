@@ -178,6 +178,11 @@ const unsigned kListFolders    = 2;   // folders are all that is wanted: a hint,
 uint32_t list_dir(const PathStr& pattern, unsigned flags, const std::function<bool(const DirItem&)>& each,
                   bool* opened = nullptr);
 
+// The item `path` names, by its own name as the disk spells it (the case it
+// was made with), where names are found whatever their case. A link is not
+// followed. False when there is no such item.
+bool spelled_name(const PathStr& path, PathStr& name);
+
 // The same listing held open and asked an item at a time, for a walk that
 // keeps a folder open while it is in another under it. open(): false when
 // there is nothing to give, error() saying why (err::not_found for a folder

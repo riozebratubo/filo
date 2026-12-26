@@ -292,6 +292,17 @@ bool stat_target(const PathStr& path, Info& out)
     return ok;
 }
 
+bool spelled_name(const PathStr& path, PathStr& name)
+{
+    WIN32_FIND_DATAW fd;
+    const HANDLE     h = ::FindFirstFileExW(path.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    name = fd.cFileName;
+    ::FindClose(h);
+    return true;
+}
+
 struct Dir::State
 {
     HANDLE           h = INVALID_HANDLE_VALUE;
