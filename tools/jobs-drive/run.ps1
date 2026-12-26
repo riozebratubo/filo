@@ -161,7 +161,8 @@ function Scenario([string]$name, [hashtable]$settings, [string]$start, [string]$
         New-Work
         if ($Other) { Get-ChildItem -LiteralPath $Other -Force | Remove-Item -Recurse -Force }
         if ($before) { & $before }
-        $all = @{ 'ops.confirmDelete' = $false; 'ops.confirmDeleteForever' = $false; 'ops.progressStays' = 0 }
+        # (openAskCount 1: an Enter that finds several items selected -- the archive it was meant for did not come -- asks, and opens nothing.)
+        $all = @{ 'ops.confirmDelete' = $false; 'ops.confirmDeleteForever' = $false; 'ops.progressStays' = 0; 'ops.openAskCount' = 1 }
         foreach ($k in $settings.Keys) { $all[$k] = $settings[$k] }
         [IO.File]::WriteAllText((Join-Path $app 'settings.json'), ($all | ConvertTo-Json))
         foreach ($f in 'session.json', 'sessions.json', 'pending.json') { Remove-Item (Join-Path $app $f) -ErrorAction SilentlyContinue }
