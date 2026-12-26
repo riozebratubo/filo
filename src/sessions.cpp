@@ -11,12 +11,6 @@
 #include "dil/runtime/dil_log.h"
 #include "dil/support/dil_desktop.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <shlobj.h>
-
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -56,7 +50,7 @@ struct Closed
 {
     int          slot = 0;
     Win          win;
-    ULONGLONG    at = 0;
+    uint64_t    at = 0;
 };
 
 std::vector<Saved>            g_list;
@@ -69,7 +63,7 @@ int                           g_end_front = -1;   // the number of the window us
 // closes are no end's: Filo quit within five seconds of loading a session
 // kept the OLD session's windows in the new one too (end() takes every close
 // of the last five seconds).
-std::vector<std::pair<int, ULONGLONG>> g_swapped_out;
+std::vector<std::pair<int, uint64_t>> g_swapped_out;
 dil::TimerHandle              g_auto;
 dil::VecModel<ui::SessionRow> g_rows;
 int                           g_open_serial = 0;
@@ -79,12 +73,7 @@ std::wstring file() { return cfg::folder() + L"\\sessions.json"; }
 bool enabled() { return cfg::b("sessions.enabled"); }
 bool auto_on() { return enabled() && cfg::b("sessions.autoSave"); }
 
-int64_t now_ticks()
-{
-    FILETIME ft{};
-    ::GetSystemTimeAsFileTime(&ft);
-    return (int64_t)(((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime);
-}
+int64_t now_ticks() { return os::now_ticks(); }
 
 int index_of(int id)
 {
@@ -231,7 +220,7 @@ bool same_wins(const std::vector<Win>& a, const std::vector<Win>& b)
         return false;
     for (size_t i = 0; i < a.size(); ++i) {
         const session::Geo &g = a[i].geo, &h = b[i].geo;
-        if (::CompareStringOrdinal(a[i].path.c_str(), -1, b[i].path.c_str(), -1, TRUE) != CSTR_EQUAL ||
+        if (!os::same_text(a[i].path, b[i].path) ||
             g.x != h.x || g.y != h.y || g.w != h.w || g.h != h.h || g.placed != h.placed || g.maximized != h.maximized ||
             a[i].minimized != b[i].minimized)
             return false;
@@ -266,13 +255,13 @@ session::Geo onto_screen(session::Geo g)
     const float s = dil::desktop::scale() > 0.0f ? dil::desktop::scale() : 1.0f;
     // The title bar's strip: what has to be on a screen for the window to be moved by hand.
     const int  strip = 32;
-    const RECT bar   = { (LONG)((float)g.x * s), (LONG)((float)g.y * s), (LONG)((float)(g.x + g.w) * s),
-                         (LONG)((float)(g.y + strip) * s) };
-    MONITORINFO mi{ sizeof mi };
-    if (!::GetMonitorInfoW(::MonitorFromRect(&bar, MONITOR_DEFAULTTONEAREST), &mi))
+    const os::Rect bar = { (int)((float)g.x * s), (int)((float)g.y * s), (int)((float)(g.x + g.w) * s),
+                           (int)((float)(g.y + strip) * s) };
+    os::Rect work;
+    if (!os::work_area_near(bar, work))
         return g;
-    const int l = (int)((float)mi.rcWork.left / s), t = (int)((float)mi.rcWork.top / s);
-    const int r = (int)((float)mi.rcWork.right / s), b = (int)((float)mi.rcWork.bottom / s);
+    const int l = (int)((float)work.left / s), t = (int)((float)work.top / s);
+    const int r = (int)((float)work.right / s), b = (int)((float)work.bottom / s);
     // Enough of the bar on that screen to take hold of: kept where it is.
     const int seen_w = std::min(g.x + g.w, r) - std::max(g.x, l);
     const int seen_h = std::min(g.y + strip, b) - std::max(g.y, t);
@@ -325,19 +314,8 @@ void load()
 {
     g_list.clear();
     // (Delete shared too: another Filo's save renames its file over this one.)
-    HANDLE h = ::CreateFileW(long_path(file()).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                             nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h != INVALID_HANDLE_VALUE) {
-        std::string   text;
-        LARGE_INTEGER size{};
-        if (::GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart < (16 << 20)) {
-            text.resize((size_t)size.QuadPart);
-            DWORD got = 0;
-            if (!::ReadFile(h, &text[0], (DWORD)text.size(), &got, nullptr))
-                got = 0;
-            text.resize(got);
-        }
-        ::CloseHandle(h);
+    std::string text;
+    if (os::read_file(long_path(file()), text, 16 << 20)) {
         dil::json::Value root;
         if (!text.empty() && dil::json::parse(text, root)) {
             // (The first sessions.json was the list alone.)
@@ -505,7 +483,7 @@ void load_session(int index)
     set_loaded(g_list[(size_t)index].id);
     g_closing.clear();
     {
-        const ULONGLONG at = ::GetTickCount64();
+        const uint64_t at = os::ticks_ms();
         for (const bridge::OpenPlace& o : bridge::open_places())
             g_swapped_out.push_back({ o.slot, at });
     }
@@ -573,11 +551,11 @@ void window_closed(int slot, const std::wstring& path, const session::Geo& g, bo
     c.win.geo.placed    = g.placed;
     c.win.geo.maximized = g.maximized;
     c.win.minimized     = minimized;
-    c.at            = ::GetTickCount64();
+    c.at            = os::ticks_ms();
     // Closed by a load (its close may come a little later): not the end's.
     // (Ten seconds at most: a number a later window takes again is its own.)
     g_swapped_out.erase(std::remove_if(g_swapped_out.begin(), g_swapped_out.end(),
-                                       [&](const std::pair<int, ULONGLONG>& s) { return c.at - s.second > 10000; }),
+                                       [&](const std::pair<int, uint64_t>& s) { return c.at - s.second > 10000; }),
                         g_swapped_out.end());
     for (auto it = g_swapped_out.begin(); it != g_swapped_out.end(); ++it)
         if (it->first == slot) {
@@ -607,7 +585,7 @@ void end()
     // The windows closed together at the end (within a few seconds of the
     // last one: Filo closed, a shutdown), in their numbers' order, as
     // session::end() takes them for "the windows closed last".
-    const ULONGLONG     final = g_closing.back().at;
+    const uint64_t     final = g_closing.back().at;
     std::vector<Closed> kept;
     for (const Closed& c : g_closing)
         if (final - c.at <= 5000 && !c.win.path.empty())
