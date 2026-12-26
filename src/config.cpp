@@ -828,6 +828,36 @@ ui::SettingRow row_of(const Def& d, bool with_category)
     return r;
 }
 
+// Whether a setting is offered on this system: one that only makes sense with
+// something the system has (src/os.h Caps) is left out of the window without
+// it -- not greyed, and a search does not find it. Its value stays what the
+// file says: the code that reads it asks the capability too.
+bool offered(const Def& d)
+{
+    static const struct
+    {
+        const char* key;
+        bool os::Caps::* cap;
+    } kNeeds[] = {
+        // The system's own copy engine behind Filo's, its progress window and its dialogs.
+        { "ops.engine", &os::Caps::shellEngine },
+        { "ops.progress", &os::Caps::shellEngine },
+        { "ops.conflicts", &os::Caps::shellEngine },
+        // Deleted items kept to be put back.
+        { "ops.recycle", &os::Caps::trash },
+        { "ops.confirmDelete", &os::Caps::trash },
+        // Phones and cameras.
+        { "tree.devices", &os::Caps::devices },
+        { "view.deviceThumbnails", &os::Caps::devices },
+        // The places only the system's shell shows.
+        { "tree.places", &os::Caps::shellPlaces },
+    };
+    for (const auto& n : kNeeds)
+        if (strcmp(d.key, n.key) == 0)
+            return os::caps().*n.cap;
+    return true;
+}
+
 void refresh_rows()
 {
     std::string needle = g_search;
@@ -837,6 +867,8 @@ void refresh_rows()
     std::vector<ui::SettingRow> rows;
     for (const Def& d : kDefs) {
         if (!*d.category)   // kept, never listed
+            continue;
+        if (!offered(d))    // nothing of the kind on this system
             continue;
         // One that depends on a switch shows while it is on (a search finds it either way).
         if (needle.empty() && d.parent && g_ints[d.parent] == 0)

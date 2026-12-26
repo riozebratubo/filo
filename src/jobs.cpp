@@ -3403,8 +3403,11 @@ void submit(Request r)
     j->id            = g_next++;
     j->title         = title_of(r);
     j->created       = Clock::now();
-    j->own_progress  = cfg::i("ops.progress") == 0;
-    j->own_conflicts = cfg::i("ops.conflicts") == 0;
+    // (Where the system has no engine of its own behind Filo's, Filo's is all
+    // there is, whatever a settings file brought from elsewhere says.)
+    const bool shell = os::caps().shellEngine;
+    j->own_progress  = !shell || cfg::i("ops.progress") == 0;
+    j->own_conflicts = !shell || cfg::i("ops.conflicts") == 0;
     // A device's job is Filo's own engine's: its progress and its questions
     // are Filo's own whatever the settings say (the shell's cannot see it).
     for (const Item& it : r.items)
@@ -3414,7 +3417,7 @@ void submit(Request r)
     // progress window, and for copies and moves Filo's own clash dialog
     // (Windows' dialog is its engine's). A cut-off job carried on is the engine's
     // whatever the settings say now: its plan is the engine's journal.
-    const bool engine = cfg::i("ops.engine") == 0;
+    const bool engine = !shell || cfg::i("ops.engine") == 0;
     j->fast_delete    = engine && j->own_progress;
     j->fast_copy      = engine && j->own_progress && j->own_conflicts;
     j->verify         = cfg::i("ops.verify");

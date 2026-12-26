@@ -4146,8 +4146,8 @@ BrowserWindow : Window {
         // Not on a phone or camera, nor the drive tiles' row: the shell knows
         // neither, and the properties editor is for disks.
         MenuItem { text: dTr("Edit properties..."); visible: win.treeMenuEditable; height: visible ? implicitHeight : 0; onTriggered: { Fx.editPropsPath(win.pane, win.treeMenuPath) } }
-        MenuItem { text: dTr("Properties"); visible: win.treeMenuShell; height: visible ? implicitHeight : 0; onTriggered: { Fx.propertiesPath(win.treeMenuPath) } }
-        MenuItem { text: dTr("More options..."); visible: win.treeMenuShell; height: visible ? implicitHeight : 0; onTriggered: { Fx.shellMenuPath(win.pane, win.treeMenuPath) } }
+        MenuItem { text: dTr("Properties"); visible: win.treeMenuShell && Caps.shellProperties; height: visible ? implicitHeight : 0; onTriggered: { Fx.propertiesPath(win.treeMenuPath) } }
+        MenuItem { text: dTr("More options..."); visible: win.treeMenuShell && Caps.shellMenu; height: visible ? implicitHeight : 0; onTriggered: { Fx.shellMenuPath(win.pane, win.treeMenuPath) } }
     }
 
     // Right click between the drive tiles.
@@ -4155,9 +4155,9 @@ BrowserWindow : Window {
         id: tilesMenu
         menuWidth: 260
         MenuItem { text: dTr("Refresh") + win.keyOf("refresh", KeyMap.serial); onTriggered: { Fx.refresh(win.pane) } }
-        MenuItem { text: dTr("Open Windows' This PC"); onTriggered: { Fx.openPath(win.pane, Fx.thisPcPath()) } }
+        MenuItem { text: dTr("Open Windows' This PC"); visible: Caps.shellPlaces; height: visible ? implicitHeight : 0; onTriggered: { Fx.openPath(win.pane, Fx.thisPcPath()) } }
         MenuSeparator { }
-        MenuItem { text: dTr("Properties"); onTriggered: { Fx.propertiesPath(Fx.thisPcPath()) } }
+        MenuItem { text: dTr("Properties"); visible: Caps.shellPlaces && Caps.shellProperties; height: visible ? implicitHeight : 0; onTriggered: { Fx.propertiesPath(Fx.thisPcPath()) } }
     }
 
     // A command about to get many items asks first (Settings, File operations).
