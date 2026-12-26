@@ -20,12 +20,6 @@
 #define DIL_WIN_VERSION "0.1.0"
 #endif
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <psapi.h>
-
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -52,13 +46,7 @@ ui::AboutRow row(int kind, const std::string& label, const std::string& text, co
     return r;
 }
 
-std::wstring exe_path()
-{
-    // The longest path Windows has (a portable copy deep in a folder past MAX_PATH * 2 came back cut).
-    std::vector<wchar_t> buf(32768);
-    const DWORD          n = ::GetModuleFileNameW(nullptr, buf.data(), (DWORD)buf.size());
-    return std::wstring(buf.data(), n < buf.size() ? n : 0);
-}
+std::wstring exe_path() { return os::exe_path(); }
 
 std::wstring folder_of(const std::wstring& path)
 {
@@ -91,72 +79,28 @@ std::string mb(unsigned long long bytes)
 // In local time as the list shows it (utc_to_local: as it was on that date;
 // FileTimeToLocalFileTime gave today's offset, an hour off the list's in the
 // other half of the year).
-std::string built_text(const WIN32_FILE_ATTRIBUTE_DATA& a)
+std::string built_text(const os::Info& a)
 {
-    SYSTEMTIME t;
-    if (!utc_to_local(a.ftLastWriteTime, t))
+    os::DateTime t;
+    if (!os::utc_to_local(a.mtime, t))
         return std::string();
     static const char* const kMonths[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
     char buf[64];
-    std::snprintf(buf, sizeof buf, "%d %s %d, %02d:%02d", t.wDay, kMonths[(t.wMonth + 11) % 12], t.wYear, t.wHour, t.wMinute);
+    std::snprintf(buf, sizeof buf, "%d %s %d, %02d:%02d", t.day, kMonths[(t.month + 11) % 12], t.year, t.hour, t.minute);
     return buf;
 }
 
-unsigned long long exe_size(const WIN32_FILE_ATTRIBUTE_DATA& a) { return ((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow; }
+unsigned long long exe_size(const os::Info& a) { return (unsigned long long)a.size; }
 
-std::wstring reg_text(const wchar_t* name)
-{
-    wchar_t buf[256];
-    DWORD   size = sizeof buf;
-    if (::RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", name, RRF_RT_REG_SZ, nullptr,
-                       buf, &size) != ERROR_SUCCESS)
-        return std::wstring();
-    return buf;
-}
-
-DWORD reg_number(const wchar_t* name)
-{
-    DWORD v = 0, size = sizeof v;
-    if (::RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", name, RRF_RT_REG_DWORD, nullptr,
-                       &v, &size) != ERROR_SUCCESS)
-        return 0;
-    return v;
-}
-
-// "Windows 11 Pro 25H2 (build 26300.1234)". The registry's product name still
-// says "Windows 10" on Windows 11; the build number tells them apart.
-std::string windows_text()
-{
-    std::wstring product = reg_text(L"ProductName");
-    const std::wstring build = reg_text(L"CurrentBuildNumber");
-    const int          number = build.empty() ? 0 : _wtoi(build.c_str());
-    if (number >= 22000) {
-        const size_t at = product.find(L"Windows 10");
-        if (at != std::wstring::npos)
-            product.replace(at, 10, L"Windows 11");
-    }
-    if (product.empty())
-        product = L"Windows";
-    std::wstring out = product;
-    const std::wstring display = reg_text(L"DisplayVersion");
-    if (!display.empty())
-        out += L" " + display;
-    if (!build.empty()) {
-        out += L" (build " + build;
-        if (const DWORD ubr = reg_number(L"UBR"))
-            out += L"." + std::to_wstring(ubr);
-        out += L")";
-    }
-    return narrow(out);
-}
+// The system's name and version (os.h: on Windows, "Windows 11 Pro 25H2 (build 26300.1234)").
+std::string windows_text() { return os::system_text(); }
 
 std::string memory_text()
 {
-    PROCESS_MEMORY_COUNTERS_EX m{};
-    m.cb = sizeof m;
-    if (!::GetProcessMemoryInfo(::GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&m, sizeof m))
+    uint64_t priv = 0, resident = 0;
+    if (!os::memory_use(priv, resident))
         return std::string();
-    return mb(m.PrivateUsage) + " private, " + mb(m.WorkingSetSize) + " in RAM";
+    return mb(priv) + " private, " + mb(resident) + " in RAM";
 }
 
 std::string windows_open_text()
@@ -169,7 +113,7 @@ std::string windows_open_text()
 std::string kept(const std::wstring& folder, const wchar_t* name)
 {
     const std::wstring path = folder + L"\\" + name;
-    if (::GetFileAttributesW(long_path(path).c_str()) == INVALID_FILE_ATTRIBUTES)
+    if (os::attrs(long_path(path)) == os::kAttrNone)
         return narrow(path) + "  (not written yet)";
     return narrow(path);
 }
@@ -303,8 +247,8 @@ void make()
     const std::wstring folder   = cfg::folder();
     const bool         portable = _wcsicmp(folder.c_str(), exe_dir.c_str()) == 0;
     // The exe's time and size, asked once (they were asked apart, the exe's path each time).
-    WIN32_FILE_ATTRIBUTE_DATA exe_data{};
-    const bool                exe_known = !exe.empty() && ::GetFileAttributesExW(long_path(exe).c_str(), GetFileExInfoStandard, &exe_data);
+    os::Info   exe_data;
+    const bool exe_known = !exe.empty() && os::stat(long_path(exe), exe_data);
 
     std::string line = std::string("Version ") + DIL_WIN_VERSION;
     const std::string built = exe_known ? built_text(exe_data) : std::string();
@@ -337,13 +281,13 @@ void make()
     {
         const std::wstring pending = folder + L"\\pending.json";
         rows.push_back(row(Fact, "Left to clean up",
-                           narrow(pending) + (::GetFileAttributesW(long_path(pending).c_str()) == INVALID_FILE_ATTRIBUTES
+                           narrow(pending) + (os::attrs(long_path(pending)) == os::kAttrNone
                                                   ? "  (nothing now)" : "")));
         // Phone items a copy over them set aside (src/mtp.h keep_asides): only
         // while such a copy runs, or after one broke off until put back.
         const std::wstring asides = folder + L"\\device-asides.txt";
         rows.push_back(row(Fact, "Left to put back on a device",
-                           narrow(asides) + (::GetFileAttributesW(long_path(asides).c_str()) == INVALID_FILE_ATTRIBUTES
+                           narrow(asides) + (os::attrs(long_path(asides)) == os::kAttrNone
                                                  ? "  (nothing now)" : "")));
     }
 
