@@ -67,7 +67,7 @@ struct Clash
     std::wstring where;        // the folder it is going into
     bool         src_dir = false, dst_dir = false;
     uint64_t     src_size = 0, dst_size = 0;
-    FILETIME     src_time{}, dst_time{};
+    int64_t      src_time = 0, dst_time = 0;   // written (FILETIME ticks)
     // Another item of this same job goes to that name (a subfolder search's
     // two "a.txt" pasted into one folder): `holder` is its leaf, and the "dst"
     // fields above are its. It was not seen at all -- each was checked against
@@ -89,7 +89,7 @@ struct Leaf
     // What the scan saw of it (a file's size), so it is not asked of the disk again.
     bool                 known   = false;
     uint64_t             size    = 0;
-    FILETIME             time{};   // ...and its date (another item of the job clashing with it is shown it)
+    int64_t              time    = 0;   // ...and its date, in FILETIME ticks (another item of the job clashing with it is shown it)
 };
 
 struct Job
@@ -546,23 +546,23 @@ std::wstring join(const std::wstring& dir, const std::wstring& name)
     return dir + L'\\' + name;
 }
 
-std::string time_text(const FILETIME& ft)
+std::string time_text(int64_t ticks)
 {
     // Local time as it was on that date (summer or winter time), as the list shows it.
-    SYSTEMTIME st;
-    if (!utc_to_local(ft, st))
+    os::DateTime st;
+    if (!os::utc_to_local(ticks, st))
         return std::string();
     char buf[64];
-    snprintf(buf, sizeof buf, "%04d-%02d-%02d %02d:%02d:%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    snprintf(buf, sizeof buf, "%04d-%02d-%02d %02d:%02d:%02d", st.year, st.month, st.day, st.hour, st.minute, st.second);
     return buf;
 }
 
 // Two times compared to the whole second, as the conflict window writes them
 // (and as a device keeps them): -1 a older, 0 the same, 1 a newer.
-int compare_seconds(const FILETIME& a, const FILETIME& b)
+int compare_seconds(int64_t a, int64_t b)
 {
-    const uint64_t s = (((uint64_t)a.dwHighDateTime << 32) | a.dwLowDateTime) / 10000000ull;
-    const uint64_t t = (((uint64_t)b.dwHighDateTime << 32) | b.dwLowDateTime) / 10000000ull;
+    const uint64_t s = (uint64_t)a / 10000000ull;
+    const uint64_t t = (uint64_t)b / 10000000ull;
     return s < t ? -1 : s > t ? 1 : 0;
 }
 
@@ -653,12 +653,9 @@ std::string title_of(const Request& r)
     return t;
 }
 
-bool attrs(const std::wstring& path, WIN32_FILE_ATTRIBUTE_DATA& a)
-{
-    return ::GetFileAttributesExW(long_path(path).c_str(), GetFileExInfoStandard, &a) != 0;
-}
+bool attrs(const std::wstring& path, os::Info& a) { return os::stat(long_path(path), a); }
 
-uint64_t size_of(const WIN32_FILE_ATTRIBUTE_DATA& a) { return ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow; }
+uint64_t size_of(const os::Info& a) { return (uint64_t)a.size; }
 
 // Everything under a folder added up, links not followed. (A stack of its
 // own: a recursion a folder deep held each folder's listing open through
@@ -733,9 +730,9 @@ void remove_tree(const std::wstring& dir)
 // What a folder's listing says of one of its entries.
 struct Seen
 {
-    DWORD    attrs = 0;
+    uint32_t attrs = 0;
     uint64_t size  = 0;
-    FILETIME time{};
+    int64_t  time  = 0;   // written (FILETIME ticks)
 };
 
 // A folder's entries with what the listing says of each: one trip a few
@@ -756,8 +753,7 @@ bool list_dir(const std::wstring& dir, std::vector<std::pair<std::wstring, Seen>
         Seen s;
         s.attrs = f.attrs;
         s.size  = (uint64_t)f.size;
-        s.time.dwLowDateTime  = (DWORD)(uint64_t)f.mtime;
-        s.time.dwHighDateTime = (DWORD)((uint64_t)f.mtime >> 32);
+        s.time  = f.mtime;
         out.emplace_back(f.name, s);
         return true;
     }, &opened);
@@ -803,12 +799,12 @@ public:
         }
         if (live)
             *live = true;
-        WIN32_FILE_ATTRIBUTE_DATA a{};
+        os::Info a;
         if (!attrs(join(dir, name), a))
             return false;
-        out.attrs = a.dwFileAttributes;
+        out.attrs = a.attrs;
         out.size  = size_of(a);
-        out.time  = a.ftLastWriteTime;
+        out.time  = a.mtime;
         return true;
     }
 
@@ -844,9 +840,9 @@ std::wstring pick_free(const std::wstring& dir, const std::wstring& name, std::u
     bool folder = is_folder;
     if (!folder) {
         Seen                      s;
-        WIN32_FILE_ATTRIBUTE_DATA a{};
+        os::Info a;
         folder = dirs ? dirs->find(dir, name, s) && (s.attrs & FILE_ATTRIBUTE_DIRECTORY)
-                      : attrs(join(dir, name), a) && (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+                      : attrs(join(dir, name), a) && (a.attrs & FILE_ATTRIBUTE_DIRECTORY);
     }
     const size_t       dot  = folder ? std::wstring::npos : name.find_last_of(L'.');
     const std::wstring stem = dot == std::wstring::npos || dot == 0 ? name : name.substr(0, dot);
@@ -1414,7 +1410,7 @@ void apply_answers(const std::vector<Clash>& clashes, const std::vector<int>& an
             // a Replace before gave it to -- not the first that wanted it (three
             // "a.txt" answered "Replace if newer": the middle one replaced the
             // newest, which was then skipped).
-            FILETIME there = c.dst_time;
+            int64_t there = c.dst_time;
             if (c.own) {
                 const auto o = owner.find(upper(join(l.dest_dir, c.name)));
                 there        = leaves[o != owner.end() ? o->second : c.holder].time;
@@ -1496,14 +1492,14 @@ void scan_one(Job& j, const std::wstring& src, const Seen* known, const std::wst
                 return;
             }
         } else {
-            WIN32_FILE_ATTRIBUTE_DATA a{};   // a drive's root: in no folder's listing
+            os::Info a;   // a drive's root: in no folder's listing
             if (!attrs(src, a)) {
                 j.gone.push_back(src);
                 return;
             }
-            s.attrs = a.dwFileAttributes;
+            s.attrs = a.attrs;
             s.size  = size_of(a);
-            s.time  = a.ftLastWriteTime;
+            s.time  = a.mtime;
         }
     }
     Leaf l;
@@ -1676,10 +1672,10 @@ bool transfer(const std::shared_ptr<Job>& jp, Kind kind, std::vector<Leaf> leave
             bool     dir  = l.dir;
             uint64_t size = l.size;
             if (!l.known) {
-                WIN32_FILE_ATTRIBUTE_DATA a{};
+                os::Info a;
                 if (!attrs(l.src, a))
                     continue;
-                dir  = (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                dir  = (a.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
                 size = size_of(a);
             }
             uint64_t kept = 0;
@@ -1772,13 +1768,6 @@ bool transfer(const std::shared_ptr<Job>& jp, Kind kind, std::vector<Leaf> leave
 
 bool on_device(const std::wstring& p) { return mtp::is_mtp(p); }
 
-FILETIME filetime(int64_t ticks)
-{
-    FILETIME ft;
-    ft.dwLowDateTime  = (DWORD)ticks;
-    ft.dwHighDateTime = (DWORD)((uint64_t)ticks >> 32);
-    return ft;
-}
 
 // What is at `path`, on either side. False: nothing.
 bool any_stat(const std::wstring& path, Seen& s)
@@ -1789,15 +1778,15 @@ bool any_stat(const std::wstring& path, Seen& s)
             return false;
         s.attrs = i.dir ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
         s.size  = i.dir ? 0 : i.size;
-        s.time  = filetime(i.mtime);
+        s.time  = i.mtime;
         return true;
     }
-    WIN32_FILE_ATTRIBUTE_DATA a{};
+    os::Info a;
     if (!attrs(path, a))
         return false;
-    s.attrs = a.dwFileAttributes;
+    s.attrs = a.attrs;
     s.size  = size_of(a);
-    s.time  = a.ftLastWriteTime;
+    s.time  = a.mtime;
     return true;
 }
 
@@ -1816,7 +1805,7 @@ bool any_list(const std::wstring& dir, std::vector<std::pair<std::wstring, Seen>
         Seen s;
         s.attrs = e.attrs;
         s.size  = Listing::is_dir(e) ? 0 : (uint64_t)e.size;
-        s.time  = filetime(e.mtime);
+        s.time  = e.mtime;
         out.emplace_back(std::wstring(l.name(e), e.len), s);
     }
     return true;
@@ -1964,11 +1953,10 @@ void scan_any_one(Job& j, const std::wstring& src, const Seen* known, const std:
     claims.emplace(key, leaves.size());
     // A device keeps dates to the second, a disk to the 100 ns: compared as
     // seconds, a file copied there and back is as new as it was.
-    auto whole_seconds = [](FILETIME& t) {
-        uint64_t v = ((uint64_t)t.dwHighDateTime << 32) | t.dwLowDateTime;
+    auto whole_seconds = [](int64_t& t) {
+        uint64_t v = (uint64_t)t;
         v -= v % 10000000ull;
-        t.dwLowDateTime  = (DWORD)v;
-        t.dwHighDateTime = (DWORD)(v >> 32);
+        t = (int64_t)v;
     };
     whole_seconds(s.time);
     whole_seconds(d.time);
@@ -2666,7 +2654,6 @@ const uint32_t kUnpinned = 0x00100000;   // FILE_ATTRIBUTE_UNPINNED
 // the same Apply was cleared again by the attributes written after it.)
 const uint32_t kKeptAttrs = kPinned | kUnpinned | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_TEMPORARY;
 
-uint64_t u64(const FILETIME& f) { return ((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime; }
 FILETIME ft(uint64_t v)
 {
     FILETIME f;
@@ -2678,14 +2665,14 @@ FILETIME ft(uint64_t v)
 journal::Meta read_meta(const std::wstring& path)
 {
     journal::Meta             m;
-    WIN32_FILE_ATTRIBUTE_DATA a{};
+    os::Info a;
     if (!attrs(path, a))
         return m;
     m.has      = true;
-    m.created  = u64(a.ftCreationTime);
-    m.modified = u64(a.ftLastWriteTime);
-    m.accessed = u64(a.ftLastAccessTime);
-    m.attrs    = a.dwFileAttributes;
+    m.created  = (uint64_t)a.ctime;
+    m.modified = (uint64_t)a.mtime;
+    m.accessed = (uint64_t)a.atime;
+    m.attrs    = a.attrs;
     return m;
 }
 
