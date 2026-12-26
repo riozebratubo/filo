@@ -77,7 +77,7 @@ const size_t kSortInline = 20000;
 
 // FILO_TRACE_TIMING=1: how long starting and reading folders take, in the log
 // ("timing" lines; ms since the process was created).
-const bool g_trace_timing = os::env_set(L"FILO_TRACE_TIMING");
+const bool g_trace_timing = os::env_set(FX_T("FILO_TRACE_TIMING"));
 
 using sys::since_process_ms;
 
@@ -140,11 +140,11 @@ private:
 struct Pane
 {
     int                              id = 0;
-    std::wstring                     path;
+    fx::PathStr                      path;
     // Where each crumb shown (st.crumbs) goes: made with them (say_place), so
     // a click goes where its crumb says even when the path would now be cut
     // into other crumbs (a device whose name or storages arrived meanwhile).
-    std::vector<std::wstring>        crumb_paths;
+    std::vector<fx::PathStr>         crumb_paths;
     std::shared_ptr<Listing>         listing;      // what is shown; never null
     std::vector<uint32_t>            sorted;       // every entry, in the order asked for
     // The order `sorted` is in (sorted_known: it is in one). The rows are
@@ -153,7 +153,7 @@ struct Pane
     SortSpec                         sorted_by;
     bool                             sorted_known = false;
     std::vector<uint32_t>            order;        // the rows shown: `sorted`, or what of it the filter keeps
-    std::wstring                     filter;       // typed to find, folded; empty for none
+    fx::PathStr                      filter;       // typed to find, folded; empty for none
     bool                             partial = true;   // letters in order match too ("dcmn": documents)
     bool                             deep    = false;  // the filter looks in the subfolders too
     bool                             rank    = false;  // best match first, not the folder's order
@@ -161,7 +161,7 @@ struct Pane
     // a text typed on from that one is looked for among those rows only
     // (show(), can_narrow()). Not valid while the order is anything else.
     bool                             order_valid   = false;
-    std::wstring                     order_needle;
+    fx::PathStr                      order_needle;
     bool                             order_partial = false;
     uint32_t                         order_hide    = 0;
     bool                             order_noext   = false;
@@ -173,7 +173,7 @@ struct Pane
     // a text typed on from it is found among what it found (narrow_found), the
     // disk not walked again. A new walk starts a moment after the last letter
     // (walk_timer), not at every one.
-    std::wstring                     walk_needle;
+    fx::PathStr                      walk_needle;
     bool                             walk_partial = false;
     uint32_t                         walk_hide    = 0;
     bool                             walk_noext   = false;
@@ -182,8 +182,8 @@ struct Pane
     // F5 under a search of the subfolders walks it again from nothing: what
     // was selected (by found_key), chosen again when that walk (walk_reselect_gen)
     // ends -- the selection and the scroll spot were lost.
-    std::vector<std::wstring>        walk_reselect;
-    std::wstring                     walk_reselect_cur, walk_reselect_anc;
+    std::vector<fx::PathStr>         walk_reselect;
+    fx::PathStr                      walk_reselect_cur, walk_reselect_anc;
     uint32_t                         walk_reselect_gen = 0;
     // Searches of the subfolders that reached their end and were then left
     // for another text (newest last): Backspace back to one of their texts
@@ -191,7 +191,7 @@ struct Pane
     // itself, so never changed; let go when the disk changes under them.
     struct KeptWalk
     {
-        std::wstring             dir, needle;
+        fx::PathStr              dir, needle;
         bool                     partial = false;
         uint32_t                 hide    = 0;
         bool                     noext   = false;
@@ -201,9 +201,9 @@ struct Pane
     std::vector<KeptWalk>            kept_walks;
     // Enter with several rows selected, past the settings' count: what the
     // window was asked about (path, folder?), opened when it says yes (open_held).
-    std::vector<std::pair<std::wstring, bool>> open_held;
+    std::vector<std::pair<fx::PathStr, bool>> open_held;
     bool                             preview = false;   // listing is growing: the read is still running
-    std::vector<std::wstring>        back, forward;
+    std::vector<fx::PathStr>         back, forward;
     SortSpec                         sort;
     uint32_t                         read_gen = 0;      // which read is the current one
     // A read again to compare (resync()) on its way: its number (0: none), and
@@ -228,10 +228,10 @@ struct Pane
     int                              slot = -1;    // its number among the open windows (src/session.h)
     session::Geo                     geo;          // where its window is
     int64_t                          total_bytes = 0;   // the status bar's folder total, as say_counts() added it up
-    std::wstring                     want_name;
+    fx::PathStr                      want_name;
     // ...and its whole path, when known: in what a search of the subfolders
     // found, a name alone may be the same name in another folder.
-    std::wstring                     want_path;
+    fx::PathStr                      want_path;
     bool                             want_rename = false;
     // Where the view is scrolled (dp, as the window says it, noteView) and the
     // rows it shows; each folder left keeps its scroll, so going back up to it
@@ -248,18 +248,18 @@ struct Pane
     struct Spot
     {
         double       y = 0.0;
-        std::wstring name;
+        fx::PathStr  name;
         double       offset = 0.0;
         bool         item   = false;
         // The row beside it (before it, so what is above stays put; after it
         // when it was the first), and
         // which side: what tells, coming back, whether the item moved by its
         // own sort value -- then the view goes back to its neighbours.
-        std::wstring next;
+        fx::PathStr  next;
         int          side = 0;   // +1 after, -1 before, 0 none
         uint64_t     used = 0;   // when it was last left or come back to (scroll_tick)
     };
-    std::unordered_map<std::wstring, Spot> scrolls;   // folded path -> how it was left
+    std::unordered_map<fx::PathStr,  Spot> scrolls;   // folded path -> how it was left
     uint64_t                         scroll_tick = 0;
     double                           want_scroll = -1.0;
     // A folder gone to: its rows start at the top. Set by navigate(), done
@@ -269,7 +269,7 @@ struct Pane
     bool                             to_top      = false;
     bool                             want_at     = false;   // put want_name `want_offset` down the view
     double                           want_offset = 0.0;
-    std::wstring                     want_next;          // the item's neighbour when it was left
+    fx::PathStr                      want_next;          // the item's neighbour when it was left
     int                              want_side = 0;
     dil::TableView*                  table = nullptr;       // the window's details table (set_table)
 
@@ -315,31 +315,31 @@ struct Pane
     // What the subfolder search found, by path under the folder (found_key),
     // and its `under` folders by name: made when a change on disk first needs
     // them, kept up as results come and go (found_index_ok).
-    std::unordered_map<std::wstring, uint32_t> found_at;
-    std::unordered_map<std::wstring, uint32_t> found_under;
+    std::unordered_map<fx::PathStr, uint32_t> found_at;
+    std::unordered_map<fx::PathStr,  uint32_t> found_under;
     bool                             found_index_ok = false;
 
     // Folder sizes (src/sizes.h), added up for this folder's folders.
     bool                             sizes_on = false;
     uint32_t                         size_gen = 0;
     std::shared_ptr<std::atomic<bool>> size_cancel;
-    struct SizeDone { std::wstring name; int64_t bytes; bool partial; };
+    struct SizeDone { fx::PathStr name; int64_t bytes; bool partial; };
     std::vector<SizeDone>            size_ready;   // added up, not yet applied
     dil::TimerHandle                 size_flush;
-    std::unordered_map<std::wstring, std::wstring> size_dirty;  // folded name -> name: changed under it
+    std::unordered_map<fx::PathStr, fx::PathStr> size_dirty;    // folded name -> name: changed under it
     // Folders that just came (copied, moved or made here): added up as soon
     // as the change is in the list (size_new_now), not after size_dirty's wait.
-    std::vector<std::wstring>        size_new;
+    std::vector<fx::PathStr>         size_new;
     // ...handed to one walk at most every kSizeNewMs: a copy pouring folders
     // in brings a batch every 150-600 ms, and each started a walk of its own.
     dil::TimerHandle                 size_new_timer;
     std::chrono::steady_clock::time_point size_new_at;   // when the last such walk began
     dil::TimerHandle                 size_timer;
     struct SizeWalk { bool walking = false; int64_t last_ms = 0; std::chrono::steady_clock::time_point ended; };
-    std::unordered_map<std::wstring, SizeWalk> size_walks;      // folded name -> its last walk
+    std::unordered_map<fx::PathStr, SizeWalk> size_walks;       // folded name -> its last walk
     // The walks running, each with the names of its roots, steered to the rows
     // on screen first, then the rest in the order shown (steer_sizes).
-    struct Steered { std::shared_ptr<sizes::Walk> walk; std::shared_ptr<std::vector<std::wstring>> names; };
+    struct Steered { std::shared_ptr<sizes::Walk> walk; std::shared_ptr<std::vector<fx::PathStr>> names; };
     std::vector<Steered>             size_steers;
     dil::TimerHandle                 steer_timer;
 
@@ -354,12 +354,12 @@ struct Pane
     // Files asked for by hand (Compute hashes, a slow click on a "-"): hashed
     // whatever their size and wherever they are in the list, until they are;
     // by name. `hash_open`: the one whose box opens when its hash comes.
-    std::unordered_set<std::wstring> hash_forced;
-    std::wstring                     hash_open;
+    std::unordered_set<fx::PathStr>  hash_forced;
+    fx::PathStr                      hash_open;
     // Names asked again after a read that came back unlike the listing (the
     // file written meanwhile): once each, until the folder is left.
-    std::unordered_set<std::wstring> hash_retried;
-    struct HashDone { std::wstring path; int64_t size, mtime; std::string digest; };
+    std::unordered_set<fx::PathStr> hash_retried;
+    struct HashDone { fx::PathStr path; int64_t size, mtime; std::string digest; };
     std::vector<HashDone>            hash_ready;   // back from the worker, not yet applied
     dil::TimerHandle                 hash_flush;
     dil::TimerHandle                 hash_timer;
@@ -382,7 +382,7 @@ struct Pane
     bool                             mtp_resync_more    = false;
     bool                             mtp_resync_fresh   = false;
     // A phone asked for by the shell's path before it was open: gone to when it is.
-    std::wstring                     shell_device;
+    fx::PathStr                      shell_device;
     // A listing go() already made on its way here (a server's shares, asked to
     // see whether it is there): the next read() takes it instead of asking the
     // network again. Used once.
@@ -391,7 +391,7 @@ struct Pane
     // Drag and drop (src/dnd.h): the DIL window it is shown in, and where a
     // drop over it would go now.
     const void*                      window = nullptr;
-    std::wstring                     drop_to;
+    fx::PathStr                      drop_to;
     bool                             drop_pin = false;   // over the tree's Pinned heading
 
     // The details table takes the rows told to the model (inserted, removed,
@@ -410,7 +410,7 @@ struct Pane
 
     // Items just pasted, dropped or extracted here (jobs' `made`): selected
     // once the list has them, or what of them it has when want_many_due passes.
-    std::vector<std::wstring>        want_many;          // their names (looked up by the name index: try_many)
+    std::vector<fx::PathStr>         want_many;          // their names (looked up by the name index: try_many)
     std::chrono::steady_clock::time_point want_many_due;
     // want_name set for an item Filo made: forgotten when the list has not
     // shown it by then (a filter hides it), so it does not take the selection
@@ -418,7 +418,7 @@ struct Pane
     bool                             want_timed = false;
     std::chrono::steady_clock::time_point want_due;
     // What the delete question was asked about (hold_remove).
-    std::vector<std::wstring>        remove_held;
+    std::vector<fx::PathStr>         remove_held;
 
     // The List view's column width is worked out again only when the rows
     // shown changed since (every notice sets this), not at every count.
@@ -451,14 +451,14 @@ int                                            g_front = 0;   // the pane of the
 bool                                           g_background = false;
 // "Calculate folder sizes on this storage" walks running: storage root
 // (mtp::path_of) -> its cancel (set when the device goes or Filo ends).
-std::unordered_map<std::wstring, std::shared_ptr<std::atomic<bool>>> g_storage_walks;
+std::unordered_map<fx::PathStr, std::shared_ptr<std::atomic<bool>>> g_storage_walks;
 dil::TimerHandle                               g_drives_soon;
 // The Recycle Bin changed (the system says so, bin_changed()): the
 // windows showing it read it again -- a place has no watch of its own.
 dil::TimerHandle                               g_bin_soon;
 // What Filo cut to the clipboard (folded paths), while the clipboard still
 // holds it (its sequence number is g_cut_serial): those rows are drawn dimmed.
-std::unordered_set<std::wstring>               g_cut;
+std::unordered_set<fx::PathStr>                g_cut;
 uint32_t                                       g_cut_serial = 0;
 
 // The list shows what a walk of the subfolders found, not the folder.
@@ -467,16 +467,16 @@ uint32_t                                       g_cut_serial = 0;
 // narrows those rows there, as in any other place -- its walk had nowhere to go.
 // "\\server": a computer on the network, not a folder -- what it lists is its
 // shares (enumerate_shares), each opened as "\\server\share".
-bool is_server(const std::wstring& p)
+bool is_server(const fx::PathStr& p)
 {
-    return p.size() > 2 && p[0] == L'\\' && p[1] == L'\\' && p[2] != L'?' && p[2] != L'.' &&
-           p.find(L'\\', 2) == std::wstring::npos;
+    return p.size() > 2 && p[0] == FX_T('\\') && p[1] == FX_T('\\') && p[2] != FX_T('?') && p[2] != FX_T('.') &&
+           p.find(FX_T('\\'), 2) == fx::PathStr::npos;
 }
 
 // Whether items of folder `dir` can be marked (src/marks.h): a disk's folder,
 // a share's too -- not a phone's or a camera's, a place the shell shows, a
 // server's list of shares or the Recycle Bin.
-bool markable(const std::wstring& dir)
+bool markable(const fx::PathStr& dir)
 {
     return !dir.empty() && !mtp::is_mtp(dir) && !shellfolder::is_shell(dir) && !is_server(dir) && !bin::in_bin(dir);
 }
@@ -490,7 +490,7 @@ using sys::enumerate_shares;
 // a folder of a disk or of a device's storage -- not This PC, the drive tiles,
 // Network or another place the shell shows, the Recycle Bin, or a server's
 // list of shares.
-bool can_make_in(const std::wstring& path)
+bool can_make_in(const fx::PathStr& path)
 {
     if (mtp::is_mtp(path)) {
         mtp::Where w;
@@ -499,7 +499,7 @@ bool can_make_in(const std::wstring& path)
     return !path.empty() && !shellfolder::is_shell(path) && !bin::in_bin(path) && !is_server(path);
 }
 
-bool searchable(const std::wstring& path)
+bool searchable(const fx::PathStr& path)
 {
     if (!mtp::is_mtp(path))
         return !shellfolder::is_shell(path) && !is_server(path);
@@ -512,18 +512,18 @@ const Listing& shown(const Pane& p) { return deep_view(p) ? *p.found : *p.listin
 
 // What entry `index` of `l` is opened by: its path, or for a place the shell
 // shows what the shell said.
-std::wstring folder_of(const Pane& p, const Listing& l, uint32_t index);
-std::wstring join(const std::wstring& dir, const wchar_t* name, int len);
-std::wstring leaf_name(const std::wstring& path);
+fx::PathStr folder_of(const Pane& p, const Listing& l, uint32_t index);
+fx::PathStr join(const fx::PathStr& dir, const fx::Char* name, int len);
+fx::PathStr leaf_name(const fx::PathStr& path);
 // A device's files copied to be opened (open_device_file): where, and their cleaning.
-std::wstring device_temp_root();
-bool         remove_folder_tree(const std::wstring& dir);
+fx::PathStr  device_temp_root();
+bool         remove_folder_tree(const fx::PathStr& dir);
 void         clean_device_temps();
 // The copies another program's paste of a phone's items made (devclip): kept
 // while the clipboard holds them, removed a while after it no longer does.
-void         keep_clip_copy(const std::wstring& folder);
+void         keep_clip_copy(const fx::PathStr& folder);
 void         keep_clip_copies_pruned();
-std::wstring entry_path(const Pane& p, const Listing& l, uint32_t index)
+fx::PathStr  entry_path(const Pane& p, const Listing& l, uint32_t index)
 {
     if (index < l.paths.size())
         return l.paths[index];
@@ -533,12 +533,12 @@ std::wstring entry_path(const Pane& p, const Listing& l, uint32_t index)
 
 // The folder entry `index` of `l` is in: the listing's own, or under it for
 // what a walk found.
-std::wstring folder_of(const Pane& p, const Listing& l, uint32_t index)
+fx::PathStr folder_of(const Pane& p, const Listing& l, uint32_t index)
 {
-    std::wstring dir = l.dir.empty() ? p.path : l.dir;
+    fx::PathStr dir = l.dir.empty() ? p.path : l.dir;
     if (!l.in.empty() && !l.under[l.in[index]].empty()) {
-        if (dir.back() != L'\\')
-            dir += L'\\';
+        if (dir.back() != FX_T('\\'))
+            dir += FX_T('\\');
         dir += l.under[l.in[index]];
     }
     return dir;
@@ -552,11 +552,11 @@ Pane* find(int pane)
 
 // ---- what was cut ---------------------------------------------------------------
 
-bool cut_has(const std::wstring& path)
+bool cut_has(const fx::PathStr& path)
 {
     if (g_cut.empty())
         return false;
-    std::wstring k = path;
+    fx::PathStr k = path;
     fold(k);
     return g_cut.count(k) != 0;
 }
@@ -576,7 +576,7 @@ void cut_changed()
 
 // `paths` to the clipboard, copied or cut; the cut ones are remembered while
 // the clipboard holds them.
-void clip_these(const std::vector<std::wstring>& paths, bool cut)
+void clip_these(const std::vector<fx::PathStr>& paths, bool cut)
 {
     const bool had = !g_cut.empty();
     // A phone's items: virtual files for other programs, Filo's own format for Filo.
@@ -596,7 +596,7 @@ void clip_these(const std::vector<std::wstring>& paths, bool cut)
     }
     g_cut.clear();
     if (cut)
-        for (std::wstring k : paths) {
+        for (fx::PathStr k : paths) {
             fold(k);
             g_cut.insert(std::move(k));
         }
@@ -990,27 +990,27 @@ std::string format_time(int64_t ticks)
 // is made once and never moves (a node of the map), so a pointer to it stays.
 struct TypeName
 {
-    std::wstring wide;
+    fx::PathStr  wide;
     std::string  utf8;
 };
 std::mutex                                g_types_m;
-std::unordered_map<std::wstring, TypeName> g_types;
+std::unordered_map<fx::PathStr, TypeName> g_types;
 
-const TypeName& type_entry(const wchar_t* ext, int len, bool dir)
+const TypeName& type_entry(const fx::Char* ext, int len, bool dir)
 {
-    std::wstring key = dir ? std::wstring(L"/") : std::wstring(ext, (size_t)len);
-    for (wchar_t& c : key)
-        if (c >= L'A' && c <= L'Z')
-            c = (wchar_t)(c - L'A' + L'a');
+    fx::PathStr key = dir ? fx::PathStr(FX_T("/")) : fx::PathStr(ext, (size_t)len);
+    for (fx::Char& c : key)
+        if (c >= FX_T('A') && c <= FX_T('Z'))
+            c = (fx::Char)(c - FX_T('A') + FX_T('a'));
     {
         std::lock_guard<std::mutex> lock(g_types_m);
         const auto it = g_types.find(key);
         if (it != g_types.end())
             return it->second;
     }
-    std::wstring name = sys::type_name(key, dir);
+    fx::PathStr name = sys::type_name(key, dir);
     if (name.empty())
-        name = dir ? L"File folder" : L"File";
+        name = dir ? FX_T("File folder") : FX_T("File");
     std::lock_guard<std::mutex> lock(g_types_m);
     TypeName t;
     t.utf8 = narrow(name);
@@ -1018,25 +1018,25 @@ const TypeName& type_entry(const wchar_t* ext, int len, bool dir)
     return g_types.emplace(std::move(key), std::move(t)).first->second;   // (another thread's, if it came first)
 }
 
-const std::wstring& type_name_wide(const wchar_t* ext, int len, bool dir) { return type_entry(ext, len, dir).wide; }
+const fx::PathStr& type_name_wide(const fx::Char* ext, int len, bool dir) { return type_entry(ext, len, dir).wide; }
 
-const std::string& type_name(const wchar_t* ext, int len, bool dir) { return type_entry(ext, len, dir).utf8; }
+const std::string& type_name(const fx::Char* ext, int len, bool dir) { return type_entry(ext, len, dir).utf8; }
 
 std::string error_text(uint32_t code)
 {
-    const std::wstring words = os::error_words(code);
+    const fx::PathStr words = os::error_words(code);
     return words.empty() ? "Error " + std::to_string(code) : narrow(words);
 }
 
 // ---- paths ---------------------------------------------------------------------
 
-bool is_root(const std::wstring& p)
+bool is_root(const fx::PathStr& p)
 {
-    if (p.size() == 3 && p[1] == L':' && p[2] == L'\\')
+    if (p.size() == 3 && p[1] == FX_T(':') && p[2] == FX_T('\\'))
         return true;
-    if (p.compare(0, 2, L"\\\\") == 0) {   // "\\server\share"
-        const size_t share = p.find(L'\\', 2);
-        return share == std::wstring::npos || p.find(L'\\', share + 1) == std::wstring::npos;
+    if (p.compare(0, 2, FX_T("\\\\")) == 0) {   // "\\server\share"
+        const size_t share = p.find(FX_T('\\'), 2);
+        return share == fx::PathStr::npos || p.find(FX_T('\\'), share + 1) == fx::PathStr::npos;
     }
     return false;
 }
@@ -1054,7 +1054,7 @@ bool is_root(const std::wstring& p)
 // "Reading..." for all of that. A listing's handle lives for milliseconds;
 // the worst it does is one refused rename, which the engine says.)
 template <typename F>
-void read_unheld(const std::wstring& dir, const std::atomic<bool>& cancel, F read)
+void read_unheld(const fx::PathStr& dir, const std::atomic<bool>& cancel, F read)
 {
     for (int waited = 0;; waited += 100) {
         {
@@ -1074,41 +1074,41 @@ void read_unheld(const std::wstring& dir, const std::atomic<bool>& cancel, F rea
 // turned, no trailing separator except a drive's. A relative path ("sub",
 // "..\x", "\Windows") is taken from `base` (the folder a window shows) when
 // one is given -- else from Filo's own current folder, which nobody sees.
-std::wstring clean_path(const std::wstring& in, const std::wstring& base = std::wstring())
+fx::PathStr clean_path(const fx::PathStr& in, const fx::PathStr& base = fx::PathStr())
 {
-    std::wstring s = in;
-    while (!s.empty() && (s.back() == L' ' || s.back() == L'"'))
+    fx::PathStr s = in;
+    while (!s.empty() && (s.back() == FX_T(' ') || s.back() == FX_T('"')))
         s.pop_back();
     size_t lead = 0;
-    while (lead < s.size() && (s[lead] == L' ' || s[lead] == L'"'))
+    while (lead < s.size() && (s[lead] == FX_T(' ') || s[lead] == FX_T('"')))
         ++lead;
     s.erase(0, lead);
     if (s.empty() || shellfolder::is_shell(s))
         return s;
-    if (s.find(L'%') != std::wstring::npos)
+    if (s.find(FX_T('%')) != fx::PathStr::npos)
         os::expand_env(s);
     // "\\?\C:\x", "\\?\UNC\server\share": the plain path (long_path puts the
     // prefix back where the disk is asked) -- kept, it was cut into the crumbs
     // "\\?", "C:", "x" and taken for a share's root.
-    if (s.compare(0, 8, L"\\\\?\\UNC\\") == 0)
-        s = L"\\\\" + s.substr(8);
-    else if (s.compare(0, 4, L"\\\\?\\") == 0 && s.size() >= 6 && s[5] == L':')
+    if (s.compare(0, 8, FX_T("\\\\?\\UNC\\")) == 0)
+        s = FX_T("\\\\") + s.substr(8);
+    else if (s.compare(0, 4, FX_T("\\\\?\\")) == 0 && s.size() >= 6 && s[5] == FX_T(':'))
         s.erase(0, 4);
-    if (s.size() == 2 && s[1] == L':')
-        s += L'\\';
-    if (!base.empty() && !shellfolder::is_shell(base) && !s.empty() && !(s.size() >= 2 && s[1] == L':')) {
-        const bool rooted = s[0] == L'\\' || s[0] == L'/';
-        const bool unc    = s.size() >= 2 && rooted && (s[1] == L'\\' || s[1] == L'/');
+    if (s.size() == 2 && s[1] == FX_T(':'))
+        s += FX_T('\\');
+    if (!base.empty() && !shellfolder::is_shell(base) && !s.empty() && !(s.size() >= 2 && s[1] == FX_T(':'))) {
+        const bool rooted = s[0] == FX_T('\\') || s[0] == FX_T('/');
+        const bool unc    = s.size() >= 2 && rooted && (s[1] == FX_T('\\') || s[1] == FX_T('/'));
         if (!rooted) {
             s = join(base, s.data(), (int)s.size());
         } else if (!unc) {
             // "\Windows": on the base's own drive (or share).
-            std::wstring root;
-            if (base.size() >= 2 && base[1] == L':')
+            fx::PathStr root;
+            if (base.size() >= 2 && base[1] == FX_T(':'))
                 root = base.substr(0, 2);
-            else if (base.compare(0, 2, L"\\\\") == 0) {
-                const size_t server = base.find(L'\\', 2);
-                const size_t share  = server == std::wstring::npos ? server : base.find(L'\\', server + 1);
+            else if (base.compare(0, 2, FX_T("\\\\")) == 0) {
+                const size_t server = base.find(FX_T('\\'), 2);
+                const size_t share  = server == fx::PathStr::npos ? server : base.find(FX_T('\\'), server + 1);
                 root                = base.substr(0, share);
             }
             s = root + s;
@@ -1116,36 +1116,36 @@ std::wstring clean_path(const std::wstring& in, const std::wstring& base = std::
     }
     // (Left as it is when the system cannot say.)
     {
-        std::wstring full = os::full_path(s);
+        fx::PathStr full = os::full_path(s);
         if (!full.empty())
             s = std::move(full);
     }
-    while (s.size() > 1 && s.back() == L'\\' && !is_root(s))
+    while (s.size() > 1 && s.back() == FX_T('\\') && !is_root(s))
         s.pop_back();
     // "\\server\" (is_root takes it for a share's root): the server.
-    if (s.size() > 3 && s.back() == L'\\' && is_server(s.substr(0, s.size() - 1)))
+    if (s.size() > 3 && s.back() == FX_T('\\') && is_server(s.substr(0, s.size() - 1)))
         s.pop_back();
     return s;
 }
 
-std::wstring parent_of(const std::wstring& p)
+fx::PathStr parent_of(const fx::PathStr& p)
 {
     if (is_root(p))
-        return std::wstring();
-    const size_t cut = p.find_last_of(L'\\');
-    if (cut == std::wstring::npos)
-        return std::wstring();
-    std::wstring up = p.substr(0, cut);
-    if (up.size() == 2 && up[1] == L':')
-        up += L'\\';
+        return fx::PathStr();
+    const size_t cut = p.find_last_of(FX_T('\\'));
+    if (cut == fx::PathStr::npos)
+        return fx::PathStr();
+    fx::PathStr up = p.substr(0, cut);
+    if (up.size() == 2 && up[1] == FX_T(':'))
+        up += FX_T('\\');
     return up;
 }
 
-std::wstring join(const std::wstring& dir, const wchar_t* name, int len)
+fx::PathStr join(const fx::PathStr& dir, const fx::Char* name, int len)
 {
-    std::wstring p = dir;
-    if (!p.empty() && p.back() != L'\\')
-        p += L'\\';
+    fx::PathStr p = dir;
+    if (!p.empty() && p.back() != FX_T('\\'))
+        p += FX_T('\\');
     p.append(name, (size_t)len);
     return p;
 }
@@ -1156,55 +1156,55 @@ bool overview_on() { return cfg::b("tree.overview"); }
 // Where Up goes from `p`: a folder's parent; from a drive, Overview (This PC
 // when Overview is off); from a place the shell shows, the place it is in.
 // "" when there is nowhere.
-std::wstring up_of(const std::wstring& p)
+fx::PathStr up_of(const fx::PathStr& p)
 {
     // A device's folder: its parent; from its top, where the drives are.
     if (mtp::is_mtp(p)) {
-        const std::wstring up = mtp::up(p);
+        const fx::PathStr up = mtp::up(p);
         if (!up.empty())
             return up;
-        return std::wstring(overview_on() ? shellfolder::kOverview : shellfolder::kThisPC);
+        return fx::PathStr(overview_on() ? shellfolder::kOverview : shellfolder::kThisPC);
     }
     if (shellfolder::is_shell(p)) {
         if (p == shellfolder::kThisPC || p == shellfolder::kOverview)
-            return std::wstring();
-        const std::wstring up = shellfolder::parent(p);
-        return up.empty() ? std::wstring(shellfolder::kThisPC) : up;
+            return fx::PathStr();
+        const fx::PathStr up = shellfolder::parent(p);
+        return up.empty() ? fx::PathStr(shellfolder::kThisPC) : up;
     }
-    const std::wstring up = parent_of(p);
+    const fx::PathStr up = parent_of(p);
     if (!up.empty())
         return up;
     // A server: Network. A share's root: its server's shares.
     if (is_server(p))
-        return std::wstring(shellfolder::kNetwork);
-    if (p.compare(0, 2, L"\\\\") == 0 && p.size() > 2 && p[2] != L'?' && p[2] != L'.') {
-        const size_t cut = p.find(L'\\', 2);
-        if (cut != std::wstring::npos && cut > 2)
+        return fx::PathStr(shellfolder::kNetwork);
+    if (p.compare(0, 2, FX_T("\\\\")) == 0 && p.size() > 2 && p[2] != FX_T('?') && p[2] != FX_T('.')) {
+        const size_t cut = p.find(FX_T('\\'), 2);
+        if (cut != fx::PathStr::npos && cut > 2)
             return p.substr(0, cut);
     }
-    return std::wstring(overview_on() ? shellfolder::kOverview : shellfolder::kThisPC);
+    return fx::PathStr(overview_on() ? shellfolder::kOverview : shellfolder::kThisPC);
 }
 
 // "D:", "dev", "project"; on a share, the server and the share are
 // crumbs of their own: "\\server", "share", ... (joined with '\' they give
 // the path back: go_crumb).
-std::vector<std::wstring> crumbs_of(const std::wstring& p)
+std::vector<fx::PathStr> crumbs_of(const fx::PathStr& p)
 {
-    std::vector<std::wstring> out;
+    std::vector<fx::PathStr> out;
     size_t at = 0;
-    if (p.compare(0, 2, L"\\\\") == 0) {
-        const size_t server = p.find(L'\\', 2);
+    if (p.compare(0, 2, FX_T("\\\\")) == 0) {
+        const size_t server = p.find(FX_T('\\'), 2);
         out.push_back(p.substr(0, server));
-        if (server == std::wstring::npos)
+        if (server == fx::PathStr::npos)
             return out;
         at = server + 1;
     }
     while (at <= p.size()) {
-        const size_t next = p.find(L'\\', at);
-        const std::wstring part = p.substr(at, next == std::wstring::npos ? next : next - at);
+        const size_t next = p.find(FX_T('\\'), at);
+        const fx::PathStr part = p.substr(at, next == fx::PathStr::npos ? next : next - at);
         if (!part.empty())
             out.push_back(part);
-        if (next == std::wstring::npos)
+        if (next == fx::PathStr::npos)
             break;
         at = next + 1;
     }
@@ -1214,23 +1214,23 @@ std::vector<std::wstring> crumbs_of(const std::wstring& p)
 // A typed path in the letters the disk has it in: "c:\windows" is "C:\Windows".
 // Each part is looked up where it is (no link is followed, as a final path
 // name would); a part that is not there is kept as typed.
-std::wstring real_case(const std::wstring& p)
+fx::PathStr real_case(const fx::PathStr& p)
 {
     if (shellfolder::is_shell(p))
         return p;
-    const std::vector<std::wstring> parts = crumbs_of(p);
+    const std::vector<fx::PathStr> parts = crumbs_of(p);
     if (parts.empty())
         return p;
-    std::wstring out = parts[0];
-    if (out.size() == 2 && out[1] == L':') {
-        if (out[0] >= L'a' && out[0] <= L'z')
-            out[0] = (wchar_t)(out[0] - L'a' + L'A');
-        out += L'\\';
+    fx::PathStr out = parts[0];
+    if (out.size() == 2 && out[1] == FX_T(':')) {
+        if (out[0] >= FX_T('a') && out[0] <= FX_T('z'))
+            out[0] = (fx::Char)(out[0] - FX_T('a') + FX_T('A'));
+        out += FX_T('\\');
     }
     for (size_t i = 1; i < parts.size(); ++i) {
-        if (out.back() != L'\\')
-            out += L'\\';
-        std::wstring spelled;
+        if (out.back() != FX_T('\\'))
+            out += FX_T('\\');
+        fx::PathStr spelled;
         out += os::spelled_name(long_path(out + parts[i]), spelled) ? spelled : parts[i];
     }
     return out;
@@ -1246,9 +1246,9 @@ void say_place(Pane& p)
     const bool                      device = mtp::is_mtp(p.path);
     // (Asked on a worker: a phone or a computer on the network answers after
     // seconds. Until then its last part; the windows hear when it arrives.)
-    const std::wstring              shown_as = device ? mtp::display(p.path) : place ? shellfolder::name_soon(p.path) : p.path;
+    const fx::PathStr               shown_as = device ? mtp::display(p.path) : place ? shellfolder::name_soon(p.path) : p.path;
     p.st.path = narrow(shown_as);
-    std::vector<std::wstring>       crumbs;
+    std::vector<fx::PathStr>        crumbs;
     p.crumb_paths.clear();
     if (device) {
         for (const auto& c : mtp::crumbs(p.path)) {
@@ -1261,16 +1261,16 @@ void say_place(Pane& p)
     } else {
         // Each crumb goes to the path up to it: "D:" to "D:\".
         crumbs = crumbs_of(p.path);
-        std::wstring to;
+        fx::PathStr to;
         for (size_t i = 0; i < crumbs.size(); ++i) {
             if (i > 0)
-                to += L'\\';
+                to += FX_T('\\');
             to += crumbs[i];
-            p.crumb_paths.push_back(to.size() == 2 && to[1] == L':' ? to + L'\\' : to);
+            p.crumb_paths.push_back(to.size() == 2 && to[1] == FX_T(':') ? to + FX_T('\\') : to);
         }
     }
     p.st.crumbs.clear();
-    for (const std::wstring& c : crumbs)
+    for (const fx::PathStr& c : crumbs)
         p.st.crumbs.push_back(narrow(c));
     p.st.title      = is_root(p.path) || crumbs.empty() ? p.st.path : narrow(crumbs.back());
     p.st.canBack    = !p.back.empty();
@@ -1425,7 +1425,7 @@ uint32_t hidden_mask() { return g_hide_mask; }
 // Filo's names are shown without their extensions, so `needle` is matched
 // against the name as shown: what matched is what is seen in bold. (A pattern,
 // "*.mp3", still goes over the whole name.)
-bool match_noext(const std::wstring& needle)
+bool match_noext(const fx::PathStr& needle)
 {
     return !g_show_ext && !is_pattern(needle.data(), (int)needle.size());
 }
@@ -1437,14 +1437,14 @@ int shown_len(const Entry& e, bool noext)
 }
 
 // A row's best-match score (src/listing.h match_score), for "best match first".
-int rank_of(const Listing& l, const Entry& e, const std::wstring& needle, bool partial, bool noext)
+int rank_of(const Listing& l, const Entry& e, const fx::PathStr& needle, bool partial, bool noext)
 {
     return match_score(l.name(e), shown_len(e, noext), needle.data(), (int)needle.size(), partial);
 }
 
 // `group` (entries of `l`, in the folder's order) by best match, the folder's
 // order between equals.
-void rank_group(const Listing& l, std::vector<uint32_t>& group, const std::wstring& needle, bool partial, bool noext)
+void rank_group(const Listing& l, std::vector<uint32_t>& group, const fx::PathStr& needle, bool partial, bool noext)
 {
     if (group.size() < 2)
         return;
@@ -1460,7 +1460,7 @@ void rank_group(const Listing& l, std::vector<uint32_t>& group, const std::wstri
 
 // ---- the subfolders ------------------------------------------------------------
 
-std::wstring found_key(const Listing& l, uint32_t i);
+fx::PathStr found_key(const Listing& l, uint32_t i);
 
 // What the search found is another list now (a new search, none, one pruned):
 // its index is made again when next needed.
@@ -1619,13 +1619,13 @@ void on_walked(int id, uint32_t gen)
                           !hold_selection(*p).any();
     if (reselect) {
         ensure_found_index(*p);
-        auto at = [&](const std::wstring& k) {
+        auto at = [&](const fx::PathStr& k) {
             const auto it = p->found_at.find(k);
             return k.empty() || it == p->found_at.end() ? kNoEntry : it->second;
         };
         Held h;
         h.in_view = true;
-        for (const std::wstring& k : p->walk_reselect) {
+        for (const fx::PathStr& k : p->walk_reselect) {
             const uint32_t e = at(k);
             if (e != kNoEntry)
                 h.entries.push_back(e);
@@ -1770,11 +1770,11 @@ bool narrow_found(Pane& p)
     if (!p.found || !p.walk_done || p.st.walking || p.walk_needle.empty() || p.walk_partial != p.partial ||
         p.walk_hide != hidden_mask() || p.walk_noext != match_noext(p.filter) || p.found->dir != p.path)
         return false;
-    const std::wstring& was = p.walk_needle;
-    const std::wstring& now = p.filter;
+    const fx::PathStr& was = p.walk_needle;
+    const fx::PathStr& now = p.filter;
     if (was == now)
         return false;   // the same text asked again (a setting changed, F5): walked again
-    if (was.find_first_of(L"*?") != std::wstring::npos || now.find_first_of(L"*?") != std::wstring::npos)
+    if (was.find_first_of(FX_T("*?")) != fx::PathStr::npos || now.find_first_of(FX_T("*?")) != fx::PathStr::npos)
         return false;
     bool within = false;
     if (p.partial) {
@@ -1784,7 +1784,7 @@ bool narrow_found(Pane& p)
                 ++k;
         within = k == was.size();
     } else
-        within = now.find(was) != std::wstring::npos;
+        within = now.find(was) != fx::PathStr::npos;
     if (!within)
         return false;
 
@@ -1832,7 +1832,7 @@ bool staging(const Listing& l, const Entry& e)
 {
     if (!Listing::is_dir(e))
         return false;
-    for (const wchar_t* prefix : { L".filo-extract-" }) {
+    for (const fx::Char* prefix : { FX_T(".filo-extract-") }) {
         const int n = (int)wcslen(prefix);
         if (e.len > n && std::wmemcmp(l.name(e), prefix, (size_t)n) == 0)
             return true;
@@ -1861,7 +1861,7 @@ void compute_order(const Pane& p, std::vector<uint32_t>& out, int& full, int& to
     } else {
         std::vector<uint32_t> loose;
         out.clear();
-        const wchar_t* needle = p.filter.data();
+        const fx::Char* needle = p.filter.data();
         const int      n      = (int)p.filter.size();
         const bool     noext  = match_noext(p.filter);
         int            seen   = 0;
@@ -1890,7 +1890,7 @@ void compute_order(const Pane& p, std::vector<uint32_t>& out, int& full, int& to
 
 // FILO_TRACE_VIEW=1: the scroll the window reports and the order folder
 // sizes finish in, in the log.
-bool g_trace_view = os::env_set(L"FILO_TRACE_VIEW");
+bool g_trace_view = os::env_set(FX_T("FILO_TRACE_VIEW"));
 
 void steer_sizes_soon(Pane& p);
 
@@ -1932,12 +1932,12 @@ bool can_narrow(const Pane& p)
     if (!p.order_valid || p.preview || p.sorting || p.order_needle.empty() || p.order_needle == p.filter ||
         p.order_partial != p.partial || p.order_hide != hidden_mask() || p.order_noext != match_noext(p.filter))
         return false;
-    const std::wstring& was = p.order_needle;
-    const std::wstring& now = p.filter;
+    const fx::PathStr& was = p.order_needle;
+    const fx::PathStr& now = p.filter;
     if (is_pattern(was.data(), (int)was.size()) || is_pattern(now.data(), (int)now.size()))
         return false;
     if (!p.partial)
-        return now.find(was) != std::wstring::npos;
+        return now.find(was) != fx::PathStr::npos;
     size_t k = 0;
     for (size_t i = 0; i < now.size() && k < was.size(); ++i)
         if (now[i] == was[k])
@@ -2096,13 +2096,13 @@ void resort(Pane& p)
 
 void read(Pane& p);
 void refresh_drives();
-void navigate(Pane& p, const std::wstring& path, bool remember);
+void navigate(Pane& p, const fx::PathStr& path, bool remember);
 void compact(Pane& p);
 void start_watch(Pane& p);
 void resync(Pane& p);
-void watch_failed(Pane& p, const std::wstring& moved_to = std::wstring());
-void mark_size_dirty(Pane& p, const std::wstring& name);
-void mark_size_new(Pane& p, const std::wstring& name);
+void watch_failed(Pane& p, const fx::PathStr& moved_to = fx::PathStr());
+void mark_size_dirty(Pane& p, const fx::PathStr& name);
+void mark_size_new(Pane& p, const fx::PathStr& name);
 void size_new_now(Pane& p);
 void size_dirty_soon(Pane& p);
 void size_all(Pane& p, bool fresh);
@@ -2144,7 +2144,7 @@ void ensure_index(Pane& p)
 
 const uint32_t kNone = 0xFFFFFFFFu;
 
-uint32_t lookup(const Pane& p, const wchar_t* name, int len)
+uint32_t lookup(const Pane& p, const fx::Char* name, int len)
 {
     const Listing& l     = *p.listing;
     const auto     range = p.by_name.equal_range(name_hash(name, len));
@@ -2230,7 +2230,7 @@ bool moves(const Pane& p, const Entry& was, const Entry& now, bool renamed)
 uint32_t upsert(Pane& p, const Listing& from, const Entry& src, Changes& ch)
 {
     Listing&       l    = *p.listing;
-    const wchar_t* name = from.name(src);
+    const fx::Char* name = from.name(src);
     const uint32_t at   = lookup(p, name, src.len);
     if (at == kNone) {
         Entry e = src;
@@ -2243,7 +2243,7 @@ uint32_t upsert(Pane& p, const Listing& from, const Entry& src, Changes& ch)
         p.by_name.emplace(name_hash(name, src.len), index);
         ch.added.push_back(index);
         if (Listing::is_dir(e))
-            mark_size_new(p, std::wstring(name, src.len));
+            mark_size_new(p, fx::PathStr(name, src.len));
         return index;
     }
     Entry&     e       = l.entries[at];
@@ -2274,7 +2274,7 @@ uint32_t upsert(Pane& p, const Listing& from, const Entry& src, Changes& ch)
     count_in(l, e);
     (move ? ch.moved : ch.changed).push_back(at);
     if (now_dir && !was_dir)
-        mark_size_new(p, std::wstring(name, src.len));
+        mark_size_new(p, fx::PathStr(name, src.len));
     return at;
 }
 
@@ -2305,7 +2305,7 @@ void try_focus(Pane& p)
         // every row at every batch of changes, while an item was waited for,
         // was 500,000 string compares a batch); in what a search found, by
         // name and path. -1: not shown.
-        auto row_named = [&](const std::wstring& name, bool path_too) -> int {
+        auto row_named = [&](const fx::PathStr& name, bool path_too) -> int {
             if (!deep_view(p)) {
                 ensure_index(p);
                 const uint32_t at = lookup(p, name.data(), (int)name.size());
@@ -2410,7 +2410,7 @@ void try_many(Pane& p)
     const Listing&       l = *p.listing;
     std::vector<uint8_t> mark(l.entries.size(), 0);
     size_t               wanted = 0;   // their entries, each once (two names may be one entry's)
-    for (const std::wstring& name : p.want_many) {
+    for (const fx::PathStr& name : p.want_many) {
         const uint32_t at = lookup(p, name.data(), (int)name.size());
         if (at == kNone) {
             if (!late)
@@ -3362,7 +3362,7 @@ void resync(Pane& p)
     p.resync_more             = false;
     const int          id  = p.id;
     const uint32_t     gen = p.read_gen;
-    const std::wstring dir = p.path;
+    const fx::PathStr  dir = p.path;
     std::thread([id, gen, dir, token] {
         const auto            t0 = std::chrono::steady_clock::now();
         auto                  fresh = std::make_shared<Listing>();
@@ -3418,7 +3418,7 @@ void resync(Pane& p)
 }
 
 // What a device's folder is to the user, by its error (src/mtp.h's codes).
-std::string device_error(const std::wstring& path, uint32_t code)
+std::string device_error(const fx::PathStr& path, uint32_t code)
 {
     if (code == os::err::not_ready) {
         mtp::Device d;
@@ -3468,7 +3468,7 @@ void resync_device(Pane& p, bool fresh)
     p.mtp_resync_fresh     = false;
     const int          id  = p.id;
     const uint32_t     gen = p.read_gen;
-    const std::wstring dir = p.path;
+    const fx::PathStr  dir = p.path;
     std::thread([id, gen, dir, fresh, token] {
         const auto        t0    = std::chrono::steady_clock::now();
         auto              now   = std::make_shared<Listing>();
@@ -3506,7 +3506,7 @@ void resync_device(Pane& p, bool fresh)
                 // Gone (deleted on the phone): up to the nearest folder still
                 // there; the device gone or locked: the list says why.
                 if (now->error == os::err::path_not_found) {
-                    std::wstring up = up_of(q->path);
+                    fx::PathStr up = up_of(q->path);
                     navigate(*q, up, false);
                     return;
                 }
@@ -3524,10 +3524,10 @@ void resync_device(Pane& p, bool fresh)
 // What a device folder holds changed (its event, Filo's own operation): the
 // windows showing it compare, a moment later (an upload of many files is an
 // event each), and the trees that have it open read it again.
-void device_folder_changed(const std::wstring& folder)
+void device_folder_changed(const fx::PathStr& folder)
 {
-    const std::wstring key = [&] {
-        std::wstring k = folder;
+    const fx::PathStr key = [&] {
+        fx::PathStr k = folder;
         fold(k);
         return k;
     }();
@@ -3535,7 +3535,7 @@ void device_folder_changed(const std::wstring& folder)
         Pane& p = *it.second;
         if (p.closed || !mtp::is_mtp(p.path))
             continue;
-        std::wstring k = p.path;
+        fx::PathStr k = p.path;
         fold(k);
         if (k != key)
             continue;
@@ -3574,7 +3574,7 @@ void devices_changed()
         Pane& p = *it.second;
         // A phone the shell's path named, open now: its folder.
         if (!p.closed && !p.shell_device.empty()) {
-            const std::wstring device = mtp::from_shell(p.shell_device);
+            const fx::PathStr device = mtp::from_shell(p.shell_device);
             if (!device.empty()) {
                 p.shell_device.clear();
                 navigate(p, device, true);
@@ -3588,7 +3588,7 @@ void devices_changed()
         mtp::Device d;
         if (!w.device.empty() && !mtp::present(w.device)) {
             // Unplugged: to where the drives are, saying so.
-            navigate(p, std::wstring(overview_on() ? shellfolder::kOverview : shellfolder::kThisPC), false);
+            navigate(p, fx::PathStr(overview_on() ? shellfolder::kOverview : shellfolder::kThisPC), false);
             note(p.id, "The device was disconnected", 6000);
             continue;
         }
@@ -3602,19 +3602,19 @@ void devices_changed()
 // The watch ended: the folder is gone (the window goes to the nearest folder
 // still there, as Explorer's does), or it can no longer be watched (a
 // change is then seen on F5, or after Filo's own operations).
-void watch_failed_then(Pane& p, bool there, const std::wstring& up);
+void watch_failed_then(Pane& p, bool there, const fx::PathStr& up);
 
 // `path` with `from` (it, or a folder above it) renamed or moved to `to`; ""
 // when `path` is not under `from`.
-std::wstring moved_path(const std::wstring& path, const std::wstring& from, const std::wstring& to)
+fx::PathStr moved_path(const fx::PathStr& path, const fx::PathStr& from, const fx::PathStr& to)
 {
     if (from.empty() || to.empty() || !path_within(path, from))
-        return std::wstring();
+        return fx::PathStr();
     size_t f = from.size();
-    while (f > 0 && from[f - 1] == L'\\')
+    while (f > 0 && from[f - 1] == FX_T('\\'))
         --f;
-    std::wstring out = to;
-    while (out.size() > 3 && out.back() == L'\\')
+    fx::PathStr out = to;
+    while (out.size() > 3 && out.back() == FX_T('\\'))
         out.pop_back();
     return out + path.substr(f);
 }
@@ -3623,12 +3623,12 @@ std::wstring moved_path(const std::wstring& path, const std::wstring& from, cons
 // window goes with it, as Explorer's does, at the same scroll and on the same
 // item -- it went up to the nearest folder that still had the old path, the
 // renamed one not even selected there. Its Back and Forward follow too.
-void follow_to(Pane& p, const std::wstring& to)
+void follow_to(Pane& p, const fx::PathStr& to)
 {
     if (to.empty() || p.closed)
         return;
     const double y = p.scroll_y;
-    std::wstring item;
+    fx::PathStr item;
     if (!deep_view(p) && !p.st.loading) {
         const int row = p.view == 0 ? (p.table ? p.table->current_row() : -1) : p.cursor;
         if (row >= 0 && row < (int)p.order.size()) {
@@ -3650,12 +3650,12 @@ void follow_to(Pane& p, const std::wstring& to)
 }
 
 // Every window's history entries under `from`, now under `to`.
-void follow_history(const std::wstring& from, const std::wstring& to)
+void follow_history(const fx::PathStr& from, const fx::PathStr& to)
 {
     for (auto& it : g_panes)
-        for (std::vector<std::wstring>* list : { &it.second->back, &it.second->forward })
-            for (std::wstring& h : *list) {
-                const std::wstring now = moved_path(h, from, to);
+        for (std::vector<fx::PathStr>* list : { &it.second->back, &it.second->forward })
+            for (fx::PathStr& h : *list) {
+                const fx::PathStr now = moved_path(h, from, to);
                 if (!now.empty())
                     h = now;
             }
@@ -3665,16 +3665,16 @@ void follow_history(const std::wstring& from, const std::wstring& to)
 // question after seconds, and the parents are asked one by one.
 // `moved_to`: where the watch saw its folder go (renamed or moved, by any
 // program): the window follows it there -- unless that is the Recycle Bin.
-void watch_failed(Pane& p, const std::wstring& moved_to)
+void watch_failed(Pane& p, const fx::PathStr& moved_to)
 {
     watch::stop(p.watcher);
     const int          id   = p.id;
     const uint32_t     gen  = p.watch_gen;
-    const std::wstring path = p.path;
+    const fx::PathStr  path = p.path;
     std::thread([id, gen, path, moved_to] {
         const uint32_t attrs = os::attrs(long_path(path));
         const bool     there = attrs != os::kAttrNone && (attrs & os::kAttrDir);
-        std::wstring up, follow;
+        fx::PathStr up, follow;
         if (!there && !moved_to.empty() && !bin::in_bin(moved_to)) {
             const uint32_t a = os::attrs(long_path(moved_to));
             if (a != os::kAttrNone && (a & os::kAttrDir))
@@ -3704,7 +3704,7 @@ void watch_failed(Pane& p, const std::wstring& moved_to)
     }).detach();
 }
 
-void watch_failed_then(Pane& p, bool there, const std::wstring& up)
+void watch_failed_then(Pane& p, bool there, const fx::PathStr& up)
 {
     if (there) {
         // Still there (a share that dropped for a moment, a drive that slept):
@@ -3744,7 +3744,7 @@ void watch_failed_then(Pane& p, bool there, const std::wstring& up)
     // still there. None (its drive went: a stick pulled out) is where the
     // drives are -- the tiles when they are on, as up_of() and a phone
     // unplugged go; it was This PC whatever the setting.
-    navigate(p, up.empty() ? std::wstring(overview_on() ? shellfolder::kOverview : shellfolder::kThisPC) : up, false);
+    navigate(p, up.empty() ? fx::PathStr(overview_on() ? shellfolder::kOverview : shellfolder::kThisPC) : up, false);
 }
 
 // ---- the subfolder search's results follow the disk ----------------------------
@@ -3761,24 +3761,24 @@ void watch_failed_then(Pane& p, bool there, const std::wstring& up)
 // scroll stay; anything that comes in orders the list anew.
 
 // An entry's path under the folder, folded: "src\UI\MAIN.DIL".
-std::wstring found_key(const Listing& l, uint32_t i)
+fx::PathStr found_key(const Listing& l, uint32_t i)
 {
-    std::wstring k = l.in.size() > i && l.in[i] < l.under.size() ? l.under[l.in[i]] : std::wstring();
+    fx::PathStr k = l.in.size() > i && l.in[i] < l.under.size() ? l.under[l.in[i]] : fx::PathStr();
     if (!k.empty())
-        k += L'\\';
+        k += FX_T('\\');
     k.append(l.name(l.entries[i]), l.entries[i].len);
     fold(k);
     return k;
 }
 
 // An entry put into the results: in folder `dir` (relative), as matched (`kind`).
-void found_add(Pane& p, const Listing& from, const Entry& src, const std::wstring& dir, uint8_t kind)
+void found_add(Pane& p, const Listing& from, const Entry& src, const fx::PathStr& dir, uint8_t kind)
 {
     Listing& l = *p.found;
     Entry    e = src;
     e.name     = (uint32_t)l.names.size();
     e.flags    = 0;
-    const wchar_t* n = from.name(src);
+    const fx::Char* n = from.name(src);
     l.names.insert(l.names.end(), n, n + src.len);
     ensure_found_index(p);
     uint32_t   under = (uint32_t)l.under.size();
@@ -3801,7 +3801,7 @@ void found_add(Pane& p, const Listing& from, const Entry& src, const std::wstrin
     }
 }
 
-void on_subfound(int id, uint32_t gen, const std::wstring& rel, const std::shared_ptr<Found>& f)
+void on_subfound(int id, uint32_t gen, const fx::PathStr& rel, const std::shared_ptr<Found>& f)
 {
     Pane* p = find(id);
     if (!p || p->walk_gen != gen || !p->found || !deep_view(*p))
@@ -3811,9 +3811,9 @@ void on_subfound(int id, uint32_t gen, const std::wstring& rel, const std::share
     from.names = f->names;
     bool added = false;
     for (size_t i = 0; i < f->entries.size(); ++i) {
-        const std::wstring& sub = f->dirs[f->dir_of[i]];
-        const std::wstring  dir = sub.empty() ? rel : rel + L"\\" + sub;
-        std::wstring        k   = dir + L"\\";
+        const fx::PathStr&  sub = f->dirs[f->dir_of[i]];
+        const fx::PathStr   dir = sub.empty() ? rel : rel + FX_T("\\") + sub;
+        fx::PathStr         k   = dir + FX_T("\\");
         k.append(from.name(f->entries[i]), f->entries[i].len);
         fold(k);
         if (p->found_at.count(k))
@@ -3826,7 +3826,7 @@ void on_subfound(int id, uint32_t gen, const std::wstring& rel, const std::share
 }
 
 // The inside of folder `rel` (relative), which came while the search was on.
-void found_search_in(Pane& p, const std::wstring& rel)
+void found_search_in(Pane& p, const fx::PathStr& rel)
 {
     if (!p.walk_cancel)
         p.walk_cancel = std::make_shared<std::atomic<bool>>(false);
@@ -3922,18 +3922,18 @@ void apply_found(Pane& p, const watch::Batch& b)
     auto& at = p.found_at;
 
     std::unordered_set<uint32_t>     removed, changed;
-    std::unordered_set<std::wstring> went;   // folded paths that went: taken out in one pass, below
+    std::unordered_set<fx::PathStr>  went;   // folded paths that went: taken out in one pass, below
     bool                             added = false;
-    auto gone = [&](const std::wstring& rel) {
-        std::wstring k = rel;
+    auto gone = [&](const fx::PathStr& rel) {
+        fx::PathStr k = rel;
         fold(k);
         went.insert(std::move(k));
     };
     // An extract's staging folder, or what is in it: never a result (as the walk leaves it out).
-    auto in_staging = [](const std::wstring& rel) {
-        for (const wchar_t* prefix : { L".filo-extract-" }) {
+    auto in_staging = [](const fx::PathStr& rel) {
+        for (const fx::Char* prefix : { FX_T(".filo-extract-") }) {
             const size_t at = rel.find(prefix);
-            if (at != std::wstring::npos && (at == 0 || rel[at - 1] == L'\\'))
+            if (at != fx::PathStr::npos && (at == 0 || rel[at - 1] == FX_T('\\')))
                 return true;
         }
         return false;
@@ -3941,10 +3941,10 @@ void apply_found(Pane& p, const watch::Batch& b)
     // `under`: the hidden and system attributes of the folders it is in (the
     // watch's deep_under): in a hidden folder the walk never went into, it is
     // no result -- what changed under AppData or .git came into the results.
-    auto present = [&](const Listing& from, const Entry& e, const std::wstring& dir, uint32_t under) {
-        std::wstring rel = dir;
+    auto present = [&](const Listing& from, const Entry& e, const fx::PathStr& dir, uint32_t under) {
+        fx::PathStr rel = dir;
         if (!rel.empty())
-            rel += L'\\';
+            rel += FX_T('\\');
         rel.append(from.name(e), e.len);
         if (in_staging(rel))
             return;
@@ -3952,7 +3952,7 @@ void apply_found(Pane& p, const watch::Batch& b)
             gone(rel);
             return;
         }
-        std::wstring k = rel;
+        fx::PathStr k = rel;
         fold(k);
         const auto it = at.find(k);
         if (it != at.end()) {
@@ -3989,12 +3989,12 @@ void apply_found(Pane& p, const watch::Batch& b)
         }
     };
 
-    for (const std::wstring& name : b.gone)
+    for (const fx::PathStr& name : b.gone)
         gone(name);
-    for (const std::wstring& rel : b.deep_gone)
+    for (const fx::PathStr& rel : b.deep_gone)
         gone(rel);
     for (const Entry& e : b.present.entries)
-        present(b.present, e, std::wstring(), 0);
+        present(b.present, e, fx::PathStr(), 0);
     for (size_t i = 0; i < b.deep_present.entries.size(); ++i)
         present(b.deep_present, b.deep_present.entries[i], b.deep_dirs[i], i < b.deep_under.size() ? b.deep_under[i] : 0u);
     // What went, and everything that was inside a folder that went: each
@@ -4004,11 +4004,11 @@ void apply_found(Pane& p, const watch::Batch& b)
     std::vector<int8_t> dir_went(l.under.size(), -1);
     auto under_went = [&](uint32_t u) {
         if (dir_went[u] < 0) {
-            std::wstring f = l.under[u];
+            fx::PathStr f = l.under[u];
             fold(f);
             bool hit = !f.empty() && went.count(f) != 0;
-            for (size_t cut = f.find_last_of(L'\\'); !hit && cut != std::wstring::npos && cut > 0;
-                 cut = f.find_last_of(L'\\', cut - 1))
+            for (size_t cut = f.find_last_of(FX_T('\\')); !hit && cut != fx::PathStr::npos && cut > 0;
+                 cut = f.find_last_of(FX_T('\\'), cut - 1))
                 hit = went.count(f.substr(0, cut)) != 0;
             dir_went[u] = hit ? 1 : 0;
         }
@@ -4042,12 +4042,12 @@ void apply_found(Pane& p, const watch::Batch& b)
             for (const Entry& e : b.present.entries) {
                 if (!Listing::is_dir(e) || (e.attrs & hide))
                     continue;
-                const wchar_t* nm    = b.present.name(e);
+                const fx::Char* nm    = b.present.name(e);
                 const auto     range = added.equal_range(name_hash(nm, e.len));
                 for (auto it = range.first; it != range.second; ++it) {
-                    const std::wstring& name = b.added[it->second];
+                    const fx::PathStr& name = b.added[it->second];
                     if (same_name(nm, e.len, name.data(), (int)name.size()) && !in_staging(name)) {
-                        found_search_in(p, std::wstring(nm, e.len));
+                        found_search_in(p, fx::PathStr(nm, e.len));
                         break;   // (one search of it, however often the batch named it)
                     }
                 }
@@ -4092,20 +4092,20 @@ void apply_found(Pane& p, const watch::Batch& b)
 // never had can be the alias of an entry it has under its long name. (Any
 // name with a '~' was taken for one: Office's "~$report.docx" and "~WRL0001.tmp",
 // made and deleted within one batch, had the whole folder read again each time.)
-bool short_name(const std::wstring& name)
+bool short_name(const fx::PathStr& name)
 {
-    const size_t dot  = name.find_last_of(L'.');
-    const size_t stem = dot == std::wstring::npos ? name.size() : dot;
+    const size_t dot  = name.find_last_of(FX_T('.'));
+    const size_t stem = dot == fx::PathStr::npos ? name.size() : dot;
     if (stem == 0 || stem > 8 || name.size() - stem > 4)
         return false;
-    const size_t tilde = name.find(L'~');
-    if (tilde == std::wstring::npos || tilde == 0 || tilde + 1 >= stem)
+    const size_t tilde = name.find(FX_T('~'));
+    if (tilde == fx::PathStr::npos || tilde == 0 || tilde + 1 >= stem)
         return false;
     for (size_t i = tilde + 1; i < stem; ++i)
-        if (name[i] < L'0' || name[i] > L'9')
+        if (name[i] < FX_T('0') || name[i] > FX_T('9'))
             return false;
-    for (wchar_t c : name)
-        if (c == L' ' || (c >= L'a' && c <= L'z'))
+    for (fx::Char c : name)
+        if (c == FX_T(' ') || (c >= FX_T('a') && c <= FX_T('z')))
             return false;
     return true;
 }
@@ -4186,7 +4186,7 @@ void apply_batch(Pane& p, const watch::Batch& b)
     // Sizes kept under the folder's folders where something changed are wrong now.
     if (p.sizes_on)
         for (size_t i = 0; i < b.close.size(); ++i) {
-            const std::wstring at = join(p.path, b.close[i].data(), (int)b.close[i].size());
+            const fx::PathStr at = join(p.path, b.close[i].data(), (int)b.close[i].size());
             if (i < b.close_moved.size() && b.close_moved[i])
                 sizes::forget_tree(at);
             else
@@ -4205,7 +4205,7 @@ void apply_batch(Pane& p, const watch::Batch& b)
     ensure_index(p);
     Changes ch;
     bool    lost = false;   // a name the listing does not know went (a short name): read it all again
-    for (const std::wstring& name : b.gone) {
+    for (const fx::PathStr& name : b.gone) {
         const uint32_t at = lookup(p, name.data(), (int)name.size());
         if (at != kNone)
             remove_entry(p, at, ch);
@@ -4214,7 +4214,7 @@ void apply_batch(Pane& p, const watch::Batch& b)
     }
     for (const Entry& e : b.present.entries)
         upsert(p, b.present, e, ch);
-    for (const std::wstring& name : b.deep)
+    for (const fx::PathStr& name : b.deep)
         mark_size_dirty(p, name);
     commit(p, ch);
     compact(p);
@@ -4302,7 +4302,7 @@ void stop_sizes(Pane& p)
     p.steer_timer.cancel();
 }
 
-std::wstring folded(const std::wstring& s);
+fx::PathStr folded(const fx::PathStr& s);
 
 // How soon each of `names` (folders of the folder) is wanted: the rows on
 // screen first, top down; then every other row in the order shown; then what
@@ -4311,7 +4311,7 @@ std::wstring folded(const std::wstring& s);
 // walks running are steered together, with one pass over the folder for all
 // of them -- it was a pass over the sorted order and one over the rows for
 // each walk, and a copy pouring folders in starts one every 300 ms.)
-std::vector<std::vector<uint32_t>> size_ranks_of(Pane& p, const std::vector<const std::vector<std::wstring>*>& lists)
+std::vector<std::vector<uint32_t>> size_ranks_of(Pane& p, const std::vector<const std::vector<fx::PathStr>*>& lists)
 {
     std::vector<std::vector<uint32_t>> out(lists.size());
     std::vector<std::vector<uint32_t>> ats(lists.size());
@@ -4320,7 +4320,7 @@ std::vector<std::vector<uint32_t>> size_ranks_of(Pane& p, const std::vector<cons
     std::unordered_map<uint32_t, std::pair<int32_t, int32_t>> where;   // entry -> (row, place)
     bool any = false;
     for (size_t j = 0; j < lists.size(); ++j) {
-        const std::vector<std::wstring>& names = *lists[j];
+        const std::vector<fx::PathStr>& names = *lists[j];
         out[j].assign(names.size(), 0xFFFFFFFFu);
         ats[j].assign(names.size(), kNone);
         if (names.empty())
@@ -4366,7 +4366,7 @@ std::vector<std::vector<uint32_t>> size_ranks_of(Pane& p, const std::vector<cons
     return out;
 }
 
-std::vector<uint32_t> size_ranks(Pane& p, const std::vector<std::wstring>& names)
+std::vector<uint32_t> size_ranks(Pane& p, const std::vector<fx::PathStr>& names)
 {
     return std::move(size_ranks_of(p, { &names })[0]);
 }
@@ -4376,7 +4376,7 @@ void steer_sizes(Pane& p)
 {
     for (auto it = p.size_steers.begin(); it != p.size_steers.end();) {
         bool any = false;
-        for (const std::wstring& name : *it->names) {
+        for (const fx::PathStr& name : *it->names) {
             const auto w = p.size_walks.find(folded(name));
             if (w != p.size_walks.end() && w->second.walking) {
                 any = true;
@@ -4390,7 +4390,7 @@ void steer_sizes(Pane& p)
     }
     if (p.size_steers.empty())
         return;
-    std::vector<const std::vector<std::wstring>*> lists;
+    std::vector<const std::vector<fx::PathStr>*> lists;
     lists.reserve(p.size_steers.size());
     for (const Pane::Steered& s : p.size_steers)
         lists.push_back(s.names.get());
@@ -4413,9 +4413,9 @@ void steer_sizes_soon(Pane& p)
     });
 }
 
-std::wstring folded(const std::wstring& s)
+fx::PathStr folded(const fx::PathStr& s)
 {
-    std::wstring k = s;
+    fx::PathStr k = s;
     fold(k);
     return k;
 }
@@ -4449,7 +4449,7 @@ void flush_sizes(Pane& p)
 
 // Adds up the folders named (each a name in the folder), as each is done.
 // `fresh` (F5, lost changes): every folder under them walked, no kept size taken.
-void size_these(Pane& p, const std::vector<std::wstring>& names, bool fresh = false)
+void size_these(Pane& p, const std::vector<fx::PathStr>& names, bool fresh = false)
 {
     if (names.empty() || !p.sizes_on)
         return;
@@ -4457,10 +4457,10 @@ void size_these(Pane& p, const std::vector<std::wstring>& names, bool fresh = fa
         p.size_cancel = std::make_shared<std::atomic<bool>>(false);
     writable(p);
     ensure_index(p);
-    std::vector<std::wstring> roots;
-    std::vector<std::wstring> which;
+    std::vector<fx::PathStr> roots;
+    std::vector<fx::PathStr>  which;
     Changes                   ch;
-    for (const std::wstring& name : names) {
+    for (const fx::PathStr& name : names) {
         const uint32_t at = lookup(p, name.data(), (int)name.size());
         if (at == kNone)
             continue;
@@ -4483,12 +4483,12 @@ void size_these(Pane& p, const std::vector<std::wstring>& names, bool fresh = fa
     const int  id    = p.id;
     const uint32_t gen = p.size_gen;
     std::vector<uint32_t> ranks = size_ranks(p, which);
-    auto       names_sp = std::make_shared<std::vector<std::wstring>>(std::move(which));
+    auto       names_sp = std::make_shared<std::vector<fx::PathStr>>(std::move(which));
     const auto t0       = std::chrono::steady_clock::now();
     auto walk = sizes::walk(std::move(roots), std::move(ranks), p.size_cancel,
                             sizes::threads_for(p.path, cfg::i("sizes.threads")),
                 [id, gen, names_sp, t0](size_t i, int64_t bytes, bool partial) {
-                    const std::wstring name = (*names_sp)[i];
+                    const fx::PathStr  name = (*names_sp)[i];
                     const int64_t      ms   = std::chrono::duration_cast<std::chrono::milliseconds>(
                                                std::chrono::steady_clock::now() - t0).count();
                     dil::post([id, gen, name, bytes, partial, ms] {
@@ -4524,13 +4524,13 @@ void size_all(Pane& p, bool fresh)
         return;
     writable(p);
     Listing&                  l = *p.listing;
-    std::vector<std::wstring> todo;
+    std::vector<fx::PathStr>  todo;
     Changes                   ch;
     for (size_t i = 0; i < l.entries.size(); ++i) {
         Entry& e = l.entries[i];
         if ((e.flags & kGone) || !Listing::is_dir(e) || (e.attrs & os::kAttrLink))
             continue;
-        const std::wstring name(l.name(e), e.len);
+        const fx::PathStr name(l.name(e), e.len);
         if (p.size_walks[folded(name)].walking)
             continue;
         int64_t bytes = 0, age = 0;
@@ -4610,13 +4610,13 @@ void open_hash_box(Pane& p, uint32_t at)
 
 // Whether `path` (a file's, as hashed) is in the pane's folder: the worker's
 // answers for the folder left were taken by name in the one gone to.
-bool in_pane_folder(const Pane& p, const std::wstring& path, size_t cut)
+bool in_pane_folder(const Pane& p, const fx::PathStr& path, size_t cut)
 {
-    std::wstring dir = p.path;
-    while (dir.size() > 3 && dir.back() == L'\\')
+    fx::PathStr dir = p.path;
+    while (dir.size() > 3 && dir.back() == FX_T('\\'))
         dir.pop_back();
-    std::wstring parent = path.substr(0, cut);
-    if (dir.size() == 3 && dir[1] == L':' && dir[2] == L'\\')
+    fx::PathStr parent = path.substr(0, cut);
+    if (dir.size() == 3 && dir[1] == FX_T(':') && dir[2] == FX_T('\\'))
         dir.pop_back();   // "C:\" -> "C:", as a root's file "C:\a" gives
     return folded(parent) == folded(dir);
 }
@@ -4682,9 +4682,9 @@ void hash_view(Pane& p)
             std::string& h = l.hashes[at];
             if (Listing::is_dir(e) || (e.flags & kGone) || h.size() > 1 || h == "!" || !taken.insert(at).second)
                 return;   // a folder, or known, or could not be read, or taken already
-            const std::wstring path = join(p.path, l.name(e), e.len);
+            const fx::PathStr  path = join(p.path, l.name(e), e.len);
             std::string        kept;
-            const std::wstring name(l.name(e), e.len);
+            const fx::PathStr  name(l.name(e), e.len);
             const bool forced = !p.hash_forced.empty() && p.hash_forced.count(name);
             if (hashes::cached(path, e.size, e.mtime, algo, kept)) {
                 h = kept;
@@ -4713,8 +4713,8 @@ void hash_view(Pane& p)
             take(p.order[(size_t)r]);
         if (!p.hash_forced.empty()) {
             ensure_index(p);
-            const std::vector<std::wstring> names(p.hash_forced.begin(), p.hash_forced.end());   // (take() erases)
-            for (const std::wstring& name : names) {
+            const std::vector<fx::PathStr> names(p.hash_forced.begin(), p.hash_forced.end());    // (take() erases)
+            for (const fx::PathStr& name : names) {
                 const uint32_t at = lookup(p, name.data(), (int)name.size());
                 if (at != kNone)
                     take(at);
@@ -4782,8 +4782,8 @@ void flush_hashes(Pane& p)
     if (l.hashes.size() < l.entries.size())
         l.hashes.resize(l.entries.size());
     for (const auto& r : p.hash_ready) {
-        const size_t cut = r.path.find_last_of(L'\\');
-        if (cut == std::wstring::npos || !in_pane_folder(p, r.path, cut))
+        const size_t cut = r.path.find_last_of(FX_T('\\'));
+        if (cut == fx::PathStr::npos || !in_pane_folder(p, r.path, cut))
             continue;   // (another folder's: a same-named file here is not it)
         const uint32_t at = lookup(p, r.path.data() + cut + 1, (int)(r.path.size() - cut - 1));
         if (at == kNone)
@@ -4803,7 +4803,7 @@ void flush_hashes(Pane& p)
         }
         l.hashes[at] = r.digest.empty() ? std::string("!") : r.digest;
         (by_hash ? ch.moved : ch.changed).push_back(at);
-        const std::wstring name = r.path.substr(cut + 1);
+        const fx::PathStr name = r.path.substr(cut + 1);
         p.hash_forced.erase(name);
         if (!p.hash_open.empty() && same_name(p.hash_open.data(), (int)p.hash_open.size(), name.data(), (int)name.size())) {
             p.hash_open.clear();
@@ -4826,7 +4826,7 @@ void hashes_kept()
             hash_soon(*it.second);
 }
 
-void hash_done(int pane, uint32_t gen, int algo, const std::wstring& path, int64_t size, int64_t mtime,
+void hash_done(int pane, uint32_t gen, int algo, const fx::PathStr& path, int64_t size, int64_t mtime,
                const std::string& digest)
 {
     Pane* p = find(pane);
@@ -4844,7 +4844,7 @@ void hash_done(int pane, uint32_t gen, int algo, const std::wstring& path, int64
 }
 
 // Something changed under folder `name` of the folder: added up again soon.
-void mark_size_dirty(Pane& p, const std::wstring& name)
+void mark_size_dirty(Pane& p, const fx::PathStr& name)
 {
     if (!p.sizes_on)
         return;
@@ -4860,7 +4860,7 @@ void mark_size_dirty(Pane& p, const std::wstring& name)
 // screen or not (the walk takes those on screen first: size_ranks). What
 // changes under it after (the copy still going) waits as any change does
 // (size_dirty_soon).
-void mark_size_new(Pane& p, const std::wstring& name)
+void mark_size_new(Pane& p, const fx::PathStr& name)
 {
     if (!p.sizes_on)
         return;
@@ -4901,14 +4901,14 @@ void size_new_walk(Pane& p)
     if (p.size_new.empty())
         return;
     p.size_new_at = std::chrono::steady_clock::now();
-    std::vector<std::wstring> names;
+    std::vector<fx::PathStr> names;
     names.swap(p.size_new);
     if (!p.sizes_on || p.st.loading)
         return;
-    std::vector<std::wstring> go;
+    std::vector<fx::PathStr> go;
     go.reserve(names.size());
-    for (std::wstring& name : names) {
-        const std::wstring key = folded(name);
+    for (fx::PathStr& name : names) {
+        const fx::PathStr  key = folded(name);
         const auto         w   = p.size_walks.find(key);
         if (w != p.size_walks.end() && w->second.walking) {
             // (one of that name went and came back while its walk ran: that
@@ -4942,18 +4942,18 @@ void size_dirty_soon(Pane& p)
         Pane* q = find(id);
         if (!q || q->closed || q->size_gen != gen || q->st.loading)
             return;
-        std::unordered_set<std::wstring> seen;   // the folders on screen, folded
+        std::unordered_set<fx::PathStr> seen;    // the folders on screen, folded
         if (!q->minimized && !deep_view(*q)) {
             const Listing& l = *q->listing;
             for (int r = q->view_first < 0 ? 0 : q->view_first; r <= q->view_last && r < (int)q->order.size(); ++r) {
                 const Entry& e = l.entries[q->order[(size_t)r]];
                 if (Listing::is_dir(e))
-                    seen.insert(folded(std::wstring(l.name(e), e.len)));
+                    seen.insert(folded(fx::PathStr(l.name(e), e.len)));
             }
         }
         const auto                now     = std::chrono::steady_clock::now();
         bool                      waiting = false;
-        std::vector<std::wstring> go;
+        std::vector<fx::PathStr>  go;
         for (auto it = q->size_dirty.begin(); it != q->size_dirty.end();) {
             if (!seen.count(it->first)) {
                 ++it;
@@ -5181,7 +5181,7 @@ void on_read(int id, uint32_t gen, std::shared_ptr<Listing> listing,
     // another program) go. Only where it has marks: one look-up a mark.
     if (p->st.canMark && !p->listing->error && marks::count(p->path) > 0) {
         ensure_index(*p);
-        marks::prune(p->path, [p](const wchar_t* name, int len) { return lookup(*p, name, len) != kNone; });
+        marks::prune(p->path, [p](const fx::Char* name, int len) { return lookup(*p, name, len) != kNone; });
         p->st.markCount = (int)marks::count(p->path);
     }
     // The order was asked to change while the folder was read.
@@ -5239,7 +5239,7 @@ void read(Pane& p)
             Pane* q = find(wid);
             if (!q || q->closed || q->read_gen != wgen || !q->st.loading || q->preview || q->order.empty())
                 return;
-            const std::wstring& had = q->listing->dir;
+            const fx::PathStr& had = q->listing->dir;
             if (!had.empty() && os::same_text(had.c_str(), (int)had.size(), q->path.c_str(), (int)q->path.size()))
                 return;
             q->st.readCleared = true;
@@ -5265,7 +5265,7 @@ void read(Pane& p)
     }
 
     const int                                id     = p.id;
-    const std::wstring                       dir    = p.path;
+    const fx::PathStr                        dir    = p.path;
     const SortSpec                           spec   = p.sort;
     const std::shared_ptr<std::atomic<bool>> cancel = p.cancel;
     const bool                               sized  = p.sizes_on;
@@ -5279,7 +5279,7 @@ void read(Pane& p)
         const auto t0      = std::chrono::steady_clock::now();
         // FILO_TEST_SLOW_READ=<ms>: every read starts that much later, as with a drive waking up.
         static const uint32_t s_slow = [] {
-            const std::wstring v = os::env(L"FILO_TEST_SLOW_READ");
+            const fx::PathStr v = os::env(FX_T("FILO_TEST_SLOW_READ"));
             return v.empty() ? 0u : (uint32_t)_wtoi(v.c_str());
         }();
         if (s_slow)
@@ -5498,7 +5498,7 @@ void load_view(Pane& p)
     // Thumbnails: by the setting, and "local disks only" by the drive.
     const int how = cfg::i("view.thumbnails");
     p.thumbs_ok   = how == 0;
-    if (how == 1 && p.path.size() >= 3 && p.path[1] == L':') {
+    if (how == 1 && p.path.size() >= 3 && p.path[1] == FX_T(':')) {
         const uint32_t kind = os::drive_type(p.path.substr(0, 3));
         p.thumbs_ok         = kind == os::kDriveFixed || kind == os::kDriveRemovable || kind == os::kDriveRam;
     }
@@ -5510,16 +5510,16 @@ void load_view(Pane& p)
 }
 
 // Goes to `path`. `remember`: where it was goes on the back list.
-void navigate(Pane& p, const std::wstring& asked, bool remember)
+void navigate(Pane& p, const fx::PathStr& asked, bool remember)
 {
     if (asked.empty())
         return;
     // A phone reached through the shell (This PC, a path pasted from
     // Explorer): Filo's own engine, never the shell's slow one.
-    std::wstring path = asked;
+    fx::PathStr path = asked;
     p.shell_device.clear();
     if (shellfolder::is_shell(path) && !mtp::is_mtp(path) && mtp::is_shell_device(path)) {
-        const std::wstring device = mtp::from_shell(path);
+        const fx::PathStr device = mtp::from_shell(path);
         if (!device.empty())
             path = device;
         else {
@@ -5544,7 +5544,7 @@ void navigate(Pane& p, const std::wstring& asked, bool remember)
         // Past 256 folders, the quarter not gone to for the longest is let go
         // (it was all of them: going back up after that found nothing).
         if (p.scrolls.size() >= 256) {
-            std::vector<std::pair<uint64_t, std::wstring>> by_use;
+            std::vector<std::pair<uint64_t, fx::PathStr>> by_use;
             by_use.reserve(p.scrolls.size());
             for (const auto& it : p.scrolls)
                 by_use.push_back({ it.second.used, it.first });
@@ -5658,7 +5658,7 @@ bool g_drives_again   = false;
 // Disks being asked right now (upper-case roots): a refresh does not ask one
 // again while it still has not answered -- it shows that disk's last row.
 std::mutex                       g_asking_m;
-std::unordered_set<std::wstring> g_asking_disks;
+std::unordered_set<fx::PathStr>  g_asking_disks;
 dil::TimerHandle                 g_devices_soon;
 // Which refresh each disk row shown is the answer of (by its root, as the row
 // has it): a row with none here is a placeholder. A refresh that answers late
@@ -5681,9 +5681,9 @@ std::vector<ui::DriveRow> device_rows()
     for (const mtp::Device& dev : mtp::devices())
         for (const mtp::Storage& s : dev.storages) {
             ui::DriveRow r;
-            const std::wstring root = mtp::path_of(dev.key, s.id);
+            const fx::PathStr root = mtp::path_of(dev.key, s.id);
             r.root  = narrow(root);
-            r.label = narrow(dev.storages.size() == 1 ? dev.name : dev.name + L" \x2014 " + s.description);
+            r.label = narrow(dev.storages.size() == 1 ? dev.name : dev.name + FX_T(" \x2014 ") + s.description);
             r.icon  = icons_on ? icons::for_item(root) : std::string();   // one storage: the device's picture
             if (s.capacity > 0) {
                 r.free = format_size((int64_t)s.free) + " free of " + format_size((int64_t)s.capacity);
@@ -5843,21 +5843,21 @@ void refresh_drives()
             size_t                    left = 0;
         };
         auto ask = std::make_shared<Ask>();
-        const std::vector<std::wstring> roots = sys::roots();
+        const std::vector<fx::PathStr> roots = sys::roots();
         auto kind_name = [](uint32_t type) {
-            return type == os::kDriveRemovable ? L"Removable Disk"
-                 : type == os::kDriveRemote    ? L"Network Drive"
-                 : type == os::kDriveDisc      ? L"CD Drive"
-                                               : L"Local Disk";
+            return type == os::kDriveRemovable ? FX_T("Removable Disk")
+                 : type == os::kDriveRemote    ? FX_T("Network Drive")
+                 : type == os::kDriveDisc      ? FX_T("CD Drive")
+                                               : FX_T("Local Disk");
         };
         std::vector<uint32_t> types;
-        for (const std::wstring& d : roots) {
+        for (const fx::PathStr& d : roots) {
             const uint32_t type = os::drive_type(d);
             if (type == os::kDriveNone)
                 continue;
             ui::DriveRow r;
             r.root  = narrow(d);
-            r.label = narrow(std::wstring(kind_name(type))) + " (" + narrow(d.data(), 2) + ")";
+            r.label = narrow(fx::PathStr(kind_name(type))) + " (" + narrow(d.data(), 2) + ")";
             ask->rows.push_back(std::move(r));
             types.push_back(type);
         }
@@ -5867,7 +5867,7 @@ void refresh_drives()
         {
             std::lock_guard<std::mutex> g(g_asking_m);
             for (size_t i = 0; i < ask->rows.size(); ++i) {
-                std::wstring k = widen(ask->rows[i].root);
+                fx::PathStr k = widen(ask->rows[i].root);
                 fold(k);
                 if (!g_asking_disks.insert(k).second) {
                     asking[i] = 1;
@@ -5883,14 +5883,14 @@ void refresh_drives()
         for (size_t i = 0; i < ask->rows.size(); ++i) {
             if (asking[i])
                 continue;
-            const std::wstring d    = widen(ask->rows[i].root);
+            const fx::PathStr  d    = widen(ask->rows[i].root);
             const uint32_t     type = types[i];
             std::thread([ask, i, d, type, icons_on, format, kind_name] {
-                std::wstring   label;
+                fx::PathStr    label;
                 bool           sized = false;
                 uint64_t       avail = 0, total = 0;
                 const bool     has   = sys::drive_facts(d, label, sized, avail, total);
-                const std::wstring name = has && !label.empty() ? label : std::wstring(kind_name(type));
+                const fx::PathStr name = has && !label.empty() ? label : fx::PathStr(kind_name(type));
                 ui::DriveRow r;
                 r.root  = narrow(d);
                 r.label = narrow(name) + " (" + narrow(d.data(), 2) + ")";
@@ -5904,7 +5904,7 @@ void refresh_drives()
                 }
                 {
                     std::lock_guard<std::mutex> g(g_asking_m);
-                    std::wstring k = d;
+                    fx::PathStr k = d;
                     fold(k);
                     g_asking_disks.erase(k);
                 }
@@ -6304,24 +6304,24 @@ void         quit();
 // Start folder "by window number": the window's number is known only once it
 // is made (new_pane() takes it), so what is asked for until then is this --
 // '?' is in no path -- and new_pane() puts that number's folder in its place.
-const wchar_t kBySlot[] = L"?window-number";
+const fx::Char kBySlot[] = FX_T("?window-number");
 
-std::wstring usable_start(std::wstring f);
+fx::PathStr usable_start(fx::PathStr f);
 
 // What a window shows when it is given no folder, by the settings.
-std::wstring default_folder()
+fx::PathStr default_folder()
 {
     const int how = cfg::i("start.from");
     if (how == 4 && overview_on())
         return shellfolder::kOverview;
     if (how == 2)
         return kBySlot;
-    return usable_start(how == 1 ? session::last_folder() : how == 3 ? clean_path(widen(cfg::s("start.custom"))) : std::wstring());
+    return usable_start(how == 1 ? session::last_folder() : how == 3 ? clean_path(widen(cfg::s("start.custom"))) : fx::PathStr());
 }
 
 // A remembered start folder `f`, as it is to be gone to: the home folder when
 // there is none or it is no longer a folder.
-std::wstring usable_start(std::wstring f)
+fx::PathStr usable_start(fx::PathStr f)
 {
     if (f == shellfolder::kOverview && overview_on())
         return f;
@@ -6335,9 +6335,9 @@ std::wstring usable_start(std::wstring f)
         // On a share (or a drive mapped to one) the disk is not asked here: a
         // share gone away held the new window for seconds before it opened.
         // The window goes there and its read says why it cannot be shown.
-        bool remote = f.compare(0, 2, L"\\\\") == 0;
-        if (!remote && f.size() >= 2 && f[1] == L':') {
-            const wchar_t root[4] = { f[0], L':', L'\\', 0 };
+        bool remote = f.compare(0, 2, FX_T("\\\\")) == 0;
+        if (!remote && f.size() >= 2 && f[1] == FX_T(':')) {
+            const fx::Char root[4] = { f[0], FX_T(':'), FX_T('\\'), 0 };
             remote                = os::drive_type(root) == os::kDriveRemote;
         }
         if (remote)
@@ -6353,14 +6353,14 @@ std::wstring usable_start(std::wstring f)
 // served by the drive's root or its change journal ends then; one with a
 // handle of its own only lets go) are watched again, and read for what
 // happened meanwhile.
-void rewatch_windows(wchar_t d)
+void rewatch_windows(fx::Char d)
 {
     for (auto& it : g_panes) {
         Pane& p = *it.second;
-        if (p.closed || p.watcher || p.path.size() < 2 || p.path[1] != L':' || shellfolder::is_shell(p.path))
+        if (p.closed || p.watcher || p.path.size() < 2 || p.path[1] != FX_T(':') || shellfolder::is_shell(p.path))
             continue;
-        const wchar_t c = p.path[0];
-        if ((c >= L'a' && c <= L'z' ? (wchar_t)(c - L'a' + L'A') : c) != d)
+        const fx::Char c = p.path[0];
+        if ((c >= FX_T('a') && c <= FX_T('z') ? (fx::Char)(c - FX_T('a') + FX_T('A')) : c) != d)
             continue;
         p.watch_tries = 0;
         p.watch_retry.cancel();
@@ -6430,16 +6430,16 @@ void open_asked(const std::string& path)
 
 // The folder Filo was started in (leave_start_folder()): what a relative path
 // on the command line is taken from.
-std::wstring g_start_dir;
+fx::PathStr g_start_dir;
 
 // The folder named on the command line, absolute; empty for none.
-std::wstring argument_path()
+fx::PathStr argument_path()
 {
     for (const std::string& a : dil::platform::arguments()) {
         if (a.empty() || a.compare(0, 2, "--") == 0)
             continue;
         // (A relative one -- "filo .", "filo sub" -- from where Filo was started.)
-        std::wstring p = clean_path(widen(a), g_start_dir);
+        fx::PathStr p = clean_path(widen(a), g_start_dir);
         if (shellfolder::is_shell(p) || is_server(p))
             return p;   // a place the shell shows: "::{20D04FE0-...}", "shell:..."; a server's shares
         const uint32_t attrs = os::attrs(long_path(p));
@@ -6448,9 +6448,9 @@ std::wstring argument_path()
         if (attrs & os::kAttrDir)
             return p;
         // A file: its folder, with it selected (new_pane() reads "folder|name").
-        return parent_of(p) + L"|" + leaf_name(p);
+        return parent_of(p) + FX_T("|") + leaf_name(p);
     }
-    return std::wstring();
+    return fx::PathStr();
 }
 
 // Filo ends. It stops being the Filo a new one hands its window to at once,
@@ -6489,7 +6489,7 @@ std::string bytes_grouped(int64_t bytes) { return grouped(bytes); }
 // `len` letters are shown; `matched` were matched (more, with extensions
 // hidden and a pattern: "*.mp3" goes over the whole name, and was looked for
 // in the shown part only -- the row matched and nothing of it was bold).
-std::string marked(const wchar_t* name, int len, int matched, const std::wstring& needle, bool partial, bool rank)
+std::string marked(const fx::Char* name, int len, int matched, const fx::PathStr& needle, bool partial, bool rank)
 {
     std::vector<int> hits;
     // Best match first: the letters of the best way it matches (what ranked it).
@@ -6512,11 +6512,11 @@ std::string marked(const wchar_t* name, int len, int matched, const std::wstring
             out += hit ? "<b>" : "</b>";
             bold = hit;
         }
-        if (name[i] == L'&')
+        if (name[i] == FX_T('&'))
             out += "&amp;";
-        else if (name[i] == L'<')
+        else if (name[i] == FX_T('<'))
             out += "&lt;";
-        else if (name[i] == L'>')
+        else if (name[i] == FX_T('>'))
             out += "&gt;";
         else {
             // A pair of surrogates goes over whole.
@@ -6668,8 +6668,8 @@ bool start()
     // A device's item set aside by a copy over it that broke off (unplugged,
     // Filo killed): put back when its folder is next listed, and said in the
     // windows on that folder (else the one in front).
-    mtp::keep_asides(cfg::folder() + L"\\device-asides.txt", [](unsigned long pid) { return jobs::filo_alive(pid); },
-                     [](const std::wstring& folder, const std::wstring& text) {
+    mtp::keep_asides(cfg::folder() + FX_T("\\device-asides.txt"), [](unsigned long pid) { return jobs::filo_alive(pid); },
+                     [](const fx::PathStr& folder, const fx::PathStr& text) {
                          dil::post([folder, text] {
                              bool told = false;
                              for (auto& it : g_panes) {
@@ -6686,15 +6686,15 @@ bool start()
                      });
     // Filo's own MTP engine: the devices it finds, and what changes on them.
     mtp::start([] { dil::post([] { devices_changed(); }); },
-               [](const std::wstring& folder) { dil::post([folder] { device_folder_changed(folder); }); });
+               [](const fx::PathStr& folder) { dil::post([folder] { device_folder_changed(folder); }); });
     // A phone's items on the clipboard, pasted by another program: copied
     // first into a folder of their own under the temp folder (a job: the
     // progress window, cancel), then handed over as ordinary files. Runs on
     // a thread of devclip's, which waits for the job (the clipboard's thread
     // meanwhile still serves the windows: see devclip render_waiting()).
-    devclip::set_renderer([](const std::vector<std::wstring>& paths, std::wstring& folder) {
+    devclip::set_renderer([](const std::vector<fx::PathStr>& paths, fx::PathStr& folder) {
         static std::atomic<int> s_n{ 0 };
-        folder = device_temp_root() + L"\\clip-" + std::to_wstring(++s_n);
+        folder = device_temp_root() + FX_T("\\clip-") + std::to_wstring(++s_n);
         os::make_dir(long_path(device_temp_root()));
         if (!os::make_dir(long_path(folder)))
             return false;
@@ -6710,7 +6710,7 @@ bool start()
             r.kind    = jobs::Kind::Copy;
             r.pane    = g_front;
             r.journal = false;
-            for (const std::wstring& p : paths) {
+            for (const fx::PathStr& p : paths) {
                 jobs::Item it;
                 it.src      = p;
                 it.dest_dir = folder;
@@ -6788,7 +6788,7 @@ bool start()
 
 std::string start_path()
 {
-    const std::wstring arg = argument_path();
+    const fx::PathStr arg = argument_path();
     if (!arg.empty())
         return narrow(arg);
     return narrow(default_folder());
@@ -6910,10 +6910,10 @@ std::vector<std::string> session_windows()
     // When Filo starts: the windows closed last (given no folder), or the
     // loaded session's -- given a folder, only with auto-save on, the folder
     // then one more window (main.dil opens start_path() when this is empty).
-    const std::wstring arg = argument_path();
+    const fx::PathStr  arg = argument_path();
     const int          how = sessions::start_choice();
     if (how == 1 && arg.empty())
-        for (const std::wstring& f : session::last_windows())
+        for (const fx::PathStr& f : session::last_windows())
             out.push_back(narrow(f));
     if (how == 2 && (arg.empty() || cfg::b("sessions.autoSave"))) {
         out = sessions::start_windows();
@@ -6965,23 +6965,23 @@ int front_slot(bool closing)
 // no path). The host makes the window from Fx.openRequested(path) alone.
 struct Placed
 {
-    std::wstring path;
+    fx::PathStr path;
     session::Geo geo;
     bool         minimized = false;
     bool         front     = false;
 };
 std::unordered_map<int, Placed> g_placed;
 int                             g_placed_next = 0;
-const wchar_t                   kPlaced[]     = L"?session-window:";
+const fx::Char                  kPlaced[]     = FX_T("?session-window:");
 
-std::string placed_request(const std::wstring& path, const session::Geo& g, bool minimized, bool front)
+std::string placed_request(const fx::PathStr& path, const session::Geo& g, bool minimized, bool front)
 {
     const int id = ++g_placed_next;
     g_placed[id] = { path, g, minimized, front };
     return narrow(kPlaced + std::to_wstring(id));
 }
 
-void request_placed(const std::wstring& path, const session::Geo& g, bool minimized, bool front)
+void request_placed(const fx::PathStr& path, const session::Geo& g, bool minimized, bool front)
 {
     ui::Fx::openRequested(placed_request(path, g, minimized, front));
 }
@@ -7028,10 +7028,10 @@ int new_pane(const std::string& path)
     ref.st.dropRow  = -1;
     ref.st.dropTree = -1;
     // A saved session's window: its folder and its place, as saved.
-    std::wstring asked  = widen(path);
+    fx::PathStr  asked  = widen(path);
     bool         given = false;
     bool         given_front = false;
-    std::wstring given_path;
+    fx::PathStr  given_path;
     session::Geo given_geo;
     const size_t pre = wcslen(kPlaced);
     if (asked.compare(0, pre, kPlaced) == 0) {
@@ -7075,13 +7075,13 @@ int new_pane(const std::string& path)
         tree::restore(ref.id, ref.geo.tree_open);
     // "folder|name" (argument_path(): a file named on the command line): the
     // folder, with the file selected in it. '|' is in no Windows name.
-    std::wstring       file;
-    const size_t       bar   = asked.find(L'|');
-    if (bar != std::wstring::npos) {
+    fx::PathStr        file;
+    const size_t       bar   = asked.find(FX_T('|'));
+    if (bar != fx::PathStr::npos) {
         file = asked.substr(bar + 1);
         asked.erase(bar);
     }
-    std::wstring start = given                ? clean_path(given_path)
+    fx::PathStr start = given                ? clean_path(given_path)
                        : asked == kBySlot     ? usable_start(session::slot_folder(ref.slot))
                                               : clean_path(asked);
     if (start.empty())
@@ -7176,10 +7176,10 @@ const ui::PaneState& state(int pane)
     return p ? p->st : g_no_state;
 }
 
-std::wstring folder_path(int pane)
+fx::PathStr folder_path(int pane)
 {
     Pane* p = find(pane);
-    return p && !shellfolder::is_shell(p->path) ? p->path : std::wstring();
+    return p && !shellfolder::is_shell(p->path) ? p->path : fx::PathStr();
 }
 
 uint32_t hide_attributes() { return g_hide_mask; }
@@ -7188,7 +7188,7 @@ dil::Model<ui::DriveRow>* drives() { return &g_drives; }
 
 // The path box opens again on what was typed (PaneState.badPath), and the note
 // says it is not there.
-void say_bad_path(Pane& p, const std::string& typed, const std::wstring& shown)
+void say_bad_path(Pane& p, const std::string& typed, const fx::PathStr& shown)
 {
     p.st.badPath = typed;
     ++p.st.badSerial;
@@ -7201,45 +7201,45 @@ void say_bad_path(Pane& p, const std::string& typed, const std::wstring& shown)
 // storage's name. ".." past the device's top goes where Up goes from there.
 // The device is asked off the frame thread whether the folder is there; a
 // file's path shows its folder, the file selected.
-void go_device_relative(Pane& p, const std::wstring& rel, const std::string& typed)
+void go_device_relative(Pane& p, const fx::PathStr& rel, const std::string& typed)
 {
     mtp::Where w;
     if (!mtp::split(p.path, w) || w.device.empty()) {
         say_bad_path(p, typed, rel);
         return;
     }
-    std::vector<std::wstring> parts;
+    std::vector<fx::PathStr> parts;
     {
-        std::wstring part;
+        fx::PathStr part;
         for (size_t i = 0; i <= rel.size(); ++i) {
-            if (i == rel.size() || rel[i] == L'\\' || rel[i] == L'/') {
+            if (i == rel.size() || rel[i] == FX_T('\\') || rel[i] == FX_T('/')) {
                 parts.push_back(part);
                 part.clear();
             } else
                 part += rel[i];
         }
     }
-    std::wstring beyond;   // ".." past the device's top: where Up goes from it
+    fx::PathStr beyond;    // ".." past the device's top: where Up goes from it
     for (size_t k = 0; k < parts.size(); ++k) {
-        std::wstring part = parts[k];
-        while (!part.empty() && part.back() == L' ')
+        fx::PathStr part = parts[k];
+        while (!part.empty() && part.back() == FX_T(' '))
             part.pop_back();
         if (k == 0 && part.empty() && parts.size() > 1) {   // "\x": from the storage's top
             w.parts.clear();
             continue;
         }
-        if (part.empty() || part == L".")
+        if (part.empty() || part == FX_T("."))
             continue;
         if (!beyond.empty()) {   // a name after leaving the device: no such path
             say_bad_path(p, typed, rel);
             return;
         }
-        if (part == L"..") {
+        if (part == FX_T("..")) {
             if (!w.parts.empty())
                 w.parts.pop_back();
             else {
-                const std::wstring here = mtp::path_of(w.device, w.storage);
-                const std::wstring up   = mtp::up(here);
+                const fx::PathStr here = mtp::path_of(w.device, w.storage);
+                const fx::PathStr up   = mtp::up(here);
                 if (!up.empty())
                     w.storage = 0;   // a storage's top: the device's storages
                 else
@@ -7268,7 +7268,7 @@ void go_device_relative(Pane& p, const std::wstring& rel, const std::string& typ
         navigate(p, beyond, true);
         return;
     }
-    const std::wstring dest = mtp::path_of(w.device, w.storage, w.parts);
+    const fx::PathStr dest = mtp::path_of(w.device, w.storage, w.parts);
     if (dest == p.path) {
         refresh(p.id);
         return;
@@ -7294,8 +7294,8 @@ void go_device_relative(Pane& p, const std::wstring& rel, const std::string& typ
                 navigate(*q, dest, true);
                 return;
             }
-            const std::wstring folder = mtp::up(dest);
-            const std::wstring name   = mtp::leaf(dest);
+            const fx::PathStr folder = mtp::up(dest);
+            const fx::PathStr name   = mtp::leaf(dest);
             if (folder.empty() || name.empty()) {
                 say_bad_path(*q, typed, rel);
                 return;
@@ -7320,16 +7320,16 @@ void go(int pane, const std::string& path)
         return;
     // A device's path typed in a disk folder: the device's folder, unless the
     // window's folder holds that name -- which the worker below asks.
-    std::wstring device_alt;
+    fx::PathStr device_alt;
     // A place's own name, as the path box shows it ("This PC", "Recycle Bin"):
     // that place. The window's own is read again.
     {
-        std::wstring typed = widen(path);
-        while (!typed.empty() && (typed.back() == L' ' || typed.back() == L'"'))
+        fx::PathStr typed = widen(path);
+        while (!typed.empty() && (typed.back() == FX_T(' ') || typed.back() == FX_T('"')))
             typed.pop_back();
-        while (!typed.empty() && (typed[0] == L' ' || typed[0] == L'"'))
+        while (!typed.empty() && (typed[0] == FX_T(' ') || typed[0] == FX_T('"')))
             typed.erase(0, 1);
-        auto same_text = [](const std::wstring& a, const std::wstring& b) {
+        auto same_text = [](const fx::PathStr& a, const fx::PathStr& b) {
             return !a.empty() && os::same_text(a.c_str(), (int)a.size(), b.c_str(), (int)b.size());
         };
         if (shellfolder::is_shell(p->path) && same_text(typed, widen(p->st.path))) {
@@ -7339,16 +7339,16 @@ void go(int pane, const std::string& path)
         // (Their names asked of the shell now when not yet known: these three
         // are this computer's own and answer at once, unlike a phone or a share.)
         // (Both are called "This PC": the drive tiles first, while they are on.)
-        for (const wchar_t* place : { shellfolder::kOverview, shellfolder::kThisPC, shellfolder::kRecycleBin, shellfolder::kNetwork })
+        for (const fx::Char* place : { shellfolder::kOverview, shellfolder::kThisPC, shellfolder::kRecycleBin, shellfolder::kNetwork })
             if ((place != shellfolder::kOverview || overview_on()) && same_text(typed, shellfolder::display_name(place))) {
                 navigate(*p, place, true);
                 return;
             }
         // A device's path as shown ("Pixel 8\DCIM"): that device's folder.
         // Not when it is a drive path or a relative path of the window's own disk folder.
-        const bool absolute = typed.size() >= 2 && (typed[1] == L':' || (typed[0] == L'\\' && typed[1] == L'\\'));
+        const bool absolute = typed.size() >= 2 && (typed[1] == FX_T(':') || (typed[0] == FX_T('\\') && typed[1] == FX_T('\\')));
         if (!absolute) {
-            const std::wstring device = mtp::parse_display(typed);
+            const fx::PathStr device = mtp::parse_display(typed);
             if (!device.empty() && !shellfolder::is_shell(p->path)) {
                 // (Asked off the frame thread with the rest: the window's
                 // folder may be on a share that answers after seconds.)
@@ -7367,7 +7367,7 @@ void go(int pane, const std::string& path)
             // there; anywhere else (This PC, the Recycle Bin, Network) it is
             // not a path.
             if (shellfolder::is_shell(p->path) && !typed.empty() && !shellfolder::is_shell(typed) &&
-                typed.find(L'%') == std::wstring::npos) {
+                typed.find(FX_T('%')) == fx::PathStr::npos) {
                 if (mtp::is_mtp(p->path))
                     go_device_relative(*p, typed, path);
                 else
@@ -7376,7 +7376,7 @@ void go(int pane, const std::string& path)
             }
         }
     }
-    const std::wstring to = clean_path(widen(path), p->path);
+    const fx::PathStr to = clean_path(widen(path), p->path);
     if (to.empty() && !device_alt.empty()) {
         navigate(*p, device_alt, true);   // (no disk path to ask about)
         return;
@@ -7405,7 +7405,7 @@ void go(int pane, const std::string& path)
             });
             return;
         }
-        std::wstring dest  = to;
+        fx::PathStr dest  = to;
         // "\\server": no folder of its own -- asked for its shares instead
         // (it has none to give when the name is wrong or it is not there).
         const bool   server = is_server(dest);
@@ -7426,13 +7426,13 @@ void go(int pane, const std::string& path)
         const bool missing = error == os::err::not_found || error == os::err::path_not_found || error == os::err::bad_name ||
                              error == os::err::bad_net_path || error == os::err::bad_net_name || error == os::err::bad_drive ||
                              error == os::err::bad_path;
-        std::wstring file;   // a file's path: its name, selected in its folder
+        fx::PathStr file;    // a file's path: its name, selected in its folder
         if (!missing && !server) {
             dest = real_case(dest);
             // A file's path shows its folder, the file selected.
             if (attrs != os::kAttrNone && !(attrs & os::kAttrDir)) {
-                const size_t cut = dest.find_last_of(L'\\');
-                if (cut != std::wstring::npos)
+                const size_t cut = dest.find_last_of(FX_T('\\'));
+                if (cut != fx::PathStr::npos)
                     file = dest.substr(cut + 1);
                 dest = parent_of(dest);
             }
@@ -7598,7 +7598,7 @@ void go_crumb(int pane, int crumb)
     // copy: navigate makes the crumbs anew.)
     if (crumb < 0 || crumb >= (int)p->crumb_paths.size())
         return;
-    const std::wstring to = p->crumb_paths[(size_t)crumb];
+    const fx::PathStr to = p->crumb_paths[(size_t)crumb];
     if (to == p->path)
         refresh(pane);
     else
@@ -7608,7 +7608,7 @@ void go_crumb(int pane, int crumb)
 // Gone back to a folder seen before (Up, Back, Forward), from `from`: shown
 // scrolled as it was left, and when `from` is one of its entries (a folder in
 // it, or a place it shows), that entry selected.
-void came_back(Pane& p, const std::wstring& from)
+void came_back(Pane& p, const fx::PathStr& from)
 {
     const auto it = p.scrolls.find(folded(p.path));
     if (it != p.scrolls.end()) {
@@ -7628,7 +7628,7 @@ void came_back(Pane& p, const std::wstring& from)
         p.want_rename = false;
     }
     // (A place's parent only as far as it is known: never asked of the shell here.)
-    std::wstring from_up;
+    fx::PathStr from_up;
     if (!shellfolder::is_shell(from) || mtp::is_mtp(from))
         from_up = up_of(from);
     else if (from != shellfolder::kThisPC && shellfolder::parent_known(from, from_up) && from_up.empty())
@@ -7639,7 +7639,7 @@ void came_back(Pane& p, const std::wstring& from)
     // put in the middle of the list instead (-2, kCentre).
     if (it == p.scrolls.end())
         p.want_scroll = -2.0;
-    std::wstring name = from;
+    fx::PathStr name = from;
     if (p.path == shellfolder::kOverview && is_root(from))
         p.st.driveFrom = narrow(from);
     if (mtp::is_mtp(from)) {
@@ -7647,15 +7647,15 @@ void came_back(Pane& p, const std::wstring& from)
         // names them otherwise (a tile, a storage's description).
         mtp::Where w;
         mtp::split(from, w);
-        name = w.parts.empty() ? std::wstring() : w.parts.back();
+        name = w.parts.empty() ? fx::PathStr() : w.parts.back();
         if (w.parts.empty() && p.path == shellfolder::kOverview)
             p.st.driveFrom = narrow(from);
     } else if (shellfolder::is_shell(from) || (is_root(from) && !is_server(p.path))) {
         name.clear();   // a drive in This PC, a place: the list names them otherwise
                         // (a share in its server's list goes by its name: below)
     } else {
-        const size_t cut = name.find_last_of(L'\\');
-        name             = cut == std::wstring::npos ? std::wstring() : name.substr(cut + 1);
+        const size_t cut = name.find_last_of(FX_T('\\'));
+        name             = cut == fx::PathStr::npos ? fx::PathStr() : name.substr(cut + 1);
     }
     // The folder come from is not the item the keys were on when this one was
     // left (it was entered by the tree, the palette, a typed path): that
@@ -7681,8 +7681,8 @@ void back(int pane)
     Pane* p = find(pane);
     if (!p || p->back.empty())
         return;
-    const std::wstring to = p->back.back();
-    const std::wstring from = p->path;
+    const fx::PathStr to = p->back.back();
+    const fx::PathStr from = p->path;
     p->back.pop_back();
     p->forward.push_back(p->path);
     navigate(*p, to, false);
@@ -7694,8 +7694,8 @@ void forward(int pane)
     Pane* p = find(pane);
     if (!p || p->forward.empty())
         return;
-    const std::wstring to = p->forward.back();
-    const std::wstring from = p->path;
+    const fx::PathStr to = p->forward.back();
+    const fx::PathStr from = p->path;
     p->forward.pop_back();
     p->back.push_back(p->path);
     navigate(*p, to, false);
@@ -7707,8 +7707,8 @@ void up(int pane)
     Pane* p = find(pane);
     if (!p)
         return;
-    const std::wstring from = p->path;
-    std::wstring       known;
+    const fx::PathStr  from = p->path;
+    fx::PathStr        known;
     if (shellfolder::is_shell(from) && from != shellfolder::kThisPC && !shellfolder::parent_known(from, known)) {
         // The shell is asked on a worker (a phone, a network place answers
         // after seconds); the window goes up when it answers, if still there.
@@ -7719,7 +7719,7 @@ void up(int pane)
                 Pane* q = find(pane);
                 if (!q || q->closed || q->nav_gen != gen || q->path != from)
                     return;
-                const std::wstring to = up_of(from);
+                const fx::PathStr to = up_of(from);
                 if (!to.empty()) {
                     navigate(*q, to, true);
                     came_back(*q, from);
@@ -7728,7 +7728,7 @@ void up(int pane)
         }).detach();
         return;
     }
-    const std::wstring to = up_of(from);
+    const fx::PathStr to = up_of(from);
     if (!to.empty()) {
         navigate(*p, to, true);
         came_back(*p, from);
@@ -7978,7 +7978,7 @@ namespace {
 // sorts again by Mark) instead of finding each one's row.
 const size_t kMarksOneByOne = 4096;
 
-bool same_folder(const std::wstring& a, const std::wstring& b) { return path_within(a, b) && path_within(b, a); }
+bool same_folder(const fx::PathStr& a, const fx::PathStr& b) { return path_within(a, b) && path_within(b, a); }
 
 // Every row of `p` drawn again -- the marks changed in many places, or the
 // marks file came in -- and sorted again when it is sorted by Mark.
@@ -8000,7 +8000,7 @@ void marks_refresh(Pane& p)
 // Names of folder `dir` marked or unmarked: each window showing it follows --
 // only those rows drawn again (found by the name index, a look-up each), or
 // moved where they now go when it is sorted by Mark.
-void marks_changed(const std::wstring& dir, const std::vector<std::wstring>& names)
+void marks_changed(const fx::PathStr& dir, const std::vector<fx::PathStr>& names)
 {
     for (auto& it : g_panes) {
         Pane& q = *it.second;
@@ -8021,7 +8021,7 @@ void marks_changed(const std::wstring& dir, const std::vector<std::wstring>& nam
         ensure_index(q);
         Changes ch;
         std::vector<uint32_t>& to = q.sort.key == SortKey::Mark ? ch.moved : ch.changed;
-        for (const std::wstring& n : names) {
+        for (const fx::PathStr& n : names) {
             const uint32_t at = lookup(q, n.data(), (int)n.size());
             if (at != kNone)
                 to.push_back(at);
@@ -8046,13 +8046,13 @@ struct RowMarks
         // once (a look-up a mark), then a byte a row -- not a hash of every
         // row's name.
         if (l.in.empty() && &l == pane.listing.get()) {
-            const std::vector<std::wstring> names = marks::names(pane.path);
+            const std::vector<fx::PathStr> names = marks::names(pane.path);
             any                                   = !names.empty();
             if (!any)
                 return;
             ensure_index(pane);
             entry_marked.assign(l.entries.size(), 0);
-            for (const std::wstring& n : names) {
+            for (const fx::PathStr& n : names) {
                 const uint32_t at = lookup(pane, n.data(), (int)n.size());
                 if (at != kNone && at < entry_marked.size())
                     entry_marked[at] = 1;
@@ -8089,8 +8089,8 @@ void mark_rows(int pane, const std::vector<int>& rows, int how)
     // one a folder for what a search of the subfolders found.
     struct Group
     {
-        std::wstring              dir;
-        std::vector<std::wstring> names;
+        fx::PathStr               dir;
+        std::vector<fx::PathStr>  names;
     };
     std::vector<Group>                   groups;
     std::unordered_map<uint32_t, size_t> group_of;   // l.in's folder -> its group
@@ -8122,7 +8122,7 @@ void mark_rows(int pane, const std::vector<int>& rows, int how)
     const bool on   = how == 1 || (how == 0 && !all);
     size_t     done = 0;
     for (const Group& g : groups) {
-        const std::vector<std::wstring> did = marks::set(g.dir, g.names, on);
+        const std::vector<fx::PathStr> did = marks::set(g.dir, g.names, on);
         done += did.size();
         if (!did.empty())
             marks_changed(g.dir, did);
@@ -8229,7 +8229,7 @@ void unmark_all(int pane)
         return;
     size_t done = 0;
     if (!deep_view(*p)) {
-        const std::vector<std::wstring> did = marks::clear(p->path);
+        const std::vector<fx::PathStr> did = marks::clear(p->path);
         done                                = did.size();
         if (!did.empty())
             marks_changed(p->path, did);
@@ -8255,9 +8255,9 @@ void unmark_all(int pane)
 
 namespace {
 
-bool is_link(const std::wstring& path)
+bool is_link(const fx::PathStr& path)
 {
-    return path.size() > 4 && os::same_text(path.c_str() + path.size() - 4, 4, L".lnk", 4);
+    return path.size() > 4 && os::same_text(path.c_str() + path.size() - 4, 4, FX_T(".lnk"), 4);
 }
 
 using sys::link_target;
@@ -8265,9 +8265,9 @@ using sys::link_target;
 // Where a device's files are copied to be opened: a folder of this Filo's own
 // under %TEMP%, removed when Filo ends (and, left by one that was killed, at
 // the next start).
-std::wstring device_temp_root()
+fx::PathStr device_temp_root()
 {
-    return temp_folder() + L"Filo-mtp-" + std::to_wstring(os::pid());
+    return temp_folder() + FX_T("Filo-mtp-") + std::to_wstring(os::pid());
 }
 
 // True when all of it went (a file still open in a program stays).
@@ -8277,27 +8277,27 @@ std::wstring device_temp_root()
 // for the device's own) keeps its mark. It was taken off by path, which for a
 // link reached the link's TARGET.
 // Walked with a list of its own, not by recursion (as the jobs' walks are).
-bool remove_folder_tree(const std::wstring& dir)
+bool remove_folder_tree(const fx::PathStr& dir)
 {
     bool all = true;
     // Gone already (another remove got there first; a folder never made) is gone.
-    auto remove_it = [](const std::wstring& path) {
+    auto remove_it = [](const fx::PathStr& path) {
         if (fastops::remove_item(path))
             return true;
         const uint32_t e = os::last_error();
         return e == os::err::not_found || e == os::err::path_not_found;
     };
     // The folders to empty, then each removed deepest first once emptied.
-    std::vector<std::wstring> to_walk{ dir }, folders;
+    std::vector<fx::PathStr> to_walk{ dir }, folders;
     while (!to_walk.empty()) {
-        const std::wstring at = std::move(to_walk.back());
+        const fx::PathStr at = std::move(to_walk.back());
         to_walk.pop_back();
         folders.push_back(at);
         // (No 8.3 names asked for; fetched in large pieces: fewer trips.)
-        os::list_dir(long_path(join(at, L"*", 1)), 0, [&](const os::DirItem& f) {
-            if (f.name[0] == L'.' && (f.name[1] == 0 || (f.name[1] == L'.' && f.name[2] == 0)))
+        os::list_dir(long_path(join(at, FX_T("*"), 1)), 0, [&](const os::DirItem& f) {
+            if (f.name[0] == FX_T('.') && (f.name[1] == 0 || (f.name[1] == FX_T('.') && f.name[2] == 0)))
                 return true;
-            std::wstring sub = join(at, f.name, (int)wcslen(f.name));
+            fx::PathStr sub = join(at, f.name, (int)wcslen(f.name));
             // (A link to a folder is removed itself, never followed.)
             if ((f.attrs & os::kAttrDir) && !(f.attrs & os::kAttrLink))
                 to_walk.push_back(std::move(sub));
@@ -8318,21 +8318,21 @@ bool remove_folder_tree(const std::wstring& dir)
 void clean_device_temps()
 {
     std::thread([] {
-        const std::wstring temp = temp_folder();
+        const fx::PathStr temp = temp_folder();
         // Whether `pid` is a Filo still running: jobs::filo_alive (this
         // program's own name too, so a renamed portable Filo; one that cannot
         // be looked into counts as running -- its folder is not touched).
         auto filo_alive = [](uint32_t pid) { return jobs::filo_alive(pid); };
         // Filo's own folders. (The prefix's length is measured, not written
         // out: the pid is read from right after it.)
-        for (const wchar_t* prefix : { L"Filo-mtp-" }) {
+        for (const fx::Char* prefix : { FX_T("Filo-mtp-") }) {
             const size_t prefix_n = wcslen(prefix);
-            os::list_dir(long_path(temp + prefix + L"*"), 0, [&](const os::DirItem& f) {
+            os::list_dir(long_path(temp + prefix + FX_T("*")), 0, [&](const os::DirItem& f) {
                 if (!(f.attrs & os::kAttrDir) || (f.attrs & os::kAttrLink))
                     return true;
                 // Only "<prefix><digits>": anything else of that start is not Filo's.
-                const wchar_t* digits = f.name + prefix_n;
-                wchar_t*       end    = nullptr;
+                const fx::Char* digits = f.name + prefix_n;
+                fx::Char*      end    = nullptr;
                 const uint32_t    pid    = (uint32_t)wcstoul(digits, &end, 10);
                 if (!pid || end == digits || *end != 0 || pid == os::pid())
                     return true;
@@ -8356,7 +8356,7 @@ void clean_device_temps()
 
 struct ClipCopy
 {
-    std::wstring folder;
+    fx::PathStr  folder;
     uint64_t     off_since = 0;       // when it was first seen off the clipboard; 0 while on it
     bool         removing  = false;   // a worker is at it
 };
@@ -8369,7 +8369,7 @@ void prune_clip_copies()
 {
     if (g_clip_copies.empty())
         return;
-    const std::wstring on  = devclip::clipboard_folder();
+    const fx::PathStr  on  = devclip::clipboard_folder();
     const uint64_t     now = os::ticks_ms();
     for (ClipCopy& c : g_clip_copies) {
         if (c.removing)
@@ -8385,7 +8385,7 @@ void prune_clip_copies()
         if (now - c.off_since < kClipGraceMs)
             continue;
         c.removing                = true;
-        const std::wstring folder = c.folder;
+        const fx::PathStr folder = c.folder;
         std::thread([folder] {
             const bool all = remove_folder_tree(folder);
             dil::post([folder, all] {
@@ -8414,7 +8414,7 @@ void keep_clip_copies_pruned()
     });
 }
 
-void keep_clip_copy(const std::wstring& folder)
+void keep_clip_copy(const fx::PathStr& folder)
 {
     ClipCopy c;
     c.folder = folder;
@@ -8428,17 +8428,17 @@ void keep_clip_copy(const std::wstring& folder)
 // or 2 GB (one still open in a program stays on disk until Filo ends).
 struct OpenedCopy
 {
-    std::wstring target, dir;
+    fx::PathStr  target, dir;
     uint64_t     size  = 0;
     int64_t      mtime = 0;
     uint64_t     used  = 0;   // g_open_tick when last opened
 };
-std::unordered_map<std::wstring, OpenedCopy> g_opened;
+std::unordered_map<fx::PathStr, OpenedCopy> g_opened;
 uint64_t                                     g_open_tick = 0;
 // Device files being looked up or copied to be opened (folded): opened again
 // meanwhile (a second double click), nothing more is done -- it made a second
 // copy, opened it twice, and left the first copy's folder behind.
-std::unordered_set<std::wstring>             g_opening;
+std::unordered_set<fx::PathStr>              g_opening;
 
 void prune_opened()
 {
@@ -8454,7 +8454,7 @@ void prune_opened()
         }
         if (g_opened.size() <= 1 || (g_opened.size() <= most_copies && bytes <= most_bytes))
             return;
-        const std::wstring dir = oldest->second.dir;
+        const fx::PathStr dir = oldest->second.dir;
         g_opened.erase(oldest);
         std::thread([dir] { remove_folder_tree(dir); }).detach();
     }
@@ -8465,12 +8465,12 @@ void prune_opened()
 // read-only -- what is changed there does not go back to the device -- then
 // opened by the shell. Its size and date are asked on a worker first: one
 // copied before and unchanged is opened at once.
-void copy_and_open(int pane, const std::wstring& file, const mtp::Info& info);
+void copy_and_open(int pane, const fx::PathStr& file, const mtp::Info& info);
 
-void open_device_file(Pane& p, const std::wstring& file)
+void open_device_file(Pane& p, const fx::PathStr& file)
 {
     const int pane = p.id;
-    std::wstring key = file;
+    fx::PathStr key = file;
     fold(key);
     if (!g_opening.insert(key).second)
         return;   // (already on its way)
@@ -8489,7 +8489,7 @@ void open_device_file(Pane& p, const std::wstring& file)
                     return;
                 }
                 // Changed on the device, or the copy is gone: copied again (the old one away).
-                const std::wstring dir = c.dir;
+                const fx::PathStr dir = c.dir;
                 g_opened.erase(it);
                 std::thread([dir] { remove_folder_tree(dir); }).detach();
             }
@@ -8503,11 +8503,11 @@ void open_device_file(Pane& p, const std::wstring& file)
     }).detach();
 }
 
-void copy_and_open(int pane, const std::wstring& file, const mtp::Info& info)
+void copy_and_open(int pane, const fx::PathStr& file, const mtp::Info& info)
 {
     static int        s_next = 0;
-    const std::wstring dir   = device_temp_root() + L"\\" + std::to_wstring(++s_next);
-    std::wstring       key   = file;
+    const fx::PathStr  dir   = device_temp_root() + FX_T("\\") + std::to_wstring(++s_next);
+    fx::PathStr        key   = file;
     fold(key);
     os::make_dir(long_path(device_temp_root()));
     if (!os::make_dir(long_path(dir)) && os::last_error() != os::err::exists) {
@@ -8515,8 +8515,8 @@ void copy_and_open(int pane, const std::wstring& file, const mtp::Info& info)
         note(pane, "Could not make a folder to open it from", 5000);
         return;
     }
-    const std::wstring name   = leaf_name(file);
-    const std::wstring target = join(dir, name.data(), (int)name.size());
+    const fx::PathStr name   = leaf_name(file);
+    const fx::PathStr  target = join(dir, name.data(), (int)name.size());
     jobs::Request      r;
     r.kind    = jobs::Kind::Copy;
     r.pane    = pane;
@@ -8535,7 +8535,7 @@ void copy_and_open(int pane, const std::wstring& file, const mtp::Info& info)
         os::set_attrs(long_path(target), os::kAttrReadOnly);
         const auto had = g_opened.find(key);
         if (had != g_opened.end() && had->second.dir != dir) {
-            const std::wstring old = had->second.dir;
+            const fx::PathStr old = had->second.dir;
             std::thread([old] { remove_folder_tree(old); }).detach();
         }
         OpenedCopy c;
@@ -8556,7 +8556,7 @@ void copy_and_open(int pane, const std::wstring& file, const mtp::Info& info)
 // `new_window`, shown in a Filo window of its own; any other shortcut, and
 // any other file, is the shell's to open. What a shortcut points to is read
 // off the frame thread (its target may be on a share that is slow to answer).
-void open_file(Pane& p, const std::wstring& file, bool new_window)
+void open_file(Pane& p, const fx::PathStr& file, bool new_window)
 {
     if (mtp::is_mtp(file)) {
         open_device_file(p, file);
@@ -8567,7 +8567,7 @@ void open_file(Pane& p, const std::wstring& file, bool new_window)
     // found in "tools" started in the folder searched, and found none of the
     // files beside it), and a place's "::{...}" is no folder at all (then
     // none is given: Windows picks).
-    const std::wstring dir = shellfolder::is_shell(file) ? std::wstring() : parent_of(file);
+    const fx::PathStr dir = shellfolder::is_shell(file) ? fx::PathStr() : parent_of(file);
     if (!is_link(file)) {
         shell_open(file, dir);
         return;
@@ -8575,7 +8575,7 @@ void open_file(Pane& p, const std::wstring& file, bool new_window)
     const int          id  = p.id;
     const uint32_t     gen = p.nav_gen;
     std::thread([id, gen, file, dir, new_window] {
-        const std::wstring target = link_target(file);
+        const fx::PathStr target = link_target(file);
         const uint32_t attrs  = target.empty() ? os::kAttrNone : os::attrs(long_path(target));
         const bool     folder = attrs != os::kAttrNone && (attrs & os::kAttrDir);
         dil::post([id, gen, file, dir, target, folder, new_window] {
@@ -8601,7 +8601,7 @@ void activate(int pane, int row)
         return;
     const Listing&     l    = shown(*p);
     const Entry&       e    = l.entries[p->order[(size_t)row]];
-    const std::wstring path = entry_path(*p, l, p->order[(size_t)row]);
+    const fx::PathStr  path = entry_path(*p, l, p->order[(size_t)row]);
     if (Listing::is_dir(e))
         navigate(*p, path, true);
     else
@@ -8613,7 +8613,7 @@ void open_held(int pane)
     Pane* p = find(pane);
     if (!p)
         return;
-    std::vector<std::pair<std::wstring, bool>> held;
+    std::vector<std::pair<fx::PathStr, bool>> held;
     held.swap(p->open_held);
     for (const auto& h : held) {
         if (h.second)
@@ -8663,7 +8663,7 @@ void set_filter(int pane, const std::string& text)
     Pane* p = find(pane);
     if (!p)
         return;
-    std::wstring f = widen(text);
+    fx::PathStr f = widen(text);
     fold_search(f);
     if (f == p->filter) {
         // The same search ("Foo" to "foo", "ação" to "acao"): only the text
@@ -8681,18 +8681,18 @@ void set_filter(int pane, const std::string& text)
     // From what a search of the subfolders found to the folder's own rows:
     // each by its name in the folder -- an item in a subfolder by the folder
     // of the folder shown that holds it.
-    std::vector<std::wstring> names;
-    std::wstring              cur_name, anc_name;
+    std::vector<fx::PathStr>  names;
+    fx::PathStr               cur_name, anc_name;
     if (was_deep) {
         const Listing& l      = *p->found;
-        auto           top_of = [&](uint32_t e) -> std::wstring {
+        auto           top_of = [&](uint32_t e) -> fx::PathStr {
             if (e >= l.entries.size())
-                return std::wstring();
-            const std::wstring under = e < l.in.size() && l.in[e] < l.under.size() ? l.under[l.in[e]] : std::wstring();
+                return fx::PathStr();
+            const fx::PathStr under = e < l.in.size() && l.in[e] < l.under.size() ? l.under[l.in[e]] : fx::PathStr();
             if (under.empty())
-                return std::wstring(l.name(l.entries[e]), l.entries[e].len);
-            const size_t cut = under.find(L'\\');
-            return cut == std::wstring::npos ? under : under.substr(0, cut);
+                return fx::PathStr(l.name(l.entries[e]), l.entries[e].len);
+            const size_t cut = under.find(FX_T('\\'));
+            return cut == fx::PathStr::npos ? under : under.substr(0, cut);
         };
         for (uint32_t e : held.entries)
             names.push_back(top_of(e));
@@ -8715,10 +8715,10 @@ void set_filter(int pane, const std::string& text)
     ensure_index(*p);
     Held h;
     h.in_view = held.in_view;
-    auto at   = [&](const std::wstring& name) {
+    auto at   = [&](const fx::PathStr& name) {
         return name.empty() ? kNoEntry : lookup(*p, name.data(), (int)name.size());
     };
-    for (const std::wstring& name : names) {
+    for (const fx::PathStr& name : names) {
         const uint32_t e = at(name);
         if (e != kNoEntry)
             h.entries.push_back(e);
@@ -9017,8 +9017,8 @@ std::vector<int> picked(int pane)
 }
 
 namespace {
-std::vector<std::wstring> paths_of(const Pane& p, const std::vector<int>& rows);
-void remove_these(int pane, const std::vector<std::wstring>& paths, bool permanent);
+std::vector<fx::PathStr> paths_of(const Pane& p, const std::vector<int>& rows);
+void remove_these(int pane, const std::vector<fx::PathStr>& paths, bool permanent);
 } // namespace
 
 std::vector<int> table_rows(int pane)
@@ -9102,7 +9102,7 @@ void pick_block(int pane, int line0, int line1, int col0, int col1, int cols)
         repaint(*p, lo, hi);
 }
 
-bool is_cut(const std::wstring& path) { return cut_has(path); }
+bool is_cut(const fx::PathStr& path) { return cut_has(path); }
 
 void hold_remove(int pane, const std::vector<int>& rows)
 {
@@ -9126,7 +9126,7 @@ void remove_held(int pane, bool permanent)
     Pane* p = find(pane);
     if (!p || p->remove_held.empty())
         return;
-    std::vector<std::wstring> paths;
+    std::vector<fx::PathStr> paths;
     paths.swap(p->remove_held);
     if (bin::is_top(p->path)) {
         bin::purge(paths, purged(pane));
@@ -9203,9 +9203,9 @@ void set_rank(int pane, bool rank)
 
 namespace {
 
-std::vector<std::wstring> paths_of(const Pane& p, const std::vector<int>& rows)
+std::vector<fx::PathStr> paths_of(const Pane& p, const std::vector<int>& rows)
 {
-    std::vector<std::wstring> out;
+    std::vector<fx::PathStr>  out;
     const Listing&            l = shown(p);
     out.reserve(rows.size());
     for (int row : rows)
@@ -9227,7 +9227,7 @@ void reread_unwatched()
 // After an operation in `pane`: the cursor goes to `name` there, once the
 // list has it.
 // `full`: its whole path, when known (the search's results hold one name in many folders).
-ops::Done after(int pane, std::wstring name, bool then_rename, std::wstring full = std::wstring())
+ops::Done after(int pane, fx::PathStr name, bool then_rename, fx::PathStr full = fx::PathStr())
 {
     return [pane, name, then_rename, full](bool ok) {
         if (Pane* p = find(pane)) {
@@ -9244,17 +9244,17 @@ ops::Done after(int pane, std::wstring name, bool then_rename, std::wstring full
     };
 }
 
-std::wstring leaf_name(const std::wstring& path)
+fx::PathStr leaf_name(const fx::PathStr& path)
 {
-    const size_t cut = path.find_last_of(L'\\');
-    return cut == std::wstring::npos ? path : path.substr(cut + 1);
+    const size_t cut = path.find_last_of(FX_T('\\'));
+    return cut == fx::PathStr::npos ? path : path.substr(cut + 1);
 }
 
 // A rename, on the journal once it worked; the cursor follows it.
-void rename_to(int pane, const std::wstring& path, const std::wstring& name)
+void rename_to(int pane, const fx::PathStr& path, const fx::PathStr& name)
 {
-    const std::wstring dir  = parent_of(path);
-    const std::wstring to   = join(dir, name.data(), (int)name.size());
+    const fx::PathStr dir  = parent_of(path);
+    const fx::PathStr  to   = join(dir, name.data(), (int)name.size());
     const ops::Done    then = after(pane, name, false, to);
     ops::rename(path, name, [path, to, then](bool ok) {
         if (ok) {
@@ -9275,7 +9275,7 @@ void rename_to(int pane, const std::wstring& path, const std::wstring& name)
 // cancelled or failed one stays.
 void drop_found(Pane& p, const std::vector<uint32_t>& which);
 
-void prune_found(const std::vector<std::wstring>& gone)
+void prune_found(const std::vector<fx::PathStr>& gone)
 {
     if (gone.empty())
         return;
@@ -9283,8 +9283,8 @@ void prune_found(const std::vector<std::wstring>& gone)
     // frame thread, which of them are really gone from the disk (one question
     // each: thousands of them under a deleted folder held the window, and on a
     // share each answer takes a while); then those are taken out.
-    std::unordered_set<std::wstring> set;
-    for (const std::wstring& g : gone)
+    std::unordered_set<fx::PathStr> set;
+    for (const fx::PathStr& g : gone)
         set.insert(folded(g));
     for (auto& it : g_panes) {
         Pane& p = *it.second;
@@ -9294,21 +9294,21 @@ void prune_found(const std::vector<std::wstring>& gone)
         // The results' folders first (few), each against the set with the
         // folders above it; then the entries, by their folder's answer.
         std::vector<int8_t> dir_hit(l.under.size(), -1);   // -1 not asked, 0 no, 1 inside something gone
-        const std::wstring  root = folded(l.dir.empty() ? p.path : l.dir);
+        const fx::PathStr   root = folded(l.dir.empty() ? p.path : l.dir);
         auto under_gone = [&](uint32_t u) {
             if (dir_hit[u] >= 0)
                 return dir_hit[u] == 1;
-            std::wstring f = root;
+            fx::PathStr f = root;
             if (!l.under[u].empty()) {
-                if (f.back() != L'\\')
-                    f += L'\\';
-                std::wstring sub = l.under[u];
+                if (f.back() != FX_T('\\'))
+                    f += FX_T('\\');
+                fx::PathStr sub = l.under[u];
                 fold(sub);
                 f += sub;
             }
             bool hit = set.count(f) != 0;
-            for (size_t cut = f.find_last_of(L'\\'); !hit && cut != std::wstring::npos && cut > 2;
-                 cut = f.find_last_of(L'\\', cut - 1))
+            for (size_t cut = f.find_last_of(FX_T('\\')); !hit && cut != fx::PathStr::npos && cut > 2;
+                 cut = f.find_last_of(FX_T('\\'), cut - 1))
                 hit = set.count(f.substr(0, cut)) != 0;
             dir_hit[u] = hit ? 1 : 0;
             return hit;
@@ -9318,8 +9318,8 @@ void prune_found(const std::vector<std::wstring>& gone)
         // path made and folded, on the frame thread, at every delete).
         std::vector<uint8_t> hit(l.entries.size(), 0);
         ensure_found_index(p);
-        const std::wstring prefix = !root.empty() && root.back() == L'\\' ? root : root + L'\\';
-        for (const std::wstring& g : set)
+        const fx::PathStr prefix = !root.empty() && root.back() == FX_T('\\') ? root : root + FX_T('\\');
+        for (const fx::PathStr& g : set)
             if (g.size() > prefix.size() && g.compare(0, prefix.size(), prefix) == 0) {
                 const auto at = p.found_at.find(g.substr(prefix.size()));
                 if (at != p.found_at.end() && at->second < hit.size())
@@ -9328,7 +9328,7 @@ void prune_found(const std::vector<std::wstring>& gone)
         // ...and those in a folder that is one of them, or under one: a test of
         // a number for each, the folders' answers made once each.
         std::vector<uint32_t>     maybe;
-        std::vector<std::wstring> paths;
+        std::vector<fx::PathStr>  paths;
         for (uint32_t i = 0; i < (uint32_t)l.entries.size(); ++i) {
             if (l.entries[i].flags & kGone)
                 continue;
@@ -9381,14 +9381,14 @@ void drop_found(Pane& p, const std::vector<uint32_t>& which)
 }
 
 
-void remove_these(int pane, const std::vector<std::wstring>& paths, bool permanent)
+void remove_these(int pane, const std::vector<fx::PathStr>& paths, bool permanent)
 {
     if (paths.empty())
         return;
     jobs::Request r;
     r.kind = permanent ? jobs::Kind::Delete : jobs::Kind::Recycle;
     r.pane = pane;
-    for (const std::wstring& p : paths) {
+    for (const fx::PathStr& p : paths) {
         jobs::Item it;
         it.src = p;
         r.items.push_back(it);
@@ -9400,10 +9400,10 @@ void remove_these(int pane, const std::vector<std::wstring>& paths, bool permane
     jobs::submit(std::move(r));
 }
 
-bool is_within(const std::wstring& path, const std::wstring& folder) { return path_within(path, folder); }
+bool is_within(const fx::PathStr& path, const fx::PathStr& folder) { return path_within(path, folder); }
 
 // Copies or moves `paths` into `dest`: a job, queued with others on its disks.
-void transfer_into(int pane, const std::vector<std::wstring>& paths, const std::wstring& dest, bool move,
+void transfer_into(int pane, const std::vector<fx::PathStr>& paths, const fx::PathStr& dest, bool move,
                    std::function<void(bool)> then, bool restoring = false)
 {
     if (paths.empty() || dest.empty())
@@ -9413,7 +9413,7 @@ void transfer_into(int pane, const std::vector<std::wstring>& paths, const std::
     // nothing, and said nothing), and `then` told it did not go.
     bool from_bin = false;
     if (!restoring)
-        for (const std::wstring& p : paths)
+        for (const fx::PathStr& p : paths)
             from_bin = from_bin || bin::in_bin(p);
     if (bin::in_bin(dest) || from_bin) {
         note(pane, from_bin ? "Items in the Recycle Bin are not copied or moved: restore them first"
@@ -9425,10 +9425,10 @@ void transfer_into(int pane, const std::vector<std::wstring>& paths, const std::
     // A folder into itself or one of its own folders: refused here, said in
     // the window (the job scanned it, counted its bytes, and then the shell's
     // engine refused it with a dialog of its own).
-    for (const std::wstring& p : paths)
+    for (const fx::PathStr& p : paths)
         if (is_within(dest, p)) {
-            const size_t cut  = p.find_last_of(L'\\');
-            const std::wstring name = cut == std::wstring::npos ? p : p.substr(cut + 1);
+            const size_t cut  = p.find_last_of(FX_T('\\'));
+            const fx::PathStr name = cut == fx::PathStr::npos ? p : p.substr(cut + 1);
             note(pane, "\"" + narrow(name) + "\" cannot go into itself, nor into a folder inside it", 6000);
             if (then)
                 then(false);
@@ -9437,7 +9437,7 @@ void transfer_into(int pane, const std::vector<std::wstring>& paths, const std::
     jobs::Request r;
     r.kind = move ? jobs::Kind::Move : jobs::Kind::Copy;
     r.pane = pane;
-    for (const std::wstring& p : paths) {
+    for (const fx::PathStr& p : paths) {
         jobs::Item it;
         it.src      = p;
         it.dest_dir = dest;
@@ -9452,7 +9452,7 @@ void transfer_into(int pane, const std::vector<std::wstring>& paths, const std::
 }
 
 // A folder the file system has: not a place the shell shows, not a drive's root.
-bool plain_folder(const std::wstring& path)
+bool plain_folder(const fx::PathStr& path)
 {
     return !path.empty() && !shellfolder::is_shell(path) && !is_root(path);
 }
@@ -9461,18 +9461,18 @@ bool plain_folder(const std::wstring& path)
 // already copied them whole into the temp folder, those copies are the
 // sources (a local copy, not the phone read again). Not for a cut (the
 // phone's own items are to go) nor into a phone's folder.
-void use_copied(std::vector<std::wstring>& paths, bool cut, const std::wstring& dest)
+void use_copied(std::vector<fx::PathStr>& paths, bool cut, const fx::PathStr& dest)
 {
     if (cut || paths.empty() || !mtp::is_mtp(paths[0]) || mtp::is_mtp(dest))
         return;
-    std::vector<std::wstring> copies;
+    std::vector<fx::PathStr> copies;
     if (devclip::copied_files(copies))
         paths = std::move(copies);
 }
 
 // A folder of a phone or camera that holds items: one of its storages or
 // under one (not the device itself, whose entries are its storages).
-bool device_folder(const std::wstring& path)
+bool device_folder(const fx::PathStr& path)
 {
     mtp::Where w;
     return mtp::is_mtp(path) && mtp::split(path, w) && w.storage != 0;
@@ -9491,28 +9491,28 @@ void new_item(int pane, bool folder)
         note(pane, "Nothing can be made here", 4000);
         return;
     }
-    std::wstring stem = widen(cfg::s(folder ? "ops.newFolder" : "ops.newFile")), ext;
+    fx::PathStr stem = widen(cfg::s(folder ? "ops.newFolder" : "ops.newFile")), ext;
     if (stem.empty())
-        stem = folder ? L"New folder" : L"New file.txt";
-    const size_t dot = folder ? std::wstring::npos : stem.find_last_of(L'.');
-    if (dot != std::wstring::npos && dot > 0) {
+        stem = folder ? FX_T("New folder") : FX_T("New file.txt");
+    const size_t dot = folder ? fx::PathStr::npos : stem.find_last_of(FX_T('.'));
+    if (dot != fx::PathStr::npos && dot > 0) {
         ext = stem.substr(dot);
         stem.erase(dot);
     }
-    const std::wstring dir = p->path;
+    const fx::PathStr dir = p->path;
     dil::log_info("filo", "new %s asked in %ls", folder ? "folder" : "file", dir.c_str());
-    ops::new_free_item(dir, stem, ext, folder, [pane, dir, folder](bool ok, const std::wstring& name) {
+    ops::new_free_item(dir, stem, ext, folder, [pane, dir, folder](bool ok, const fx::PathStr& name) {
         dil::log_info("filo", "new item %ls: %s", name.c_str(), ok ? "made" : "failed");
         if (ok) {
             journal::Step s;
             s.what      = journal::What::NewItem;
             s.is_folder = folder;
-            s.pairs.push_back({ std::wstring(), join(dir, name.data(), (int)name.size()), {} });
+            s.pairs.push_back({ fx::PathStr(), join(dir, name.data(), (int)name.size()), {} });
             journal::add(std::move(s));
         }
         // Its name typed in the window -- when it is still on that folder.
         const Pane* q = find(pane);
-        after(pane, q && q->path == dir ? name : std::wstring(), true)(ok);
+        after(pane, q && q->path == dir ? name : fx::PathStr(), true)(ok);
     });
 }
 
@@ -9525,8 +9525,8 @@ void rename(int pane, int row, const std::string& new_name)
         cant_change(pane);   // a drive of This PC: its label, through the shell, was journaled as a rename to a bare name
         return;
     }
-    std::wstring name = widen(new_name);
-    while (!name.empty() && (name.back() == L' ' || name.back() == L'.'))
+    fx::PathStr name = widen(new_name);
+    while (!name.empty() && (name.back() == FX_T(' ') || name.back() == FX_T('.')))
         name.pop_back();
     // What the list shows: the folder's listing, or what a search of the
     // subfolders found (the row is one of *its* entries -- read from the
@@ -9538,7 +9538,7 @@ void rename(int pane, int row, const std::string& new_name)
     // Typed without its extension when they are not shown: it keeps the one it has.
     if (!name.empty() && !Listing::is_dir(e) && e.ext > 0 && e.ext < e.len && !g_show_ext)
         name.append(l.name(e) + e.ext, (size_t)(e.len - e.ext));
-    if (name.empty() || name == std::wstring(l.name(e), e.len))
+    if (name.empty() || name == fx::PathStr(l.name(e), e.len))
         return;
     // Said: the editor closed, the name stayed, and nothing told why. (A
     // device's name -- "nul", "COM1.txt" -- and a control character pasted
@@ -9603,7 +9603,7 @@ void restore(int pane, const std::vector<int>& rows)
     Pane* p = find(pane);
     if (!p || rows.empty())
         return;
-    const std::vector<std::wstring> paths = paths_of(*p, rows);
+    const std::vector<fx::PathStr> paths = paths_of(*p, rows);
     if (bin::is_top(p->path)) {
         bin::restore(paths, [pane](bool) { refresh(pane); });
         return;
@@ -9613,14 +9613,14 @@ void restore(int pane, const std::vector<int>& rows)
     // Inside a deleted folder: each item back to where the folder was, at its
     // place inside it, the folders on the way made; the rest stays in the bin.
     // A clash is the copy engine's usual question.
-    std::map<std::wstring, std::vector<std::wstring>> by_dest;
-    std::unordered_map<std::wstring, std::wstring>    origins;   // a bin entry -> where it was (its record is read once)
+    std::map<fx::PathStr, std::vector<fx::PathStr>>   by_dest;
+    std::unordered_map<fx::PathStr, fx::PathStr>      origins;   // a bin entry -> where it was (its record is read once)
     // One whose record cannot be read is left out and said; the others are
     // still restored (the first such item stopped the whole restore).
     size_t unknown = 0;
-    for (const std::wstring& path : paths) {
-        const std::wstring entry = bin::entry_of(path);
-        std::wstring       from;
+    for (const fx::PathStr& path : paths) {
+        const fx::PathStr  entry = bin::entry_of(path);
+        fx::PathStr        from;
         if (!entry.empty()) {
             const auto known = origins.find(entry);
             from = known != origins.end() ? known->second : (origins[entry] = bin::original_of(entry));
@@ -9629,7 +9629,7 @@ void restore(int pane, const std::vector<int>& rows)
             ++unknown;
             continue;
         }
-        const std::wstring to = from + path.substr(entry.size());
+        const fx::PathStr to = from + path.substr(entry.size());
         by_dest[parent_of(to)].push_back(path);
     }
     if (unknown > 0)
@@ -9643,11 +9643,11 @@ void restore(int pane, const std::vector<int>& rows)
     // it was not there; a restore that does not finish (cancelled, failed)
     // takes those away again while they are still empty -- they stayed, empty.
     for (auto& d : by_dest) {
-        const std::wstring              dest  = d.first;
-        const std::vector<std::wstring> items = d.second;
+        const fx::PathStr               dest  = d.first;
+        const std::vector<fx::PathStr>  items = d.second;
         std::thread([pane, dest, items] {
-            std::vector<std::wstring> made;   // deepest first
-            for (std::wstring f = dest; !f.empty(); f = parent_of(f)) {
+            std::vector<fx::PathStr> made;    // deepest first
+            for (fx::PathStr f = dest; !f.empty(); f = parent_of(f)) {
                 if (os::attrs(long_path(f)) != os::kAttrNone)
                     break;
                 made.push_back(f);
@@ -9664,7 +9664,7 @@ void restore(int pane, const std::vector<int>& rows)
                     if (done || made.empty())
                         return;
                     std::thread([made] {
-                        for (const std::wstring& f : made)   // (only an empty folder goes)
+                        for (const fx::PathStr& f : made)    // (only an empty folder goes)
                             if (!os::remove_dir(long_path(f)))
                                 break;
                     }).detach();
@@ -9681,14 +9681,14 @@ void restore_whole(int pane)
         return;
     // The deleted folder the window is in (or is): put back whole by the bin,
     // and the window goes back to the bin, the folder shown being gone.
-    const std::wstring entry = bin::entry_of(p->path + L"\\_");
+    const fx::PathStr entry = bin::entry_of(p->path + FX_T("\\_"));
     if (entry.empty())
         return;
     // Out of the folder first: the window's watch holds a handle inside it,
     // and Windows will not move a folder while one is open. The watch thread
     // lets go a moment later: the restore waits for the folder shown to be free.
-    const std::wstring shown_dir = p->path;
-    go(pane, narrow(std::wstring(shellfolder::kRecycleBin)));
+    const fx::PathStr shown_dir = p->path;
+    go(pane, narrow(fx::PathStr(shellfolder::kRecycleBin)));
     bin::restore({ entry }, [pane](bool ok) {
         if (!ok)
             note(pane, "The folder was not restored", 4000);
@@ -9752,7 +9752,7 @@ void drag_enter(int pane)
     if (Pane* p = find(pane)) {
         p->drop_to     = p->path == shellfolder::kThisPC || p->path == shellfolder::kOverview || bin::in_bin(p->path) ||
                                  is_server(p->path)
-                             ? std::wstring() : p->path;
+                             ? fx::PathStr() : p->path;
         p->st.dragging = true;
     }
 }
@@ -9773,7 +9773,7 @@ void drag_on(int pane, int zone, int row)
     Pane* p = find(pane);
     if (!p)
         return;
-    std::wstring to;
+    fx::PathStr  to;
     int          list_row = -1, tree_row = -1;
     if (zone == 1) {
         // A folder's row takes it into that folder; anywhere else, the folder shown.
@@ -9804,7 +9804,7 @@ void drag_on(int pane, int zone, int row)
     if (p->drop_pin)
         tree_row = row;
     // FILO_TRACE_DRAG=1: what the window says is under a drag, in the log.
-    static const bool trace = os::env_set(L"FILO_TRACE_DRAG");
+    static const bool trace = os::env_set(FX_T("FILO_TRACE_DRAG"));
     if (trace)
         dil::log_info("filo", "drag on: zone %d row %d at %.0f,%.0f -> %ls", zone, row, p->st.dragX, p->st.dragY, to.c_str());
     p->drop_to     = to;
@@ -9818,13 +9818,13 @@ bool drop_pins(int pane)
     return p && p->drop_pin;
 }
 
-void pin_folders(const std::vector<std::wstring>& paths)
+void pin_folders(const std::vector<fx::PathStr>& paths)
 {
     // Which are folders, asked off the frame thread: this runs inside the
     // drop, and a share gone away held Filo and the program dragged from.
     std::thread([paths] {
-        std::vector<std::wstring> dirs;
-        for (const std::wstring& f : paths) {
+        std::vector<fx::PathStr> dirs;
+        for (const fx::PathStr& f : paths) {
             const uint32_t a = os::attrs(long_path(f));
             if (a != os::kAttrNone && (a & os::kAttrDir))
                 dirs.push_back(f);
@@ -9833,7 +9833,7 @@ void pin_folders(const std::vector<std::wstring>& paths)
             return;
         dil::post([dirs] {
             bool any = false;
-            for (const std::wstring& f : dirs)
+            for (const fx::PathStr& f : dirs)
                 if (!session::is_pinned(f)) {
                     session::pin_at(f, -1);
                     any = true;
@@ -9893,10 +9893,10 @@ void drag_left(int pane)
     p->st.dropTree = -1;
 }
 
-std::wstring drop_path(int pane)
+fx::PathStr drop_path(int pane)
 {
     Pane* p = find(pane);
-    return p ? p->drop_to : std::wstring();
+    return p ? p->drop_to : fx::PathStr();
 }
 
 bool start_drag(int pane, const std::vector<int>& rows)
@@ -9931,7 +9931,7 @@ bool run_command(int pane, int command, const std::vector<int>& rows)
         return false;
     }
     const Listing&            l     = shown(*p);
-    const std::vector<std::wstring> paths = paths_of(*p, rows);
+    const std::vector<fx::PathStr>  paths = paths_of(*p, rows);
     std::vector<bool>         folders;
     for (int row : rows)
         if (row >= 0 && row < (int)p->order.size())
@@ -9963,11 +9963,11 @@ void copy_paths(int pane, const std::vector<int>& rows)
     if (!p)
         return;
     // A device's items as shown ("Pixel 8\DCIM\a.jpg"): what can be typed back.
-    auto shown_path = [](const std::wstring& path) { return mtp::is_mtp(path) ? mtp::display(path) : path; };
-    std::wstring text;
-    for (const std::wstring& path : paths_of(*p, rows)) {
+    auto shown_path = [](const fx::PathStr& path) { return mtp::is_mtp(path) ? mtp::display(path) : path; };
+    fx::PathStr text;
+    for (const fx::PathStr& path : paths_of(*p, rows)) {
         if (!text.empty())
-            text += L"\r\n";
+            text += FX_T("\r\n");
         text += shown_path(path);
     }
     // No row: the folder's own path.
@@ -10005,7 +10005,7 @@ void compute_hashes(int pane, const std::vector<int>& rows, bool open)
         if (Listing::is_dir(e) || l.hashes[at].size() > 1)
             continue;
         l.hashes[at].clear();   // ("-" or "!": tried again)
-        const std::wstring name(l.name(e), e.len);
+        const fx::PathStr name(l.name(e), e.len);
         p->hash_forced.insert(name);
         if (open)
             p->hash_open = name;
@@ -10152,7 +10152,7 @@ void properties(int pane, const std::vector<int>& rows)
         return;
     }
     // Every item selected, in one sheet (it was the first one's only).
-    std::vector<std::wstring> paths = paths_of(*p, rows);
+    std::vector<fx::PathStr> paths = paths_of(*p, rows);
     if (paths.empty())
         paths.push_back(p->path);
     shell::properties(paths, [pane](size_t lost) {
@@ -10175,7 +10175,7 @@ int row_of_path(int pane, const std::string& path, int hint)
     Pane* p = find(pane);
     if (!p || path.empty())
         return -1;
-    const std::wstring want = widen(path);
+    const fx::PathStr  want = widen(path);
     const Listing&     l    = shown(*p);
     auto is = [&](int row) {
         return row >= 0 && row < (int)p->order.size() && p->order[(size_t)row] < l.entries.size() &&
@@ -10185,8 +10185,8 @@ int row_of_path(int pane, const std::string& path, int hint)
         return hint;
     // The rows moved since (something came or went above it): found by its
     // name first, its whole path only for the rows of that name.
-    const size_t       cut  = want.find_last_of(L'\\');
-    const std::wstring name = cut == std::wstring::npos ? want : want.substr(cut + 1);
+    const size_t       cut  = want.find_last_of(FX_T('\\'));
+    const fx::PathStr name = cut == fx::PathStr::npos ? want : want.substr(cut + 1);
     for (int row = 0; row < (int)p->order.size(); ++row) {
         const Entry& e = l.entries[p->order[(size_t)row]];
         if (e.len == name.size() && same_name(l.name(e), e.len, name.data(), (int)name.size()) && is(row))
@@ -10276,7 +10276,7 @@ int command_of(const std::string& picked)
 void paste(int pane)
 {
     Pane* p = find(pane);
-    std::vector<std::wstring> paths;
+    std::vector<fx::PathStr>  paths;
     bool                      cut = false;
     if (!p)
         return;
@@ -10325,10 +10325,10 @@ void note(int pane, const std::string& text, int ms)
 
 void after_change() { reread_unwatched(); }
 
-void paths_moved(const std::vector<std::pair<std::wstring, std::wstring>>& in)
+void paths_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& in)
 {
     // Disk folders only: a phone's are not kept by path that way, a place has none.
-    std::vector<std::pair<std::wstring, std::wstring>> pairs;
+    std::vector<std::pair<fx::PathStr, fx::PathStr>> pairs;
     for (const auto& pr : in)
         if (!pr.first.empty() && !pr.second.empty() && !mtp::is_mtp(pr.first) && !mtp::is_mtp(pr.second) &&
             !shellfolder::is_shell(pr.first) && !shellfolder::is_shell(pr.second))
@@ -10338,13 +10338,13 @@ void paths_moved(const std::vector<std::pair<std::wstring, std::wstring>>& in)
     // Marks: a marked item renamed or moved keeps its mark, and the marks in a
     // folder moved go with it; the windows showing those folders follow.
     {
-        std::vector<std::wstring> touched;
+        std::vector<fx::PathStr> touched;
         if (marks::moved(pairs, &touched))
             for (auto& it : g_panes) {
                 Pane& q = *it.second;
                 if (q.closed || !q.st.canMark)
                     continue;
-                for (const std::wstring& d : touched)
+                for (const fx::PathStr& d : touched)
                     if (deep_view(q) ? path_within(d, q.path) : path_within(d, q.path) && path_within(q.path, d)) {
                         marks_refresh(q);
                         break;
@@ -10361,10 +10361,10 @@ void paths_moved(const std::vector<std::pair<std::wstring, std::wstring>>& in)
         tree::recent_changed();
     // Each window's spots kept for coming back (folded paths): Back into a
     // renamed folder found neither its scroll nor its item.
-    std::unordered_map<std::wstring, std::wstring> to_of;   // folded old path -> where it is now
+    std::unordered_map<fx::PathStr, fx::PathStr> to_of;     // folded old path -> where it is now
     for (const auto& pr : pairs) {
-        std::wstring k = folded(pr.first);
-        while (k.size() > 3 && k.back() == L'\\')
+        fx::PathStr k = folded(pr.first);
+        while (k.size() > 3 && k.back() == FX_T('\\'))
             k.pop_back();
         if (k.size() > 3)
             to_of[k] = pr.second;
@@ -10373,18 +10373,18 @@ void paths_moved(const std::vector<std::pair<std::wstring, std::wstring>>& in)
         return;
     for (auto& it : g_panes) {
         auto&                                          spots = it.second->scrolls;
-        std::vector<std::pair<std::wstring, Pane::Spot>> moved;
+        std::vector<std::pair<fx::PathStr, Pane::Spot>> moved;
         for (auto s = spots.begin(); s != spots.end();) {
-            const std::wstring& key = s->first;
-            std::wstring        now;
+            const fx::PathStr&  key = s->first;
+            fx::PathStr         now;
             for (size_t cut = key.size(); cut > 0;) {
                 const auto t = to_of.find(key.substr(0, cut));
                 if (t != to_of.end()) {
                     now = t->second + key.substr(cut);
                     break;
                 }
-                const size_t up = key.find_last_of(L'\\', cut - 1);
-                if (up == std::wstring::npos)
+                const size_t up = key.find_last_of(FX_T('\\'), cut - 1);
+                if (up == fx::PathStr::npos)
                     break;
                 cut = up;
             }
@@ -10400,53 +10400,53 @@ void paths_moved(const std::vector<std::pair<std::wstring, std::wstring>>& in)
     }
 }
 
-void items_renamed(const std::vector<std::pair<std::wstring, std::wstring>>& pairs)
+void items_renamed(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs)
 {
     // Every path looked up ONCE against the batch's old paths: the pairs
     // applied one after another moved a window along a shifted chain ("1" ->
     // "2", then "2" -> "3": the window in "1" ended in "3"), and both windows
     // of a ring ("a" <-> "b") into one folder.
-    auto trim = [](std::wstring s) {
-        while (s.size() > 3 && s.back() == L'\\')
+    auto trim = [](fx::PathStr s) {
+        while (s.size() > 3 && s.back() == FX_T('\\'))
             s.pop_back();
         return s;
     };
-    std::unordered_map<std::wstring, std::wstring> to_of;   // folded old path -> its new path
+    std::unordered_map<fx::PathStr, fx::PathStr> to_of;     // folded old path -> its new path
     for (const auto& pr : pairs) {
         if (pr.first.empty() || pr.second.empty() || mtp::is_mtp(pr.first) || shellfolder::is_shell(pr.first))
             continue;
-        std::wstring k = folded(trim(pr.first));
+        fx::PathStr k = folded(trim(pr.first));
         if (k.size() > 3)
             to_of[std::move(k)] = trim(pr.second);
     }
     // Where `path` is now: its deepest folder (or it) that was renamed, with
     // the rest of it after; "" when nothing it is in was. (fold() keeps the length.)
-    auto now_of = [&](const std::wstring& given) -> std::wstring {
-        const std::wstring path = trim(given);
-        const std::wstring key  = folded(path);
+    auto now_of = [&](const fx::PathStr& given) -> fx::PathStr {
+        const fx::PathStr path = trim(given);
+        const fx::PathStr key  = folded(path);
         for (size_t cut = key.size(); cut > 0;) {
             const auto t = to_of.find(key.substr(0, cut));
             if (t != to_of.end())
                 return t->second + path.substr(cut);
-            const size_t up = key.find_last_of(L'\\', cut - 1);
-            if (up == std::wstring::npos)
+            const size_t up = key.find_last_of(FX_T('\\'), cut - 1);
+            if (up == fx::PathStr::npos)
                 break;
             cut = up;
         }
-        return std::wstring();
+        return fx::PathStr();
     };
     if (!to_of.empty()) {
         for (auto& it : g_panes)
-            for (std::vector<std::wstring>* list : { &it.second->back, &it.second->forward })
-                for (std::wstring& h : *list) {
-                    std::wstring now = now_of(h);
+            for (std::vector<fx::PathStr>* list : { &it.second->back, &it.second->forward })
+                for (fx::PathStr& h : *list) {
+                    fx::PathStr now = now_of(h);
                     if (!now.empty())
                         h = std::move(now);
                 }
-        std::vector<std::pair<int, std::wstring>> go;
+        std::vector<std::pair<int, fx::PathStr>> go;
         for (auto& it : g_panes)
             if (!it.second->closed) {
-                std::wstring now = now_of(it.second->path);
+                fx::PathStr now = now_of(it.second->path);
                 if (!now.empty())
                     go.push_back({ it.first, std::move(now) });
             }
@@ -10458,9 +10458,9 @@ void items_renamed(const std::vector<std::pair<std::wstring, std::wstring>>& pai
     paths_moved(pairs);
 }
 
-void item_renamed(const std::wstring& from, const std::wstring& to) { items_renamed({ { from, to } }); }
+void item_renamed(const fx::PathStr& from, const fx::PathStr& to) { items_renamed({ { from, to } }); }
 
-void focus_made(int pane, const std::wstring& path, bool rename)
+void focus_made(int pane, const fx::PathStr& path, bool rename)
 {
     Pane* p = find(pane);
     if (!p || !os::same_text(parent_of(path).c_str(), -1, p->path.c_str(), -1))
@@ -10473,13 +10473,13 @@ void focus_made(int pane, const std::wstring& path, bool rename)
     try_focus(*p);
 }
 
-void select_made(int pane, const std::vector<std::wstring>& paths)
+void select_made(int pane, const std::vector<fx::PathStr>& paths)
 {
     Pane* p = find(pane);
     if (!p || p->closed)
         return;
-    std::vector<std::wstring> names;
-    for (const std::wstring& path : paths)
+    std::vector<fx::PathStr> names;
+    for (const fx::PathStr& path : paths)
         if (os::same_text(parent_of(path).c_str(), -1, p->path.c_str(), -1))
             names.push_back(leaf_name(path));
     if (names.empty())
@@ -10531,13 +10531,13 @@ bool path_is_plain(const std::string& path) { return plain_folder(widen(path)); 
 
 bool path_shell_known(const std::string& path)
 {
-    const std::wstring w = widen(path);
+    const fx::PathStr w = widen(path);
     return !w.empty() && !mtp::is_mtp(w) && w != shellfolder::kOverview;
 }
 
 bool path_props_editable(const std::string& path)
 {
-    const std::wstring w = widen(path);
+    const fx::PathStr w = widen(path);
     return !mtp::is_mtp(w) && (plain_folder(w) || is_root(w)) && !is_server(w);
 }
 
@@ -10548,13 +10548,13 @@ void cant_change(int pane)
     note(pane, "Not here: drives, shares and storages are not renamed, moved, deleted or zipped from this list", 5000);
 }
 
-std::string this_pc_path() { return narrow(std::wstring(shellfolder::kThisPC)); }
+std::string this_pc_path() { return narrow(fx::PathStr(shellfolder::kThisPC)); }
 
 // The status-bar note of a storage's size walk: in the window that asked
 // while it is still on that storage, else in the others on it; never in an
 // unrelated window (note() alone falls back to the one in front).
 namespace {
-void storage_note(int pane, const std::wstring& root, const std::string& text, int ms)
+void storage_note(int pane, const fx::PathStr& root, const std::string& text, int ms)
 {
     const Pane* p = find(pane);
     if (p && !p->closed && mtp::same_storage(p->path, root)) {
@@ -10574,9 +10574,9 @@ void size_storage(int pane)
         return;
     mtp::Where w;
     mtp::split(p->path, w);
-    const std::wstring root  = mtp::path_of(w.device, w.storage);
+    const fx::PathStr  root  = mtp::path_of(w.device, w.storage);
     const std::string  shown = narrow(mtp::display(root));
-    const std::wstring key   = root;   // (path_of() spells a storage's root one way: not folded)
+    const fx::PathStr  key   = root;   // (path_of() spells a storage's root one way: not folded)
     // One at a time a storage: a second click says it is on its way.
     if (g_storage_walks.count(key)) {
         note(pane, "Still adding up the folders of " + shown + "...", 3000);
@@ -10589,7 +10589,7 @@ void size_storage(int pane)
         size_t            folders = 0;
         auto              last    = std::chrono::steady_clock::now();
         const auto        t0      = last;
-        const bool        ok      = mtp::walk(root, *cancel, [&](const std::wstring&, const Listing&) {
+        const bool        ok      = mtp::walk(root, *cancel, [&](const fx::PathStr&, const Listing&) {
             ++folders;
             const auto now = std::chrono::steady_clock::now();
             if (now - last > std::chrono::milliseconds(500)) {
@@ -10638,12 +10638,12 @@ void open_drive(int pane, int i)
 
 int drive_jump(const std::string& prefix, int from)
 {
-    const std::wstring want = widen(prefix);
+    const fx::PathStr  want = widen(prefix);
     const int          n    = (int)g_drives.rows().size();
     if (want.empty() || n == 0)
         return -1;
     auto starts = [&](const std::string& s) {
-        const std::wstring w = widen(s);
+        const fx::PathStr w = widen(s);
         return w.size() >= want.size() &&
                os::same_text(w.c_str(), (int)want.size(), want.c_str(), (int)want.size());
     };
@@ -10670,9 +10670,9 @@ int drive_index(const std::string& root)
 {
     if (root.empty())
         return -1;
-    const std::wstring want = widen(root);
+    const fx::PathStr want = widen(root);
     for (size_t i = 0; i < g_drives.rows().size(); ++i) {
-        const std::wstring r = widen(g_drives.rows()[i].root);
+        const fx::PathStr r = widen(g_drives.rows()[i].root);
         if (os::same_text(r.c_str(), (int)r.size(), want.c_str(), (int)want.size()))
             return (int)i;
     }
@@ -10693,7 +10693,7 @@ void clip_path(const std::string& path, bool cut)
 
 void paste_into(int pane, const std::string& folder)
 {
-    std::vector<std::wstring> paths;
+    std::vector<fx::PathStr>  paths;
     bool                      cut = false;
     if (folder.empty() || (!devclip::from_clipboard(paths, cut) && !ops::clip_get(paths, cut)))
         return;
@@ -10722,17 +10722,17 @@ void copy_path_text(int pane, const std::string& path)
     // As copy_paths(): a device's folder as shown ("Pixel 8\DCIM", what
     // can be typed back -- it was Filo's inner "::mtp\..." path), and a
     // clipboard another program holds is said.
-    const std::wstring w = widen(path);
+    const fx::PathStr w = widen(path);
     if (!shell::copy_text(mtp::is_mtp(w) ? mtp::display(w) : w))
         note(pane, "Could not copy: another program is holding the clipboard", 4000);
 }
 
 void rename_path(int pane, const std::string& path, const std::string& new_name)
 {
-    std::wstring name = widen(new_name);
-    while (!name.empty() && (name.back() == L' ' || name.back() == L'.'))
+    fx::PathStr name = widen(new_name);
+    while (!name.empty() && (name.back() == FX_T(' ') || name.back() == FX_T('.')))
         name.pop_back();
-    const std::wstring from = widen(path);
+    const fx::PathStr from = widen(path);
     if (!plain_folder(from) || name.empty() || name == leaf_name(from))
         return;
     const std::string why = bad_name_why(name);   // (as rename())
@@ -10765,7 +10765,7 @@ void properties_path(const std::string& path)
 
 void shell_menu_path(int pane, const std::string& path)
 {
-    const std::wstring w = widen(path);
+    const fx::PathStr w = widen(path);
     if (w.empty())
         return;
     // (Said when Windows has none, as the list's: a pin or a Recent row whose
@@ -10788,16 +10788,16 @@ bool row_is_zip(int pane, int row)
 // folder's -- "Archive" where that is none (a drive's root). The row menu's
 // "Compress to" says this too (it said the window's title: "C:\" at a root
 // while "Archive.zip" was made, a place's shown name elsewhere).
-std::wstring zip_base(Pane& p, const std::vector<int>& rows, const std::vector<std::wstring>& paths)
+fx::PathStr zip_base(Pane& p, const std::vector<int>& rows, const std::vector<fx::PathStr>& paths)
 {
-    std::wstring base = paths.size() == 1 ? leaf_name(paths[0]) : leaf_name(p.path);
+    fx::PathStr base = paths.size() == 1 ? leaf_name(paths[0]) : leaf_name(p.path);
     if (paths.size() == 1 && !rows.empty() && !row_is_folder(p.id, rows[0])) {
-        const size_t dot = base.find_last_of(L'.');
-        if (dot != std::wstring::npos && dot > 0)
+        const size_t dot = base.find_last_of(FX_T('.'));
+        if (dot != fx::PathStr::npos && dot > 0)
             base.erase(dot);
     }
-    if (base.empty() || base.back() == L':' || base.back() == L'\\')
-        base = L"Archive";
+    if (base.empty() || base.back() == FX_T(':') || base.back() == FX_T('\\'))
+        base = FX_T("Archive");
     return base;
 }
 
@@ -10806,7 +10806,7 @@ std::string zip_name(int pane, const std::vector<int>& rows)
     Pane* p = find(pane);
     if (!p || rows.empty())
         return std::string();
-    const std::vector<std::wstring> paths = paths_of(*p, rows);
+    const std::vector<fx::PathStr> paths = paths_of(*p, rows);
     return paths.empty() ? std::string() : narrow(zip_base(*p, rows, paths));
 }
 
@@ -10825,13 +10825,13 @@ void compress(int pane, const std::vector<int>& rows)
         cant_change(pane);
         return;
     }
-    const std::vector<std::wstring> paths = paths_of(*p, rows);
+    const std::vector<fx::PathStr> paths = paths_of(*p, rows);
     if (paths.empty())
         return;
-    const std::wstring base = zip_base(*p, rows, paths);
+    const fx::PathStr base = zip_base(*p, rows, paths);
     // One item beside it; several in the folder shown, whose name the zip has
     // (a subfolder search's first item may be in a subfolder: it went there).
-    const std::wstring dir = paths.size() == 1 ? parent_of(paths[0]) : p->path;
+    const fx::PathStr dir = paths.size() == 1 ? parent_of(paths[0]) : p->path;
     if (dir.empty())
         return;
     // The zip's free name is looked for off the frame thread: each name tried
@@ -10839,14 +10839,14 @@ void compress(int pane, const std::vector<int>& rows)
     // each, and a share that stopped answering froze the window. Held from
     // there until the job holds it (a second Compress meanwhile picks another).
     std::thread([pane, dir, base, paths] {
-        const std::wstring zip = jobs::take_free_path(dir, base + L".zip", false);
+        const fx::PathStr zip = jobs::take_free_path(dir, base + FX_T(".zip"), false);
         dil::post([pane, zip, paths] {
             jobs::hold_name(zip, false);   // the job holds it from submit() on
             jobs::Request r;
             r.kind = jobs::Kind::Compress;
             r.pane = pane;
             r.zip  = zip;
-            for (const std::wstring& s : paths) {
+            for (const fx::PathStr& s : paths) {
                 jobs::Item it;
                 it.src = s;
                 r.items.push_back(it);
@@ -10857,7 +10857,7 @@ void compress(int pane, const std::vector<int>& rows)
     }).detach();
 }
 
-void extract_to(int pane, const std::wstring& zip_path, const std::wstring& dest, bool staged, bool strip)
+void extract_to(int pane, const fx::PathStr& zip_path, const fx::PathStr& dest, bool staged, bool strip)
 {
     if (bin::in_bin(dest) || bin::in_bin(zip_path))
         return;
@@ -10877,26 +10877,26 @@ void extract(int pane, int row, int how)
     Pane* p = find(pane);
     if (!p || !row_is_zip(pane, row))
         return;
-    const std::wstring zip_path = paths_of(*p, { row })[0];
-    const std::wstring dir      = parent_of(zip_path);
+    const fx::PathStr zip_path = paths_of(*p, { row })[0];
+    const fx::PathStr dir      = parent_of(zip_path);
     if (how == 0) {
         // Here: beside it; what clashes is asked.
         extract_to(pane, zip_path, dir, true, false);
     } else if (how == 1) {
         // Into a new folder named after it; its one top folder is not made twice.
-        std::wstring stem = leaf_name(zip_path);
+        fx::PathStr stem = leaf_name(zip_path);
         stem.erase(stem.size() - 4);
         // A zip named just ".zip": no name left to make a folder of (it was
         // "", and the folder asked for was the zip's own folder).
-        if (stem.empty() || stem.find_first_not_of(L" .") == std::wstring::npos)
-            stem = L"Extracted";
+        if (stem.empty() || stem.find_first_not_of(FX_T(" .")) == fx::PathStr::npos)
+            stem = FX_T("Extracted");
         // The free folder name and whether it has one top folder, both off
         // the frame thread (each name tried is a trip; on a share that stopped
         // answering the window froze). Held from the pick: the zip is read
         // first, and a second "Extract to" meanwhile picked the same folder
         // (the second job then wrote into it).
         std::thread([pane, zip_path, dir, stem] {
-            const std::wstring folder = jobs::take_free_path(dir, stem, true);
+            const fx::PathStr  folder = jobs::take_free_path(dir, stem, true);
             const bool         strip  = zip::single_top_folder(zip_path);
             dil::post([pane, zip_path, folder, strip] {
                 jobs::hold_name(folder, false);   // the job holds it from submit() on
@@ -10910,7 +10910,7 @@ void extract(int pane, int row, int how)
         // was disabled for as long as the picker stayed up.
         void* const owner = pane_hwnd(pane);
         std::thread([pane, zip_path, dir, owner] {
-            const std::wstring picked = sys::pick_folder(owner, L"Extract to", dir);
+            const fx::PathStr picked = sys::pick_folder(owner, FX_T("Extract to"), dir);
             if (!picked.empty())
                 dil::post([pane, zip_path, picked] { extract_to(pane, zip_path, picked, true, false); });
         }).detach();
@@ -10935,7 +10935,7 @@ void batch_rename(int pane, const std::vector<int>& rows)
     // With what the list knows of each (its date, whether it is a folder): the
     // window opens without asking the disk about any of them.
     const Listing&            l = shown(*p);
-    std::vector<std::wstring> paths;
+    std::vector<fx::PathStr>  paths;
     std::vector<int64_t>      modified;
     std::vector<bool>         folders;
     paths.reserve(rows.size());
@@ -10966,7 +10966,7 @@ void edit_props(int pane, const std::vector<int>& rows)
         note(pane, "Nothing in the Recycle Bin is changed: restore it first", 4000);
         return;
     }
-    std::vector<std::wstring> paths = paths_of(*p, rows);
+    std::vector<fx::PathStr> paths = paths_of(*p, rows);
     if (paths.empty()) {
         // Nothing selected: the folder shown -- when it is one on a disk. This
         // PC and Network opened nothing and said nothing; a server's list of
@@ -10988,7 +10988,7 @@ void edit_props_path(int pane, const std::string& path)
 
 // ---- drops (src/dnd.h) ----------------------------------------------------------------------
 
-bool drop_files(int pane, const std::vector<std::wstring>& paths, const std::wstring& dest, bool move)
+bool drop_files(int pane, const std::vector<fx::PathStr>& paths, const fx::PathStr& dest, bool move)
 {
     // Into a device's folder: Filo's own job, as onto a disk.
     if (!paths.empty() && device_folder(dest)) {
@@ -10998,7 +10998,7 @@ bool drop_files(int pane, const std::vector<std::wstring>& paths, const std::wst
     if (paths.empty() || dest.empty() || shellfolder::is_shell(dest) || zip::is_zip(dest) || bin::in_bin(dest) ||
         is_server(dest))   // (a server itself holds shares, not files: the shell's)
         return false;
-    for (const std::wstring& s : paths)
+    for (const fx::PathStr& s : paths)
         if (bin::in_bin(s))
             return false;
     // `dest` is a folder by where it came from (drag_on: a folder's row, the
@@ -11009,18 +11009,18 @@ bool drop_files(int pane, const std::vector<std::wstring>& paths, const std::wst
     return true;
 }
 
-bool path_within(const std::wstring& path, const std::wstring& folder)
+bool path_within(const fx::PathStr& path, const fx::PathStr& folder)
 {
     size_t f = folder.size(), n = path.size();
-    while (f > 0 && folder[f - 1] == L'\\')
+    while (f > 0 && folder[f - 1] == FX_T('\\'))
         --f;
-    while (n > 0 && path[n - 1] == L'\\')
+    while (n > 0 && path[n - 1] == FX_T('\\'))
         --n;
     if (f == 0 || n < f)
         return false;
     if (!os::same_text(path.data(), (int)f, folder.data(), (int)f))
         return false;
-    return n == f || path[f] == L'\\';
+    return n == f || path[f] == FX_T('\\');
 }
 
 } // namespace bridge
