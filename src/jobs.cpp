@@ -2,6 +2,8 @@
 
 #include "src/jobs.h"
 
+#include "src/jobs_impl.h"
+
 #include "src/bin.h"
 #include "src/bridge.h"
 #include "src/config.h"
@@ -21,16 +23,6 @@
 #include "dil/runtime/dil_windows.h"
 #include "dil/taskbar/dil_taskbar_progress.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <objbase.h>
-#include <shellapi.h>
-#include <shlobj.h>
-#include <shobjidl.h>
-#include <winioctl.h>
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -49,122 +41,9 @@
 namespace fx {
 namespace jobs {
 
+using namespace impl;
+
 namespace {
-
-using Clock = std::chrono::steady_clock;
-
-// Interrupted: a copy or move of Filo's own engine cut off when a Filo was
-// killed or crashed (its journal, src/fastops.h), listed at the next start
-// for Resume or Forget. It never runs as itself: Resume submits a new job.
-enum State { Preparing = 0, Waiting = 1, Checking = 2, Asking = 3, Running = 4, Paused = 5, Done = 6, Failed = 7, Cancelled = 8,
-             Interrupted = 9 };
-
-// A name that clashes, as the conflict window shows it.
-struct Clash
-{
-    size_t       leaf = 0;     // which of the job's leaves
-    std::wstring name;
-    std::wstring where;        // the folder it is going into
-    bool         src_dir = false, dst_dir = false;
-    uint64_t     src_size = 0, dst_size = 0;
-    int64_t      src_time = 0, dst_time = 0;   // written (FILETIME ticks)
-    // Another item of this same job goes to that name (a subfolder search's
-    // two "a.txt" pasted into one folder): `holder` is its leaf, and the "dst"
-    // fields above are its. It was not seen at all -- each was checked against
-    // the folder as it was, and the second replaced the first unasked (a move
-    // lost the first for good). `on_disk`: the name is taken in the folder too.
-    bool         own     = false;
-    size_t       holder  = 0;
-    bool         on_disk = false;
-};
-
-// One thing the engine is given: an item, where it goes, under what name.
-struct Leaf
-{
-    std::wstring         src, dest_dir, name;
-    std::vector<uint8_t> pidl;
-    bool                 dir     = false;
-    bool                 skip    = false;
-    bool                 replace = false;
-    // What the scan saw of it (a file's size), so it is not asked of the disk again.
-    bool                 known   = false;
-    uint64_t             size    = 0;
-    int64_t              time    = 0;   // ...and its date, in FILETIME ticks (another item of the job clashing with it is shown it)
-};
-
-struct Job
-{
-    int         id = 0;
-    Request     req;
-    std::string title;
-    HWND        owner = nullptr;
-    bool        own_progress  = true;
-    bool        own_conflicts = true;
-    // Filo's own engine (src/fastops.h, setting ops.engine) for its copies and
-    // moves, and for its deletes for good; its check of copies (ops.verify).
-    bool        fast_copy   = false;
-    bool        fast_delete = false;
-    int         verify      = 0;
-    // An Interrupted row: the cut-off job's journal, and how far it got.
-    std::wstring cut_journal;
-    size_t       cut_files = 0, cut_done = 0;
-
-    // On the frame thread.
-    std::vector<std::wstring> disks;
-    bool              queued = true;
-    bool              forced = false;
-    int               state  = Preparing;
-    Clock::time_point created, started, ended;
-    bool              finished_handled = false;
-    std::string       blocked_by;
-
-    // Between the job's thread and the frame thread.
-    std::mutex              m;
-    std::condition_variable cv;
-    std::atomic<bool>       cancel{ false };
-    std::atomic<bool>       paused{ false };
-    std::atomic<bool>       thread_done{ false };  // its thread has finished its work (shutdown() waits for it)
-    std::atomic<int>        phase{ 0 };            // 1 checking, 2 asking, 3 running
-    std::wstring            item;                  // under m
-    std::atomic<uint64_t>   done_bytes{ 0 }, total_bytes{ 0 };
-    std::atomic<uint64_t>   work_done{ 0 }, work_total{ 0 };
-    // A device transfer's bytes still being counted beside it (transfer_any):
-    // no fraction is said meanwhile, only the bytes gone so far.
-    std::atomic<bool>       counting{ false };
-    std::vector<Clash>      clashes;               // under m, while asking
-    std::vector<int>        answers;
-    bool                    answered = false;
-
-    // Its result, read on the frame thread once it ended.
-    bool          ok        = false;
-    bool          cancelled = false;
-    std::wstring  error;
-    journal::Step step;
-    bool          has_step = false;
-    std::vector<std::wstring> made;   // what the job made at its destination's top (for the cursor)
-    // An undo's job (req.undo_of): the items it did undo, and those it found
-    // gone, by the path the undo acted on (journal::undone()).
-    std::vector<std::wstring> undid, gone;
-    // Folders the job could not list (no access, a share or a phone that did
-    // not answer): what is in them was not done, and its end says so. They
-    // were taken for empty ones, and the job ended "Done".
-    size_t unread = 0;
-
-    // The job's thread's own. What it moves or deletes (run()), and Filo's own
-    // watches under those let go -- from its first folder renamed or removed
-    // (hold_folders()) to its end.
-    std::vector<std::wstring> hold_srcs;
-    watch::Hold               hold;
-    bool                      holding = false;
-
-    // Speed, smoothed over the last few seconds.
-    std::deque<std::pair<Clock::time_point, uint64_t>> samples;
-    uint64_t samples_tb = 0;   // the total they were taken against (a count that came in late changes their scale)
-
-    // The state its row was last given (tick()): an ended job's row is the
-    // same at every tick, so it is put in once, not again four times a second.
-    int row_state = -1;
-};
 
 std::vector<std::shared_ptr<Job>> g_jobs;     // queue order; rows of the model in step
 dil::VecModel<ui::JobRow>         g_rows;
@@ -201,9 +80,7 @@ std::vector<int> g_ask_answers;
 std::mutex                g_reserved_lock;
 std::vector<std::wstring> g_reserved;
 
-std::wstring upper(std::wstring s);
 bool         same(const std::wstring& a, const std::wstring& b);
-std::wstring join(const std::wstring& dir, const std::wstring& name);
 
 bool reserved(const std::wstring& path)
 {
@@ -249,7 +126,7 @@ bool stage_name(const std::wstring& name)
 struct Pending
 {
     std::wstring dir;
-    DWORD        pid   = 0;
+    uint32_t        pid   = 0;
     bool         parts = false;
     int          uses  = 0;      // parts: the transfers of this Filo copying into it now
     bool         deep  = false;  // parts: its subfolders too
@@ -264,7 +141,7 @@ struct PartRoot
 std::mutex           g_pending_lock;
 std::vector<Pending> g_pending_dirs;
 
-bool process_alive(DWORD pid) { return filo_alive(pid); }
+bool process_alive(uint32_t pid) { return filo_alive(pid); }
 
 std::wstring pending_file() { return cfg::folder() + L"\\pending.json"; }
 
@@ -297,7 +174,7 @@ std::vector<Pending> read_pending_file()
                 if (list[i].is_object() && list[i]["path"].is_string()) {
                     Pending p;
                     p.dir   = widen(list[i]["path"].str());
-                    p.pid   = list[i]["pid"].is_number() ? (DWORD)list[i]["pid"].to_int() : 0;
+                    p.pid   = list[i]["pid"].is_number() ? (uint32_t)list[i]["pid"].to_int() : 0;
                     p.parts = list[i]["parts"].is_bool() && list[i]["parts"].to_bool();
                     // (Without "deep": a list of before it was told; walked, as then.)
                     p.deep = p.parts && (!list[i]["deep"].is_bool() || list[i]["deep"].to_bool());
@@ -315,7 +192,7 @@ std::vector<Pending> read_pending_file()
 void write_pending()
 {
     const std::wstring file = pending_file();
-    const DWORD        own  = os::pid();
+    const uint32_t        own  = os::pid();
     std::vector<Pending>             all;
     std::unordered_set<std::wstring> seen;
     for (const Pending& p : g_pending_dirs)
@@ -373,7 +250,7 @@ void pending_parts(const std::vector<PartRoot>& dirs, bool on)
     if (dirs.empty())
         return;
     std::lock_guard<std::mutex> g(g_pending_lock);
-    const DWORD pid     = os::pid();
+    const uint32_t pid     = os::pid();
     bool        changed = false;
     for (const PartRoot& r : dirs) {
         const auto it = std::find_if(g_pending_dirs.begin(), g_pending_dirs.end(), [&](const Pending& p) {
@@ -511,11 +388,17 @@ int index_of(int id)
 
 // ---- small things ------------------------------------------------------------------
 
+} // namespace
+namespace impl {
+
 std::wstring upper(std::wstring s)
 {
     os::upper(s);
     return s;
 }
+
+} // namespace impl
+namespace {
 
 bool same(const std::wstring& a, const std::wstring& b) { return os::same_text(a, b); }
 
@@ -539,12 +422,18 @@ std::wstring parent_of(const std::wstring& p)
     return cut == 2 && s[1] == L':' ? s.substr(0, 3) : s.substr(0, cut);
 }
 
+} // namespace
+namespace impl {
+
 std::wstring join(const std::wstring& dir, const std::wstring& name)
 {
     if (dir.empty() || dir.back() == L'\\')
         return dir + name;
     return dir + L'\\' + name;
 }
+
+} // namespace impl
+namespace {
 
 std::string time_text(int64_t ticks)
 {
@@ -578,34 +467,22 @@ std::string left_text(double seconds)
     return buf;
 }
 
-std::wstring error_text(HRESULT hr)
-{
-    wchar_t* text = nullptr;
-    ::FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
-                     (DWORD)hr, 0, (LPWSTR)&text, 0, nullptr);
-    std::wstring out = text ? text : L"";
-    if (text)
-        ::LocalFree(text);
-    while (!out.empty() && (out.back() == L'\n' || out.back() == L'\r' || out.back() == L' '))
-        out.pop_back();
-    if (out.empty()) {
-        wchar_t buf[32];
-        swprintf(buf, 32, L"Error 0x%08X", (unsigned)hr);
-        out = buf;
-    }
-    return out;
-}
-
 std::string count_text(size_t n, const std::wstring& one)
 {
     return n == 1 ? "\"" + narrow(one) + "\"" : std::to_string(n) + " items";
 }
+
+} // namespace
+namespace impl {
 
 // "1 item was no longer there", "3 items were no longer there".
 std::wstring gone_text(size_t n)
 {
     return n == 1 ? std::wstring(L"1 item was no longer there") : std::to_wstring(n) + L" items were no longer there";
 }
+
+} // namespace impl
+namespace {
 
 // "1 folder could not be read", "3 folders could not be read" (Job.unread).
 std::wstring unread_text(size_t n)
@@ -841,8 +718,8 @@ std::wstring pick_free(const std::wstring& dir, const std::wstring& name, std::u
     if (!folder) {
         Seen                      s;
         os::Info a;
-        folder = dirs ? dirs->find(dir, name, s) && (s.attrs & FILE_ATTRIBUTE_DIRECTORY)
-                      : attrs(join(dir, name), a) && (a.attrs & FILE_ATTRIBUTE_DIRECTORY);
+        folder = dirs ? dirs->find(dir, name, s) && (s.attrs & os::kAttrDir)
+                      : attrs(join(dir, name), a) && (a.attrs & os::kAttrDir);
     }
     const size_t       dot  = folder ? std::wstring::npos : name.find_last_of(L'.');
     const std::wstring stem = dot == std::wstring::npos || dot == 0 ? name : name.substr(0, dot);
@@ -856,7 +733,7 @@ std::wstring pick_free(const std::wstring& dir, const std::wstring& name, std::u
         bool live = false;   // the listing's answer was the disk's own just now: not asked twice
         if (dirs && dirs->find(dir, cand, s, &live))
             continue;
-        if (!live && os::attrs(long_path(path)) != INVALID_FILE_ATTRIBUTES)
+        if (!live && os::attrs(long_path(path)) != os::kAttrNone)
             continue;
         if (reserved(path))
             continue;   // promised to a job that has not made it yet
@@ -867,29 +744,10 @@ std::wstring pick_free(const std::wstring& dir, const std::wstring& name, std::u
     return name;
 }
 
-std::wstring path_of(IShellItem* item)
-{
-    std::wstring out;
-    PWSTR        raw = nullptr;
-    if (item && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &raw)) && raw)
-        out = raw;
-    ::CoTaskMemFree(raw);
-    return out;
-}
-
-std::vector<uint8_t> pidl_of(IShellItem* item)
-{
-    std::vector<uint8_t> out;
-    PIDLIST_ABSOLUTE     pidl = nullptr;
-    if (item && SUCCEEDED(::SHGetIDListFromObject(item, &pidl)) && pidl) {
-        const UINT n = ::ILGetSize(pidl);
-        out.assign((const uint8_t*)pidl, (const uint8_t*)pidl + n);
-        ::CoTaskMemFree(pidl);
-    }
-    return out;
-}
-
 // ---- on the job's thread -------------------------------------------------------------
+
+} // namespace
+namespace impl {
 
 // Where a paused job waits; false once it is cancelled.
 bool gate(Job& j)
@@ -905,11 +763,15 @@ void set_item(Job& j, const std::wstring& item)
     j.item = item;
 }
 
-const HRESULT kCancel = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+} // namespace impl
+namespace {
 
 // Filo is ending (shutdown()): a copy of Filo's own engine stopped now keeps
 // its journal, to be offered again at the next start (a user's cancel does not).
 std::atomic<bool> g_cut_off{ false };
+
+} // namespace
+namespace impl {
 
 // A folder of the job's is about to be renamed or removed: Filo's own watches
 // under what it moves or deletes (a window showing a subfolder) let go from
@@ -926,6 +788,9 @@ void hold_folders(Job& j)
     j.holding = true;
     j.hold    = watch::hold_off(j.hold_srcs);
 }
+
+} // namespace impl
+namespace {
 
 // How Filo's own engine (src/fastops.h) steers and reports a job.
 fastops::Control fast_control(Job& j)
@@ -960,266 +825,12 @@ fastops::Control fast_control(Job& j)
     return c;
 }
 
-// What the engine says as it works: the item now, how far, and what it made
-// where (for the journal); it also pauses and stops the job.
-class Sink final : public IFileOperationProgressSink
-{
-public:
-    Sink(Job& j, const std::vector<Leaf>& leaves) : j_(j)
-    {
-        for (size_t i = 0; i < leaves.size(); ++i)
-            if (!leaves[i].skip && !leaves[i].src.empty())
-                top_[upper(leaves[i].src)] = i;
-            else if (!leaves[i].skip && !leaves[i].pidl.empty())   // a restore: known by where it goes back to
-                back_[upper(join(leaves[i].dest_dir, leaves[i].name))] = i;
-    }
-
-    std::vector<journal::Pair> pairs;
-    HRESULT                    first_error = S_OK;
-
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override
-    {
-        if (riid == IID_IUnknown || riid == IID_IFileOperationProgressSink) {
-            *out = static_cast<IFileOperationProgressSink*>(this);
-            AddRef();
-            return S_OK;
-        }
-        *out = nullptr;
-        return E_NOINTERFACE;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)::InterlockedIncrement(&refs_); }
-    ULONG STDMETHODCALLTYPE Release() override { return (ULONG)::InterlockedDecrement(&refs_); }   // on the stack
-
-    HRESULT STDMETHODCALLTYPE StartOperations() override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE FinishOperations(HRESULT) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE PreRenameItem(DWORD, IShellItem*, LPCWSTR) override { return go(); }
-    HRESULT STDMETHODCALLTYPE PostRenameItem(DWORD, IShellItem*, LPCWSTR, HRESULT hr, IShellItem*) override { return note(hr); }
-    HRESULT STDMETHODCALLTYPE PreMoveItem(DWORD, IShellItem* item, IShellItem*, LPCWSTR name) override { return pre(item, name); }
-    HRESULT STDMETHODCALLTYPE PostMoveItem(DWORD, IShellItem* item, IShellItem*, LPCWSTR, HRESULT hr, IShellItem* made) override
-    {
-        return post(item, hr, made);
-    }
-    HRESULT STDMETHODCALLTYPE PreCopyItem(DWORD, IShellItem* item, IShellItem*, LPCWSTR name) override { return pre(item, name); }
-    HRESULT STDMETHODCALLTYPE PostCopyItem(DWORD, IShellItem* item, IShellItem*, LPCWSTR, HRESULT hr, IShellItem* made) override
-    {
-        return post(item, hr, made);
-    }
-    HRESULT STDMETHODCALLTYPE PreDeleteItem(DWORD, IShellItem* item) override { return pre(item, nullptr); }
-    HRESULT STDMETHODCALLTYPE PostDeleteItem(DWORD, IShellItem* item, HRESULT hr, IShellItem* made) override
-    {
-        note(hr);
-        if (SUCCEEDED(hr) && made) {
-            const std::wstring src = path_of(item);
-            if (top_.count(upper(src))) {
-                journal::Pair p;
-                p.from = src;
-                p.pidl = pidl_of(made);   // where it is in the Recycle Bin
-                if (!p.pidl.empty())
-                    pairs.push_back(std::move(p));
-                else
-                    j_.undid.push_back(src);   // deleted for good (too big for the bin): undone all the same
-            }
-        } else if (SUCCEEDED(hr)) {
-            const std::wstring src = path_of(item);
-            if (top_.count(upper(src)))
-                j_.undid.push_back(src);
-        }
-        return go();
-    }
-    HRESULT STDMETHODCALLTYPE PreNewItem(DWORD, IShellItem*, LPCWSTR) override { return go(); }
-    HRESULT STDMETHODCALLTYPE PostNewItem(DWORD, IShellItem*, LPCWSTR, LPCWSTR, DWORD, HRESULT hr, IShellItem*) override
-    {
-        return note(hr);
-    }
-    HRESULT STDMETHODCALLTYPE UpdateProgress(UINT total, UINT so_far) override
-    {
-        j_.work_total = total;
-        j_.work_done  = so_far;
-        return go();
-    }
-    HRESULT STDMETHODCALLTYPE ResetTimer() override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE PauseTimer() override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE ResumeTimer() override { return S_OK; }
-
-private:
-    HRESULT go() { return gate(j_) ? S_OK : kCancel; }
-    HRESULT note(HRESULT hr)
-    {
-        if (FAILED(hr) && hr != kCancel && first_error == S_OK)
-            first_error = hr;
-        return S_OK;
-    }
-    HRESULT pre(IShellItem* item, LPCWSTR name)
-    {
-        PWSTR raw = nullptr;
-        if (name && *name)
-            set_item(j_, name);
-        else if (item && SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &raw)) && raw)
-            set_item(j_, raw);
-        ::CoTaskMemFree(raw);
-        return go();
-    }
-    HRESULT post(IShellItem* item, HRESULT hr, IShellItem* made)
-    {
-        note(hr);
-        if (SUCCEEDED(hr) && made) {
-            const std::wstring src = path_of(item);
-            if (top_.count(upper(src))) {
-                journal::Pair p;
-                p.from = src;
-                p.to   = path_of(made);
-                if (!p.to.empty())
-                    pairs.push_back(std::move(p));
-            } else if (!back_.empty()) {
-                journal::Pair p;   // out of the Recycle Bin: "...\$Rxxx" -> where it was
-                p.from = src;
-                p.to   = path_of(made);
-                if (!p.to.empty() && back_.count(upper(p.to)))
-                    pairs.push_back(std::move(p));
-            }
-        }
-        return go();
-    }
-
-    Job&                                    j_;
-    LONG                                    refs_ = 1;
-    std::unordered_map<std::wstring, size_t> top_;
-    std::unordered_map<std::wstring, size_t> back_;
-};
-
-IShellItem* item_of(const std::wstring& path)
-{
-    IShellItem* item = nullptr;
-    ::SHCreateItemFromParsingName(long_path(path).c_str(), nullptr, IID_PPV_ARGS(&item));
-    if (!item)
-        ::SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&item));
-    return item;
-}
-
-// The leaves through the engine. False when it failed or was cancelled.
-bool perform(Job& j, Kind kind, const std::vector<Leaf>& leaves, DWORD flags, std::vector<journal::Pair>& pairs)
-{
-    IFileOperation* op = nullptr;
-    if (FAILED(::CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&op))) || !op) {
-        j.error = L"The Windows file engine could not be started";
-        return false;
-    }
-    op->SetOperationFlags(flags);
-    if (j.owner)
-        op->SetOwnerWindow(j.owner);
-    hold_folders(j);   // (Windows' engine moves and removes folders as it comes to them)
-    Sink  sink(j, leaves);
-    DWORD cookie = 0;
-    op->Advise(&sink, &cookie);
-
-    std::unordered_map<std::wstring, IShellItem*> folders;
-    auto folder = [&](const std::wstring& dir) -> IShellItem* {
-        const std::wstring k  = upper(dir);
-        const auto         it = folders.find(k);
-        if (it != folders.end())
-            return it->second;
-        if (os::attrs(long_path(dir)) == INVALID_FILE_ATTRIBUTES)
-            make_folders(dir);   // a folder an undo goes back into
-        IShellItem* f = item_of(dir);
-        folders[k]    = f;
-        return f;
-    };
-
-    // `refused`: found, but not taken by the engine -- where it goes could not
-    // be made or opened, or the engine would not queue it. They were passed
-    // over without a count: with other items queued the job ended "Done".
-    int queued = 0, missing = 0, refused = 0;
-    std::vector<std::wstring> from_bin;   // Restore: where each item is in the Recycle Bin ("...\$Rxxx")
-    for (const Leaf& l : leaves) {
-        if (l.skip)
-            continue;
-        IShellItem* item = nullptr;
-        if (!l.pidl.empty())
-            ::SHCreateItemFromIDList((PCIDLIST_ABSOLUTE)l.pidl.data(), IID_PPV_ARGS(&item));
-        else
-            item = item_of(l.src);
-        if (!item) {
-            ++missing;   // gone since it was selected, cut or copied: said at the end
-            j.gone.push_back(l.pidl.empty() ? l.src : join(l.dest_dir, l.name));
-            continue;
-        }
-        if (kind == Kind::Restore && !l.pidl.empty()) {
-            const std::wstring in_bin = path_of(item);
-            if (!in_bin.empty())
-                from_bin.push_back(in_bin);
-        }
-        HRESULT     hr   = E_FAIL;
-        const wchar_t* name = l.name.empty() ? nullptr : l.name.c_str();
-        switch (kind) {
-        case Kind::Copy:
-            if (IShellItem* to = folder(l.dest_dir))
-                hr = op->CopyItem(item, to, name, nullptr);
-            break;
-        case Kind::Move:
-        case Kind::Restore:
-            if (IShellItem* to = folder(l.dest_dir))
-                hr = op->MoveItem(item, to, name, nullptr);
-            break;
-        default:
-            hr = op->DeleteItem(item, nullptr);
-            break;
-        }
-        if (SUCCEEDED(hr))
-            ++queued;
-        else
-            ++refused;
-        item->Release();
-    }
-    bool ok = false;
-    if (queued > 0) {
-        const HRESULT hr = op->PerformOperations();
-        BOOL aborted = FALSE;
-        op->GetAnyOperationsAborted(&aborted);
-        ok = SUCCEEDED(hr) && !aborted && sink.first_error == S_OK;
-        if (j.cancel || hr == kCancel)
-            j.cancelled = true;
-        else if (sink.first_error != S_OK)
-            j.error = error_text(sink.first_error);
-        else if (FAILED(hr))
-            j.error = error_text(hr);
-        else if (aborted)
-            j.cancelled = true;
-        // The rest was done, and the job says what was not: it ended "Done"
-        // with fewer items than it was given, without a word.
-        if (ok && (missing > 0 || refused > 0)) {
-            std::wstring said = missing > 0 ? gone_text((size_t)missing) : std::wstring();
-            if (refused > 0)
-                said += (said.empty() ? L"" : L"; ") +
-                        (refused == 1 ? std::wstring(L"1 item could not be started")
-                                      : std::to_wstring(refused) + L" items could not be started");
-            ok      = false;
-            j.error = said + L"; the rest was done";
-        }
-        // Out of the bin: the engine moves the item and leaves its record
-        // ("$Ixxx") behind, which the bin no longer lists (src/bin.h).
-        if (!from_bin.empty())
-            bin::drop_orphans(from_bin);
-    } else
-        // (Found, and none taken: for a copy, a move or a restore it is the
-        // folder they go into that could not be made or opened.)
-        j.error = refused > 0 && missing == 0 && (kind == Kind::Copy || kind == Kind::Move || kind == Kind::Restore)
-                      ? L"The folder it goes into could not be opened"
-                      : L"Nothing could be found to work on";
-    op->Unadvise(cookie);
-    for (auto& f : folders)
-        if (f.second)
-            f.second->Release();
-    op->Release();
-    pairs = std::move(sink.pairs);
-    return ok;
-}
-
 // A copy or move by Filo's own engine (src/fastops.h), its clashes settled:
 // what it could not do goes to Windows' engine at the end (`flags`, as for
 // perform()), then the copies are checked and a move's originals taken away.
 // `pairs` gets each unit that went: its folder's or file's own pair (the
 // files Windows' engine did inside a folder are covered by it).
-bool run_fast(Job& j, Kind kind, fastops::Transfer& t, DWORD flags, std::vector<journal::Pair>& pairs)
+bool run_fast(Job& j, Kind kind, fastops::Transfer& t, uint32_t flags, std::vector<journal::Pair>& pairs)
 {
     j.phase                        = 1;
     const fastops::Outcome o       = t.run();
@@ -1244,7 +855,7 @@ bool run_fast(Job& j, Kind kind, fastops::Transfer& t, DWORD flags, std::vector<
                 tops.insert(upper(l.src));
             (l.exists ? asked : plain).push_back(std::move(x));
         }
-        auto shell = [&](const std::vector<Leaf>& ls, DWORD f) {
+        auto shell = [&](const std::vector<Leaf>& ls, uint32_t f) {
             std::vector<journal::Pair> got;
             const bool                 r = perform(j, kind, ls, f, got);
             for (journal::Pair& p : got)
@@ -1255,9 +866,9 @@ bool run_fast(Job& j, Kind kind, fastops::Transfer& t, DWORD flags, std::vector<
         // Every clash was settled: what is in the way is to be replaced. A
         // file that turned up meanwhile where one was going is not: kept beside it.
         if (!plain.empty())
-            ok = shell(plain, flags | FOF_NOCONFIRMATION) && ok;
+            ok = shell(plain, flags | sys::kOpNoConfirm) && ok;
         if (!asked.empty() && !j.cancel)
-            ok = shell(asked, (flags & ~(DWORD)FOF_NOCONFIRMATION) | FOF_RENAMEONCOLLISION) && ok;
+            ok = shell(asked, (flags & ~(uint32_t)sys::kOpNoConfirm) | sys::kOpKeepBoth) && ok;
     }
     std::vector<std::wstring> bad, kept;
     t.finish(bad, kept);
@@ -1276,12 +887,12 @@ bool run_fast(Job& j, Kind kind, fastops::Transfer& t, DWORD flags, std::vector<
         const auto                 undid  = j.undid;
         const auto                 gone   = j.gone;
         std::vector<journal::Pair> ignore;
-        perform(j, Kind::Delete, del, (DWORD)FOF_NOCONFIRMATION | (j.own_progress ? (DWORD)FOF_SILENT : 0), ignore);
+        perform(j, Kind::Delete, del, (uint32_t)sys::kOpNoConfirm | (j.own_progress ? (uint32_t)sys::kOpSilent : 0), ignore);
         j.error = error;   // (said below, as one)
         j.undid = undid;   // (not this job's own items: an undo's list stays its own)
         j.gone  = gone;
         for (const std::wstring& k : kept)
-            if (os::attrs(long_path(k)) != INVALID_FILE_ATTRIBUTES)
+            if (os::attrs(long_path(k)) != os::kAttrNone)
                 ++stayed;
         t.sweep_originals();
     }
@@ -1304,7 +915,7 @@ bool run_fast(Job& j, Kind kind, fastops::Transfer& t, DWORD flags, std::vector<
         j.error = j.error.empty() ? s : j.error + L"; " + s;
     };
     if (o.fatal)
-        say(error_text((HRESULT)o.fatal) + L": stopped there, the rest was not done");
+        say(error_text((long)o.fatal) + L": stopped there, the rest was not done");
     if (o.theirs)
         say((o.theirs == 1 ? std::wstring(L"1 file") : std::to_wstring(o.theirs) + L" files") +
             L" put where the copies go after the copy was cut off " + (o.theirs == 1 ? L"was" : L"were") + L" kept, and not copied over");
@@ -1328,7 +939,7 @@ bool run_fast(Job& j, Kind kind, fastops::Transfer& t, DWORD flags, std::vector<
 }
 
 // The leaves (clashes settled) by Filo's own engine.
-bool own_transfer(Job& j, Kind kind, const std::vector<Leaf>& leaves, DWORD flags, std::vector<journal::Pair>& pairs)
+bool own_transfer(Job& j, Kind kind, const std::vector<Leaf>& leaves, uint32_t flags, std::vector<journal::Pair>& pairs)
 {
     std::vector<fastops::Unit> units;
     for (const Leaf& l : leaves)
@@ -1506,7 +1117,7 @@ void scan_one(Job& j, const std::wstring& src, const Seen* known, const std::wst
     l.src      = src;
     l.dest_dir = dest_dir;
     l.name     = name;
-    l.dir      = (s.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    l.dir      = (s.attrs & os::kAttrDir) != 0;
     l.known    = true;
     l.size     = l.dir ? 0 : s.size;
     l.time     = s.time;
@@ -1530,8 +1141,8 @@ void scan_one(Job& j, const std::wstring& src, const Seen* known, const std::wst
         leaves.push_back(std::move(l));
         return;
     }
-    const bool dst_dir = (d.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    if (l.dir && dst_dir && !(s.attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+    const bool dst_dir = (d.attrs & os::kAttrDir) != 0;
+    if (l.dir && dst_dir && !(s.attrs & os::kAttrLink)) {
         // (Merged, not claimed: another folder of that name merges too, and
         // their items of one name clash with each other below.)
         merged.push_back(src);
@@ -1576,7 +1187,7 @@ void scan(Job& j, const std::wstring& src, const Seen* known, const std::wstring
 
 // Copy or move: clashes settled (Filo's own way), the bytes counted (own
 // progress), then the engine. `pairs` gets what went where.
-DWORD remove_disk_dir(const std::wstring& dir);
+uint32_t remove_disk_dir(const std::wstring& dir);
 
 bool transfer(const std::shared_ptr<Job>& jp, Kind kind, std::vector<Leaf> leaves, std::vector<journal::Pair>& pairs)
 {
@@ -1675,7 +1286,7 @@ bool transfer(const std::shared_ptr<Job>& jp, Kind kind, std::vector<Leaf> leave
                 os::Info a;
                 if (!attrs(l.src, a))
                     continue;
-                dir  = (a.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                dir  = (a.attrs & os::kAttrDir) != 0;
                 size = size_of(a);
             }
             uint64_t kept = 0;
@@ -1707,13 +1318,13 @@ bool transfer(const std::shared_ptr<Job>& jp, Kind kind, std::vector<Leaf> leave
         return false;
     }
 
-    DWORD flags = FOF_ALLOWUNDO | FOFX_ADDUNDORECORD | FOF_NOCONFIRMMKDIR | FOFX_PRESERVEFILEEXTENSIONS;
+    uint32_t flags = sys::kOpAllowUndo | sys::kOpUndoRecord | sys::kOpMakeFolders | sys::kOpKeepExtensions;
     if (j.own_progress)
-        flags |= FOF_SILENT;
+        flags |= sys::kOpSilent;
     if (j.own_conflicts && !in_place)
-        flags |= FOF_NOCONFIRMATION;   // every clash was settled: what is left to clash is to be replaced
+        flags |= sys::kOpNoConfirm;   // every clash was settled: what is left to clash is to be replaced
     if (in_place)
-        flags |= FOF_RENAMEONCOLLISION;
+        flags |= sys::kOpKeepBoth;
     j.phase = 3;
     bool any = false;
     for (const Leaf& l : leaves)
@@ -1776,7 +1387,7 @@ bool any_stat(const std::wstring& path, Seen& s)
         mtp::Info i;
         if (!mtp::stat(path, i))
             return false;
-        s.attrs = i.dir ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+        s.attrs = i.dir ? os::kAttrDir : os::kAttrNormal;
         s.size  = i.dir ? 0 : i.size;
         s.time  = i.mtime;
         return true;
@@ -1913,7 +1524,7 @@ void scan_any_one(Job& j, const std::wstring& src, const Seen* known, const std:
     l.src      = src;
     l.dest_dir = dest_dir;
     l.name     = name;
-    l.dir      = (s.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    l.dir      = (s.attrs & os::kAttrDir) != 0;
     l.known    = true;
     l.size     = l.dir ? 0 : s.size;
     l.time     = s.time;
@@ -1939,8 +1550,8 @@ void scan_any_one(Job& j, const std::wstring& src, const Seen* known, const std:
         leaves.push_back(std::move(l));
         return;
     }
-    const bool dst_dir = (d.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    if (l.dir && dst_dir && !(s.attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+    const bool dst_dir = (d.attrs & os::kAttrDir) != 0;
+    if (l.dir && dst_dir && !(s.attrs & os::kAttrLink)) {
         // A move within one device is the device's own: a clashing folder is
         // merged by moving what is in it, one by one, as anywhere else.
         merged.push_back(src);
@@ -2121,12 +1732,12 @@ bool gone_error(const std::wstring& error)
 // keeps its flags -- a folder's read-only or system flag is what shows its own
 // icon (Downloads, Music, desktop.ini). 0 when removed, else the error
 // (ERROR_DIR_NOT_EMPTY while anything is in it).
-DWORD remove_disk_dir(const std::wstring& dir)
+uint32_t remove_disk_dir(const std::wstring& dir)
 {
     if (fastops::remove_item(dir))
         return 0;
-    const DWORD err = os::last_error();
-    return err ? err : ERROR_ACCESS_DENIED;
+    const uint32_t err = os::last_error();
+    return err ? err : os::err::access_denied;
 }
 
 // A device's folder holds nothing now -- asked of the device itself, not of
@@ -2152,8 +1763,8 @@ void remove_moved_folder(const std::wstring& dir, bool from_dev, Left& left)
             ++left.stuck;
         return;
     }
-    if (const DWORD err = remove_disk_dir(dir))   // (fails while anything is in it)
-        ++(err == ERROR_DIR_NOT_EMPTY ? left.kept : left.stuck);
+    if (const uint32_t err = remove_disk_dir(dir))   // (fails while anything is in it)
+        ++(err == os::err::not_empty ? left.kept : left.stuck);
 }
 
 // A part file beside where a device's file goes: "~name.filo-part", or a
@@ -2180,8 +1791,8 @@ bool put_leaf(Job& j, const Leaf& l, bool move, mtp::Control& c, std::wstring& m
     // whole other disk, or above it (a loop that never ends). A device keeps
     // no links, so it is left out, and said.
     if (l.dir && !from_dev) {
-        const DWORD a = os::attrs(long_path(l.src));
-        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        const uint32_t a = os::attrs(long_path(l.src));
+        if (a != os::kAttrNone && (a & os::kAttrLink)) {
             ++left.links;
             return true;
         }
@@ -2224,8 +1835,8 @@ bool put_leaf(Job& j, const Leaf& l, bool move, mtp::Control& c, std::wstring& m
                 return false;
         } else {
             target = join(l.dest_dir, name);
-            if (!os::make_dir(long_path(target)) && os::last_error() != ERROR_ALREADY_EXISTS) {
-                error = error_text(HRESULT_FROM_WIN32(os::last_error()));
+            if (!os::make_dir(long_path(target)) && os::last_error() != os::err::exists) {
+                error = error_text(sys::hr_of(os::last_error()));
                 return false;
             }
         }
@@ -2242,9 +1853,9 @@ bool put_leaf(Job& j, const Leaf& l, bool move, mtp::Control& c, std::wstring& m
             Leaf sub;
             sub.src      = join(l.src, e.first);
             sub.dest_dir = target;
-            sub.dir      = (e.second.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            sub.dir      = (e.second.attrs & os::kAttrDir) != 0;
             sub.size     = e.second.size;
-            if (sub.dir && (e.second.attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            if (sub.dir && (e.second.attrs & os::kAttrLink)) {
                 ++left.links;   // (see above; known from the listing, not asked again)
                 continue;
             }
@@ -2299,26 +1910,26 @@ bool put_leaf(Job& j, const Leaf& l, bool move, mtp::Control& c, std::wstring& m
             // TARGET -- a symbolic link in the way had what it points to lose
             // its read-only flag and its pin for good, and a failed replace
             // then wrote the link's flags onto that target.)
-            const DWORD was = os::attrs(long_path(target));
-            const DWORD kept_flags = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM |
-                                     FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED | FILE_ATTRIBUTE_TEMPORARY |
-                                     FILE_ATTRIBUTE_OFFLINE | 0x00080000 /* PINNED */ | 0x00100000 /* UNPINNED */;
-            if (was != INVALID_FILE_ATTRIBUTES && !(was & FILE_ATTRIBUTE_DIRECTORY))
-                fastops::set_item_attrs(target, FILE_ATTRIBUTE_NORMAL);
+            const uint32_t was = os::attrs(long_path(target));
+            const uint32_t kept_flags = os::kAttrReadOnly | os::kAttrHidden | os::kAttrSystem |
+                                     os::kAttrArchive | os::kAttrNotIndexed | os::kAttrTemporary |
+                                     os::kAttrOffline | 0x00080000 /* PINNED */ | 0x00100000 /* UNPINNED */;
+            if (was != os::kAttrNone && !(was & os::kAttrDir))
+                fastops::set_item_attrs(target, os::kAttrNormal);
             ok = os::replace_file(long_path(part), long_path(target));
             if (!ok) {
-                error = error_text(HRESULT_FROM_WIN32(os::last_error()));
+                error = error_text(sys::hr_of(os::last_error()));
                 os::remove_file(long_path(part));
-                if (was != INVALID_FILE_ATTRIBUTES && !(was & FILE_ATTRIBUTE_DIRECTORY) && (was & kept_flags))
+                if (was != os::kAttrNone && !(was & os::kAttrDir) && (was & kept_flags))
                     fastops::set_item_attrs(target, was & kept_flags);
             } else {
                 // No longer hidden -- that flag (the part file's) alone: given
                 // ARCHIVE alone, the new file lost what else it had there (the
                 // pin a OneDrive folder kept on this device gives a new file,
                 // a folder's not-indexed flag).
-                const DWORD now = os::attrs(long_path(target));
-                if (now != INVALID_FILE_ATTRIBUTES && (now & FILE_ATTRIBUTE_HIDDEN))
-                    fastops::set_item_attrs(target, now & kept_flags & ~(DWORD)FILE_ATTRIBUTE_HIDDEN);   // (none: NORMAL)
+                const uint32_t now = os::attrs(long_path(target));
+                if (now != os::kAttrNone && (now & os::kAttrHidden))
+                    fastops::set_item_attrs(target, now & kept_flags & ~(uint32_t)os::kAttrHidden);   // (none: NORMAL)
             }
         }
         if (ok)
@@ -2327,9 +1938,9 @@ bool put_leaf(Job& j, const Leaf& l, bool move, mtp::Control& c, std::wstring& m
         ok = mtp::upload(l.src, l.dest_dir, name, c, made, error);
         // The disk's file gone since it was picked: counted as a device's
         // would be (it stopped the whole job).
-        if (!ok && !j.cancel && os::attrs(long_path(l.src)) == INVALID_FILE_ATTRIBUTES) {
-            const DWORD e = os::last_error();
-            if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND)
+        if (!ok && !j.cancel && os::attrs(long_path(l.src)) == os::kAttrNone) {
+            const uint32_t e = os::last_error();
+            if (e == os::err::not_found || e == os::err::path_not_found)
                 error = kGoneFromDisk;
         }
     }
@@ -2339,8 +1950,8 @@ bool put_leaf(Job& j, const Leaf& l, bool move, mtp::Control& c, std::wstring& m
             std::wstring e2;
             gone = mtp::remove(l.src, e2) || e2 == L"Not found on the device";
         } else
-            gone = delete_disk_file(l.src) || os::last_error() == ERROR_FILE_NOT_FOUND ||
-                   os::last_error() == ERROR_PATH_NOT_FOUND;
+            gone = delete_disk_file(l.src) || os::last_error() == os::err::not_found ||
+                   os::last_error() == os::err::path_not_found;
         if (!gone)
             ++left.stuck;   // across, and still where it was: said at the end
     }
@@ -2642,26 +2253,6 @@ void finish(const std::shared_ptr<Job>& jp);
 
 // ---- dates and attributes (Props) -----------------------------------------------------
 
-// What SetFileAttributesW takes; the rest (compressed, encrypted, pinned...)
-// is changed each its own way.
-const uint32_t kBasicAttrs = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE |
-                             FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
-const uint32_t kPinned   = 0x00080000;   // FILE_ATTRIBUTE_PINNED
-const uint32_t kUnpinned = 0x00100000;   // FILE_ATTRIBUTE_UNPINNED
-// What SetFileAttributesW also sets, and so clears when it is left out: kept as
-// the item has them whenever the basic ones are written. (Hidden ticked on a
-// OneDrive file took its "Always keep on this device" off, and a pin set in
-// the same Apply was cleared again by the attributes written after it.)
-const uint32_t kKeptAttrs = kPinned | kUnpinned | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_TEMPORARY;
-
-FILETIME ft(uint64_t v)
-{
-    FILETIME f;
-    f.dwLowDateTime  = (DWORD)v;
-    f.dwHighDateTime = (DWORD)(v >> 32);
-    return f;
-}
-
 journal::Meta read_meta(const std::wstring& path)
 {
     journal::Meta             m;
@@ -2674,145 +2265,6 @@ journal::Meta read_meta(const std::wstring& path)
     m.accessed = (uint64_t)a.atime;
     m.attrs    = a.attrs;
     return m;
-}
-
-// CfSetPinState (cldapi.dll, Windows 10 1709 and later), looked up once.
-using PinFn = HRESULT(WINAPI*)(HANDLE, int, int, LPOVERLAPPED);
-PinFn pin_fn()
-{
-    static PinFn fn = [] {
-        HMODULE m = ::LoadLibraryExW(L"cldapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        return m ? (PinFn)(void*)::GetProcAddress(m, "CfSetPinState") : (PinFn) nullptr;
-    }();
-    return fn;
-}
-
-// `path` is a link -- a symbolic link or a junction, a name standing for
-// another item -- not merely a reparse point: a OneDrive placeholder is one
-// too, and it is the file itself.
-bool is_name_link(const std::wstring& path)
-{
-    const HANDLE h = ::CreateFileW(long_path(path).c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                   nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        return false;
-    FILE_ATTRIBUTE_TAG_INFO t{};
-    const bool link = ::GetFileInformationByHandleEx(h, FileAttributeTagInfo, &t, sizeof t) &&
-                      (t.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(t.ReparseTag);
-    ::CloseHandle(h);
-    return link;
-}
-
-// One item to `want`: the dates given, the basic attributes, compression,
-// encryption and the cloud pin. `set_*` say which dates; `exact`: every one,
-// and attributes exactly as `want.attrs` (an undo). False with `why` on a failure.
-bool apply_meta(const std::wstring& path, const journal::Meta& want, bool set_c, bool set_m, bool set_a,
-                uint32_t on, uint32_t off, int compress, int encrypt, int pin, std::wstring& why)
-{
-    const std::wstring lp  = long_path(path);
-    DWORD              cur = os::attrs(lp);
-    if (cur == INVALID_FILE_ATTRIBUTES) {
-        why = error_text(HRESULT_FROM_WIN32(os::last_error()));
-        return false;
-    }
-    const bool ro  = (cur & FILE_ATTRIBUTE_READONLY) != 0;
-    bool       ok  = true;
-
-    // Encryption and compression need the item writable for a moment.
-    const bool enc_now  = (cur & FILE_ATTRIBUTE_ENCRYPTED) != 0;
-    const bool comp_now = (cur & FILE_ATTRIBUTE_COMPRESSED) != 0;
-    const bool do_enc   = encrypt >= 0 && (encrypt == 1) != enc_now;
-    const bool do_comp  = compress >= 0 && (compress == 1) != comp_now && !(encrypt == 1);
-    // A link is the link here, as for every other attribute: the editor shows
-    // its own, and the undo reads its own. Compression went through a handle
-    // on what it points to, and encryption by its path: the TARGET was
-    // compressed or encrypted, the link read as unchanged, and an undo left
-    // the target so. Compression now goes through the link's own handle;
-    // encryption, which Windows does only by path, is refused for a link.
-    const bool link = (cur & FILE_ATTRIBUTE_REPARSE_POINT) && (do_enc || do_comp) && is_name_link(path);
-    if ((do_enc || do_comp) && ro) {
-        // (Nothing left but read-only: "normal", since 0 would change nothing.)
-        // (Through the item's own handle, as every attribute written here: a
-        // link is the link -- read by GetFileAttributesW as itself, it was
-        // written by path, the way that reached a link's target in fastops.)
-        const DWORD writable = cur & ~FILE_ATTRIBUTE_READONLY & (kBasicAttrs | kKeptAttrs);
-        fastops::set_item_attrs(path, writable);
-    }
-    if (do_enc && link) {
-        why = encrypt == 1 ? L"Not encrypted: it is a link, and encrypting it would encrypt what it points to"
-                           : L"Not decrypted: it is a link, and decrypting it would decrypt what it points to";
-        ok  = false;
-    } else if (do_enc) {
-        if (!(encrypt == 1 ? ::EncryptFileW(lp.c_str()) : ::DecryptFileW(lp.c_str(), 0))) {
-            why = (encrypt == 1 ? L"Could not encrypt: " : L"Could not decrypt: ") +
-                  error_text(HRESULT_FROM_WIN32(os::last_error()));
-            ok  = false;
-        }
-    }
-    if (do_comp) {
-        const HANDLE h = ::CreateFileW(lp.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                       nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | (link ? FILE_FLAG_OPEN_REPARSE_POINT : 0u),
-                                       nullptr);
-        USHORT format = compress == 1 ? COMPRESSION_FORMAT_DEFAULT : COMPRESSION_FORMAT_NONE;
-        DWORD  got    = 0;
-        if (h == INVALID_HANDLE_VALUE ||
-            !::DeviceIoControl(h, FSCTL_SET_COMPRESSION, &format, sizeof format, nullptr, 0, &got, nullptr)) {
-            why = (compress == 1 ? L"Could not compress: " : L"Could not uncompress: ") +
-                  error_text(HRESULT_FROM_WIN32(os::last_error()));
-            ok  = false;
-        }
-        if (h != INVALID_HANDLE_VALUE)
-            ::CloseHandle(h);
-    }
-
-    // The dates and the cloud pin, through one handle that only writes attributes.
-    if (set_c || set_m || set_a || pin >= 0) {
-        const HANDLE h = ::CreateFileW(lp.c_str(), FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
-                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                                       FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-        if (h == INVALID_HANDLE_VALUE) {
-            why = error_text(HRESULT_FROM_WIN32(os::last_error()));
-            ok  = false;
-        } else {
-            if (set_c || set_m || set_a) {
-                const FILETIME c = ft(want.created), m = ft(want.modified), a = ft(want.accessed);
-                if (!::SetFileTime(h, set_c ? &c : nullptr, set_a ? &a : nullptr, set_m ? &m : nullptr)) {
-                    why = L"Could not set the dates: " + error_text(HRESULT_FROM_WIN32(os::last_error()));
-                    ok  = false;
-                }
-            }
-            if (pin >= 0) {
-                // 0 unspecified, 1 pinned, 2 unpinned: CF_PIN_STATE's numbers.
-                // Each item by itself, a folder too (no CF_SET_PIN_FLAG_RECURSE):
-                // what is inside is set only with "Also apply to everything
-                // inside", item by item (expand()), each journaled with its own
-                // state. Recursive, a folder's pin changed all it held unasked,
-                // undo gave them all the folder's old state, and with the box
-                // every subfolder did its whole tree again.
-                const PinFn f = pin_fn();
-                if (!f || FAILED(f(h, pin, 0, nullptr))) {
-                    why = L"Could not change whether it is kept on this device";
-                    ok  = false;
-                }
-            }
-            ::CloseHandle(h);
-        }
-    }
-
-    // The basic attributes last (read-only goes back on only now).
-    cur = os::attrs(lp);
-    if (cur != INVALID_FILE_ATTRIBUTES) {
-        uint32_t basic = (cur & kBasicAttrs);
-        if (ro)
-            basic |= FILE_ATTRIBUTE_READONLY;   // as it was, unless told otherwise below
-        basic = (basic & ~off) | on;
-        const uint32_t all = basic | (cur & kKeptAttrs);   // (read just above: a pin set here is in it)
-        if (basic != (cur & kBasicAttrs) && !fastops::set_item_attrs(path, all)) {
-            why = L"Could not set the attributes: " + error_text(HRESULT_FROM_WIN32(os::last_error()));
-            ok  = false;
-        }
-    }
-    return ok;
 }
 
 // The items, and with `deep` everything inside the folders among them (links
@@ -2831,8 +2283,8 @@ void expand(const std::wstring& path, bool deep, std::vector<std::wstring>& out,
     out.push_back(path);
     if (!deep || cancel)
         return;
-    const DWORD a = os::attrs(long_path(path));
-    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT))
+    const uint32_t a = os::attrs(long_path(path));
+    if (a == os::kAttrNone || !(a & os::kAttrDir) || (a & os::kAttrLink))
         return;
     std::vector<std::wstring>                  todo{ path };   // folders to list, the next one last
     std::vector<std::pair<std::wstring, Seen>> inside;
@@ -2850,8 +2302,8 @@ void expand(const std::wstring& path, bool deep, std::vector<std::wstring>& out,
         subs.clear();
         for (auto& e : inside) {
             std::wstring p = join(dir, e.first);
-            const DWORD  ea = e.second.attrs;
-            if ((ea & FILE_ATTRIBUTE_DIRECTORY) && !(ea & FILE_ATTRIBUTE_REPARSE_POINT))
+            const uint32_t  ea = e.second.attrs;
+            if ((ea & os::kAttrDir) && !(ea & os::kAttrLink))
                 subs.push_back(p);
             out.push_back(std::move(p));
         }
@@ -2900,8 +2352,8 @@ bool run_props(Job& j, std::vector<journal::Pair>& pairs)
             const journal::Meta& m = exact[i];
             const uint32_t       b = m.attrs & kBasicAttrs;
             const int pin = (m.attrs & kPinned) ? 1 : (m.attrs & kUnpinned) ? 2 : ((p.before.attrs & (kPinned | kUnpinned)) ? 0 : -1);
-            ok = apply_meta(paths[i], m, true, true, true, b, kBasicAttrs & ~b, (m.attrs & FILE_ATTRIBUTE_COMPRESSED) ? 1 : 0,
-                            (m.attrs & FILE_ATTRIBUTE_ENCRYPTED) ? 1 : 0, pin, why);
+            ok = apply_meta(paths[i], m, true, true, true, b, kBasicAttrs & ~b, (m.attrs & os::kAttrCompressed) ? 1 : 0,
+                            (m.attrs & os::kAttrEncrypted) ? 1 : 0, pin, why);
         } else {
             const PropsChange& c = r.props;
             journal::Meta      want;
@@ -2962,7 +2414,7 @@ zip::Control control_of(Job& j)
 void run(std::shared_ptr<Job> jp)
 {
     Job&          j  = *jp;
-    const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const bool    co = sys::thread_begin();
     const Request& r = j.req;
     std::vector<journal::Pair> pairs;
     bool ok = false;
@@ -2990,8 +2442,8 @@ void run(std::shared_ptr<Job> jp)
                 j.error = L"What the cut-off copy had done could not be read";
             else
                 ok = run_fast(j, r.kind, *t,
-                              FOF_ALLOWUNDO | FOFX_ADDUNDORECORD | FOF_NOCONFIRMMKDIR | FOFX_PRESERVEFILEEXTENSIONS | FOF_SILENT |
-                                  FOF_NOCONFIRMATION,
+                              sys::kOpAllowUndo | sys::kOpUndoRecord | sys::kOpMakeFolders | sys::kOpKeepExtensions | sys::kOpSilent |
+                                  sys::kOpNoConfirm,
                               pairs);
             j.step.what = r.kind == Kind::Copy ? journal::What::Copy : journal::What::Move;
             break;
@@ -3069,7 +2521,7 @@ void run(std::shared_ptr<Job> jp)
                 for (const std::wstring& p : paths)
                     if (!stays.count(upper(p)))
                         j.undid.push_back(p);   // (as the engine's sink says of its own)
-                    else if (os::attrs(long_path(p)) == INVALID_FILE_ATTRIBUTES) {
+                    else if (os::attrs(long_path(p)) == os::kAttrNone) {
                         j.gone.push_back(p);    // (as perform() keeps its own missing ones)
                         ++lost;
                     } else {
@@ -3089,11 +2541,11 @@ void run(std::shared_ptr<Job> jp)
             } else
                 leaves = std::move(rest);
         }
-        DWORD flags = r.kind == Kind::Restore ? (FOF_NOCONFIRMMKDIR | FOF_ALLOWUNDO)
-                    : r.kind == Kind::Recycle ? (FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOFX_ADDUNDORECORD | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING)
-                                              : (DWORD)FOF_NOCONFIRMATION;
+        uint32_t flags = r.kind == Kind::Restore ? (sys::kOpMakeFolders | sys::kOpAllowUndo)
+                    : r.kind == Kind::Recycle ? (sys::kOpNoConfirm | sys::kOpAllowUndo | sys::kOpUndoRecord | sys::kOpRecycle | sys::kOpWarnForGood)
+                                              : (uint32_t)sys::kOpNoConfirm;
         if (j.own_progress)
-            flags |= FOF_SILENT;
+            flags |= sys::kOpSilent;
         j.phase = 3;
         ok = perform(j, r.kind, leaves, flags, pairs);
         j.step.what = journal::What::Recycle;
@@ -3180,9 +2632,9 @@ void run(std::shared_ptr<Job> jp)
         // Written into straight, the user's files of the same names were
         // replaced unasked, and the step named the whole folder: the next
         // Ctrl+Z sent it, with everything the user had put in it, to the bin.
-        const DWORD dest_attrs = os::attrs(long_path(r.dest));
-        const bool  staged     = r.staged || dest_attrs != INVALID_FILE_ATTRIBUTES;
-        if (dest_attrs != INVALID_FILE_ATTRIBUTES && !(dest_attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        const uint32_t dest_attrs = os::attrs(long_path(r.dest));
+        const bool  staged     = r.staged || dest_attrs != os::kAttrNone;
+        if (dest_attrs != os::kAttrNone && !(dest_attrs & os::kAttrDir)) {
             // A file of that name where the folder goes: said so (the hidden
             // folder could not be made "in" it, and that was all it said).
             ok    = false;
@@ -3206,32 +2658,32 @@ void run(std::shared_ptr<Job> jp)
             // the destination with the new ones.
             std::wstring stage;
             bool         have = false;
-            DWORD        why  = 0;
+            uint32_t        why  = 0;
             for (int n = 0; n < 100 && !have; ++n) {
                 stage = join(r.dest, kStagePrefix + std::to_wstring(os::pid()) + L"-" + std::to_wstring(j.id) +
                                          (n ? L"-" + std::to_wstring(n) : std::wstring()));
-                if (os::attrs(long_path(stage)) != INVALID_FILE_ATTRIBUTES)
+                if (os::attrs(long_path(stage)) != os::kAttrNone)
                     continue;
                 pending(stage, true);   // listed before it exists: a kill from here on is cleaned up at the next start
                 have = os::make_dir(long_path(stage));
                 if (!have) {
                     why = os::last_error();
                     pending(stage, false);
-                    if (why != ERROR_ALREADY_EXISTS)
+                    if (why != os::err::exists)
                         break;   // no folder can be made there: said below
                 }
             }
             std::vector<std::wstring> extracted;   // (into the hidden folder; not `staged`, the bool above)
             if (!have) {
                 ok    = false;
-                error = L"Could not make a folder to extract into: " + error_text(HRESULT_FROM_WIN32(why ? why : ERROR_ALREADY_EXISTS));
+                error = L"Could not make a folder to extract into: " + error_text(sys::hr_of(why ? why : os::err::exists));
             } else {
                 // Hidden added to what it has. Given HIDDEN alone, a folder
                 // made in a OneDrive folder kept on this device lost the pin it
                 // took from there -- and the files extracted into it, moved
                 // in from it, came out not kept on this device.
-                const DWORD stage_attrs = os::attrs(long_path(stage));
-                fastops::set_item_attrs(stage, (stage_attrs == INVALID_FILE_ATTRIBUTES ? 0u : stage_attrs) | FILE_ATTRIBUTE_HIDDEN);
+                const uint32_t stage_attrs = os::attrs(long_path(stage));
+                fastops::set_item_attrs(stage, (stage_attrs == os::kAttrNone ? 0u : stage_attrs) | os::kAttrHidden);
                 ok = zip::extract(r.zip, stage, r.strip_top, c, extracted, error, &skipped);
                 // Said by where they would have gone, not by the hidden folder
                 // they were extracted into first.
@@ -3260,7 +2712,7 @@ void run(std::shared_ptr<Job> jp)
             }
             if (have) {
                 remove_tree(stage);
-                if (os::attrs(long_path(stage)) == INVALID_FILE_ATTRIBUTES)
+                if (os::attrs(long_path(stage)) == os::kAttrNone)
                     pending(stage, false);   // still there (a file held open): the next start tries again
             }
         }
@@ -3300,7 +2752,7 @@ void run(std::shared_ptr<Job> jp)
     if (r.kind == Kind::Move && hold.active())
         for (const journal::Pair& p : pairs)
             if (!p.from.empty() && !p.to.empty() &&
-                os::attrs(long_path(p.from)) == INVALID_FILE_ATTRIBUTES)
+                os::attrs(long_path(p.from)) == os::kAttrNone)
                 hold.moved(p.from, p.to);
     hold.release();
 
@@ -3325,8 +2777,7 @@ void run(std::shared_ptr<Job> jp)
                     j.made.push_back(p.to);
     }
     j.ok = ok;
-    if (SUCCEEDED(co))
-        ::CoUninitialize();
+    sys::thread_end(co);
     j.thread_done = true;
     dil::post([jp] { finish(jp); });
 }
@@ -3970,11 +3421,7 @@ void submit(Request r)
     if (!r.resume.empty())
         j->own_progress = j->own_conflicts = j->fast_copy = true;
     // The Filo window in front owns the shell's dialogs.
-    const HWND fg = ::GetForegroundWindow();
-    DWORD      pid = 0;
-    if (fg)
-        ::GetWindowThreadProcessId(fg, &pid);
-    j->owner = pid == os::pid() ? fg : nullptr;
+    j->owner = sys::front_window();
     j->req   = std::move(r);
     reserve(output_of(j->req), true);
 
@@ -4212,44 +3659,6 @@ void answer(int choice, bool all)
         ui::Ops::set_asking(false);
 }
 
-bool filo_alive(unsigned long pid)
-{
-    if (pid == 0 || pid == os::pid())
-        return false;   // this process just started: an entry of its own number is an old one
-    // A leaf of a full path, upper case.
-    auto leaf = [](const wchar_t* p, DWORD n) {
-        std::wstring s(p, n);
-        const size_t cut = s.find_last_of(L'\\');
-        if (cut != std::wstring::npos)
-            s.erase(0, cut + 1);
-        if (!s.empty())
-            ::CharUpperBuffW(&s[0], (DWORD)s.size());
-        return s;
-    };
-    // This program's own name: a portable copy renamed ("filo-1.2.exe") is a
-    // Filo too. (Paths past MAX_PATH: the buffer is the longest Windows has.)
-    static const std::wstring own = [&] {
-        std::vector<wchar_t> buf(32768);
-        const DWORD          n = ::GetModuleFileNameW(nullptr, buf.data(), (DWORD)buf.size());
-        return n > 0 && n < buf.size() ? leaf(buf.data(), n) : std::wstring(L"FILO.EXE");
-    }();
-    const HANDLE h = ::OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!h)
-        return os::last_error() == ERROR_ACCESS_DENIED;   // there, and not ours to look into: left alone
-    std::vector<wchar_t> image(32768);
-    DWORD                n       = (DWORD)image.size();
-    const bool           running = ::WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
-    const bool           named   = running && ::QueryFullProcessImageNameW(h, 0, image.data(), &n);
-    ::CloseHandle(h);
-    if (!running)
-        return false;
-    if (!named)
-        return true;   // running, its name not told: taken as a Filo (nothing of it is deleted)
-    // A number Windows gave to some other program since: not a Filo.
-    const std::wstring name = leaf(image.data(), n);
-    return name == own || name == L"FILO.EXE";
-}
-
 // The copies and moves of Filo's own engine cut off when a Filo was killed or
 // crashed: a row each, for Resume or Forget, and the window shown once.
 static void add_cut_off(const std::vector<fastops::Interrupted>& found)
@@ -4293,7 +3702,7 @@ void clean_leftovers()
 
     // Read now (cfg::folder() is known); deleted on a worker: a large staging
     // folder must not hold up the first window.
-    if (os::attrs(pending_file_long()) == INVALID_FILE_ATTRIBUTES)
+    if (os::attrs(pending_file_long()) == os::kAttrNone)
         return;
     std::vector<Pending> all = read_pending_file();
     // Those of a Filo still running stay listed and are left alone. One with
@@ -4302,7 +3711,7 @@ void clean_leftovers()
     // kept as pid 0 -- under this one's number, a transfer of this Filo into
     // the same folder took the entry over and dropped it before the cleaner
     // reached it, and the part files stayed for good.
-    const DWORD own = os::pid();
+    const uint32_t own = os::pid();
     for (Pending& p : all)
         if (p.pid == own)
             p.pid = 0;
@@ -4333,8 +3742,8 @@ void clean_leftovers()
         // A device copy's folders: its part files only (by their names), and
         // the folder let go of the list whatever is found.
         for (const PartRoot& r : part_dirs) {
-            const DWORD a = os::attrs(long_path(r.dir));
-            if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT))
+            const uint32_t a = os::attrs(long_path(r.dir));
+            if (a != os::kAttrNone && (a & os::kAttrDir) && !(a & os::kAttrLink))
                 remove_part_files(r.dir, r.deep);
             std::lock_guard<std::mutex> g(g_pending_lock);
             const auto it = std::find_if(g_pending_dirs.begin(), g_pending_dirs.end(), [&](const Pending& p) {
@@ -4349,13 +3758,13 @@ void clean_leftovers()
         for (const std::wstring& d : dirs) {
             // Only what Filo names so: a hand-edited list cannot point it at anything else.
             const std::wstring name = leaf_of(d);
-            const DWORD        a    = os::attrs(long_path(d));
-            if (stage_name(name) && a != INVALID_FILE_ATTRIBUTES &&
-                (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            const uint32_t        a    = os::attrs(long_path(d));
+            if (stage_name(name) && a != os::kAttrNone &&
+                (a & os::kAttrDir) && !(a & os::kAttrLink)) {
                 remove_tree(d);
                 dil::log_info("filo", "removed a staging folder left by an extract: %s", narrow(d).c_str());
             }
-            if (os::attrs(long_path(d)) == INVALID_FILE_ATTRIBUTES || !stage_name(name))
+            if (os::attrs(long_path(d)) == os::kAttrNone || !stage_name(name))
                 pending(d, false);
         }
     }).detach();

@@ -138,7 +138,7 @@ function Tidy([string]$l) { return $l.Replace($work, '<work>').Replace($(if ($Ot
 
 function Drive([string]$name, [string]$steps, [string]$start) {
     foreach ($k in $vk.Keys) { $steps = $steps.Replace("{$k}", "key:$($vk[$k])") }
-    $steps = 'wait:2500;size:1100,700;wait:300;' + $steps
+    $steps = 'wait:4000;size:1100,700;wait:500;' + $steps
     if ($Shots) { $steps += ";win:;shot:$(Join-Path $pics "$name.png")" }
     $said = & python $driver $steps (Join-Path $app 'filo.exe') '--instance=drive' $start 2>&1
     $script:driven = @($said | ForEach-Object { Tidy "  ! $_" })   # (nothing, when all went as told)
