@@ -39,13 +39,13 @@ struct Kept
 std::mutex                               g_keep_m;
 // Folded path -> size. Ordered: what is under a folder is one range of it
 // (forget_tree()).
-std::map<std::wstring, Kept>             g_keep;
+std::map<fx::PathStr, Kept>             g_keep;
 
-std::wstring key_of(const std::wstring& path)
+fx::PathStr key_of(const fx::PathStr& path)
 {
-    std::wstring k = path;
+    fx::PathStr k = path;
     fold(k);
-    while (k.size() > 3 && k.back() == L'\\')
+    while (k.size() > 3 && k.back() == FX_T('\\'))
         k.pop_back();
     return k;
 }
@@ -57,8 +57,8 @@ std::wstring key_of(const std::wstring& path)
 // next walks, for a folder changed while it was being added up). Under g_keep_m.
 uint64_t                                      g_epoch = 1;
 uint64_t                                      g_floor = 0;   // walks begun before this keep nothing (the records were cleared)
-std::unordered_map<std::wstring, uint64_t>    g_forgot;       // folded path -> when
-std::vector<std::pair<std::wstring, uint64_t>> g_forgot_under; // folded path + '\' -> when (forget_tree)
+std::unordered_map<fx::PathStr, uint64_t>    g_forgot;        // folded path -> when
+std::vector<std::pair<fx::PathStr, uint64_t>> g_forgot_under; // folded path + '\' -> when (forget_tree)
 // The `began` of each walk running. A record of what was let go matters only
 // to a walk that began before it; those older than every walk running are
 // dropped (prune_forgot). They were kept until 4,096 piled up, every kept
@@ -78,7 +78,7 @@ void prune_forgot()
     for (auto it = g_forgot.begin(); it != g_forgot.end();)
         it = it->second <= oldest ? g_forgot.erase(it) : std::next(it);
     g_forgot_under.erase(std::remove_if(g_forgot_under.begin(), g_forgot_under.end(),
-                                        [oldest](const std::pair<std::wstring, uint64_t>& u) { return u.second <= oldest; }),
+                                        [oldest](const std::pair<fx::PathStr, uint64_t>& u) { return u.second <= oldest; }),
                          g_forgot_under.end());
 }
 
@@ -93,7 +93,7 @@ void walk_ended(uint64_t began)
 }
 
 // Under the lock.
-void note_forgot(const std::wstring& key, bool tree)
+void note_forgot(const fx::PathStr& key, bool tree)
 {
     // Pruned as they pile up, the next prune when twice what is left after
     // this one (so a prune that frees little is not done again at every
@@ -112,7 +112,7 @@ void note_forgot(const std::wstring& key, bool tree)
     }
     const uint64_t now = ++g_epoch;
     if (tree)
-        g_forgot_under.push_back({ key + L"\\", now });
+        g_forgot_under.push_back({ key + FX_T("\\"), now });
     else
         g_forgot[key] = now;
 }
@@ -122,7 +122,7 @@ void note_forgot(const std::wstring& key, bool tree)
 // screen too, and walked again whole.) Once per 75,000 sizes kept past the cap.
 void drop_oldest()
 {
-    std::vector<std::pair<clock::time_point, std::map<std::wstring, Kept>::iterator>> by_age;
+    std::vector<std::pair<clock::time_point, std::map<fx::PathStr, Kept>::iterator>> by_age;
     by_age.reserve(g_keep.size());
     for (auto it = g_keep.begin(); it != g_keep.end(); ++it)
         by_age.push_back({ it->second.when, it });
@@ -133,9 +133,9 @@ void drop_oldest()
         g_keep.erase(by_age[k].second);
 }
 
-void keep(const std::wstring& path, int64_t bytes, bool partial, uint64_t began)
+void keep(const fx::PathStr& path, int64_t bytes, bool partial, uint64_t began)
 {
-    const std::wstring          key = key_of(path);
+    const fx::PathStr           key = key_of(path);
     std::lock_guard<std::mutex> lock(g_keep_m);
     if (began < g_floor)
         return;
@@ -151,7 +151,7 @@ void keep(const std::wstring& path, int64_t bytes, bool partial, uint64_t began)
 }
 
 // A size kept for `path` since `since` or later (folded already).
-bool kept_since(const std::wstring& key, clock::time_point since, int64_t& bytes, bool& partial)
+bool kept_since(const fx::PathStr& key, clock::time_point since, int64_t& bytes, bool& partial)
 {
     std::lock_guard<std::mutex> lock(g_keep_m);
     const auto it = g_keep.find(key);
@@ -167,7 +167,7 @@ bool kept_since(const std::wstring& key, clock::time_point since, int64_t& bytes
 // (drive_kind()'s numbers: asked of the system in src/win/sizes_win.cpp and its like.)
 enum Kind { Unknown = 0, Ssd, Hdd, Network };
 
-Kind kind_of(const std::wstring& dir) { return (Kind)drive_kind(dir); }
+Kind kind_of(const fx::PathStr& dir) { return (Kind)drive_kind(dir); }
 
 // ---- the walk ----------------------------------------------------------------------
 
@@ -179,13 +179,13 @@ struct Node
     int32_t  depth;
     int64_t  bytes;
     bool     partial;   // it, or a folder under it, could not be read
-    std::wstring path;  // kept only to depth kKeepDepth
+    fx::PathStr path;   // kept only to depth kKeepDepth
 };
 
 struct Job
 {
     int32_t      node;
-    std::wstring path;
+    fx::PathStr  path;
 };
 
 struct Shared
@@ -271,7 +271,7 @@ struct Done1
 };
 struct Keep1
 {
-    std::wstring path;
+    fx::PathStr  path;
     int64_t      bytes;
     bool         partial;
 };
@@ -340,9 +340,9 @@ void worker(std::shared_ptr<Shared> sp)
             }
             if (e.attrs & os::kAttrLink)
                 return;
-            std::wstring sub = job.path;
-            if (sub.back() != L'\\')
-                sub += L'\\';
+            fx::PathStr sub = job.path;
+            if (sub.back() != FX_T('\\'))
+                sub += FX_T('\\');
             sub.append(e.name, (size_t)e.len);
             int64_t kept_bytes = 0;
             bool    kept_short = false;
@@ -428,7 +428,7 @@ void worker(std::shared_ptr<Shared> sp)
 
 } // namespace
 
-bool wanted(const std::wstring& dir)
+bool wanted(const fx::PathStr& dir)
 {
     if (!cfg::b("sizes.calculate"))
         return false;
@@ -440,7 +440,7 @@ bool wanted(const std::wstring& dir)
     }
 }
 
-int threads_for(const std::wstring& dir, int asked)
+int threads_for(const fx::PathStr& dir, int asked)
 {
     if (asked < 1)
         asked = 1;
@@ -448,7 +448,7 @@ int threads_for(const std::wstring& dir, int asked)
     return kind_of(dir) == Hdd ? 1 : asked;
 }
 
-bool cached(const std::wstring& path, int64_t& bytes, int64_t& age_ms, bool* partial)
+bool cached(const fx::PathStr& path, int64_t& bytes, int64_t& age_ms, bool* partial)
 {
     std::lock_guard<std::mutex> lock(g_keep_m);
     const auto it = g_keep.find(key_of(path));
@@ -461,11 +461,11 @@ bool cached(const std::wstring& path, int64_t& bytes, int64_t& age_ms, bool* par
     return true;
 }
 
-void forget_tree(const std::wstring& path)
+void forget_tree(const fx::PathStr& path)
 {
     {
-        const std::wstring          key   = key_of(path);
-        const std::wstring          below = key + L"\\";
+        const fx::PathStr           key   = key_of(path);
+        const fx::PathStr           below = key + FX_T("\\");
         std::lock_guard<std::mutex> lock(g_keep_m);
         for (auto it = g_keep.lower_bound(below); it != g_keep.end() && it->first.compare(0, below.size(), below) == 0;)
             it = g_keep.erase(it);
@@ -474,16 +474,16 @@ void forget_tree(const std::wstring& path)
     forget(path);
 }
 
-void forget(const std::wstring& path)
+void forget(const fx::PathStr& path)
 {
     // The folder, and every folder holding it: their sizes held its old one.
-    std::wstring                k = key_of(path);
+    fx::PathStr                 k = key_of(path);
     std::lock_guard<std::mutex> lock(g_keep_m);
     for (;;) {
         g_keep.erase(k);
         note_forgot(k, false);
-        const size_t cut = k.find_last_of(L'\\');
-        if (cut == std::wstring::npos || cut < 2)
+        const size_t cut = k.find_last_of(FX_T('\\'));
+        if (cut == fx::PathStr::npos || cut < 2)
             break;
         k.erase(cut > 2 ? cut : 3);
         if (k.size() <= 3) {
@@ -494,7 +494,7 @@ void forget(const std::wstring& path)
     }
 }
 
-std::shared_ptr<Walk> walk(std::vector<std::wstring> roots, std::vector<uint32_t> rank,
+std::shared_ptr<Walk> walk(std::vector<fx::PathStr> roots, std::vector<uint32_t> rank,
                            std::shared_ptr<std::atomic<bool>> cancel, int threads,
                            std::function<void(size_t, int64_t, bool)> done, std::function<void()> all_done,
                            std::chrono::steady_clock::time_point reuse_since)

@@ -46,12 +46,12 @@ ui::AboutRow row(int kind, const std::string& label, const std::string& text, co
     return r;
 }
 
-std::wstring exe_path() { return os::exe_path(); }
+fx::PathStr exe_path() { return os::exe_path(); }
 
-std::wstring folder_of(const std::wstring& path)
+fx::PathStr folder_of(const fx::PathStr& path)
 {
-    const size_t slash = path.find_last_of(L'\\');
-    return slash == std::wstring::npos ? path : path.substr(0, slash);
+    const size_t slash = path.find_last_of(FX_T('\\'));
+    return slash == fx::PathStr::npos ? path : path.substr(0, slash);
 }
 
 // 1234567 -> "1,234,567".
@@ -110,9 +110,9 @@ std::string windows_open_text()
 }
 
 // A file Filo keeps, or that it is not written yet.
-std::string kept(const std::wstring& folder, const wchar_t* name)
+std::string kept(const fx::PathStr& folder, const fx::Char* name)
 {
-    const std::wstring path = folder + L"\\" + name;
+    const fx::PathStr path = folder + FX_T("\\") + name;
     if (os::attrs(long_path(path)) == os::kAttrNone)
         return narrow(path) + "  (not written yet)";
     return narrow(path);
@@ -218,7 +218,7 @@ std::vector<ui::AboutRow> device_rows()
     rows.push_back(row(Heading, "Devices", devices.empty() ? "No phone or camera is connected by USB now."
                                                            : "Read and written by Filo itself (MTP), not by Windows' Explorer."));
     for (const mtp::Device& d : devices) {
-        std::string text = narrow(d.manufacturer + (d.manufacturer.empty() || d.model.empty() ? L"" : L" ") + d.model);
+        std::string text = narrow(d.manufacturer + (d.manufacturer.empty() || d.model.empty() ? FX_T("") : FX_T(" ")) + d.model);
         text += text.empty() ? "" : "  -  ";
         text += std::to_string(d.storages.size()) + (d.storages.size() == 1 ? " storage" : " storages");
         text += d.partial_read && d.partial_write ? ", copies in chunks both ways"
@@ -242,9 +242,9 @@ std::string signature(const std::vector<ui::AboutRow>& rows)
 void make()
 {
     std::vector<ui::AboutRow> rows;
-    const std::wstring exe      = exe_path();
-    const std::wstring exe_dir  = folder_of(exe);
-    const std::wstring folder   = cfg::folder();
+    const fx::PathStr exe      = exe_path();
+    const fx::PathStr exe_dir  = folder_of(exe);
+    const fx::PathStr  folder   = cfg::folder();
     const bool         portable = _wcsicmp(folder.c_str(), exe_dir.c_str()) == 0;
     // The exe's time and size, asked once (they were asked apart, the exe's path each time).
     os::Info   exe_data;
@@ -261,31 +261,31 @@ void make()
         : "In your Roaming application data. A settings.json put beside the program makes a portable copy."));
     rows.push_back(row(Fact, "Program", narrow(exe), narrow(exe_dir)));
     rows.push_back(row(Fact, "Settings folder", narrow(folder), narrow(folder)));
-    rows.push_back(row(Fact, "Settings", kept(folder, L"settings.json")));
-    rows.push_back(row(Fact, "Windows and folders", kept(folder, L"session.json")));
+    rows.push_back(row(Fact, "Settings", kept(folder, FX_T("settings.json"))));
+    rows.push_back(row(Fact, "Windows and folders", kept(folder, FX_T("session.json"))));
     // (The Sessions menu, src/sessions.cpp: left out of this list when it came.)
-    rows.push_back(row(Fact, "Saved sessions", kept(folder, L"sessions.json")));
-    rows.push_back(row(Fact, "Keys", kept(folder, L"keys.json")));
-    rows.push_back(row(Fact, "Commands", kept(folder, L"commands.json")));
+    rows.push_back(row(Fact, "Saved sessions", kept(folder, FX_T("sessions.json"))));
+    rows.push_back(row(Fact, "Keys", kept(folder, FX_T("keys.json"))));
+    rows.push_back(row(Fact, "Commands", kept(folder, FX_T("commands.json"))));
     // Every setting that changed, when and by what (src/config.cpp journal()):
     // what to read when one changed unasked.
-    rows.push_back(row(Fact, "Settings changes", kept(folder, L"settings-changes.log")));
+    rows.push_back(row(Fact, "Settings changes", kept(folder, FX_T("settings-changes.log"))));
     // Filo's own copies and moves, step by step, while they run: what an
     // Interrupted one resumes from (src/fastops.h; the folder is made at start).
     {
-        const std::wstring jobs = folder + L"\\jobs";
+        const fx::PathStr jobs = folder + FX_T("\\jobs");
         rows.push_back(row(Fact, "Copy and move journals", narrow(jobs), narrow(jobs)));
     }
     // Only there while something is to clean up after a Filo that was killed
     // (or while an extract or a phone copy runs): its absence is the usual.
     {
-        const std::wstring pending = folder + L"\\pending.json";
+        const fx::PathStr pending = folder + FX_T("\\pending.json");
         rows.push_back(row(Fact, "Left to clean up",
                            narrow(pending) + (os::attrs(long_path(pending)) == os::kAttrNone
                                                   ? "  (nothing now)" : "")));
         // Phone items a copy over them set aside (src/mtp.h keep_asides): only
         // while such a copy runs, or after one broke off until put back.
-        const std::wstring asides = folder + L"\\device-asides.txt";
+        const fx::PathStr asides = folder + FX_T("\\device-asides.txt");
         rows.push_back(row(Fact, "Left to put back on a device",
                            narrow(asides) + (os::attrs(long_path(asides)) == os::kAttrNone
                                                  ? "  (nothing now)" : "")));

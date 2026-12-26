@@ -63,9 +63,9 @@ struct Pending
     // above it, this one changed) before the question is answered.
     Command                   command;
     int                       pane  = 0;
-    std::vector<std::wstring> paths;
+    std::vector<fx::PathStr>  paths;
     std::vector<bool>         folders;
-    std::wstring              folder;
+    fx::PathStr               folder;
 };
 std::unordered_map<int, Pending> g_pending;   // by window
 
@@ -148,7 +148,7 @@ std::string clash_text(int index, int key, int mods, bool over)
     return std::string();
 }
 
-std::wstring file() { return cfg::folder() + L"\\commands.json"; }
+fx::PathStr file() { return cfg::folder() + FX_T("\\commands.json"); }
 
 void write()
 {
@@ -183,7 +183,7 @@ void write()
 }
 
 // The program's full path, for its icon: "notepad.exe" is found on the path.
-std::wstring resolved(const std::string& program)
+fx::PathStr resolved(const std::string& program)
 {
     return sys::find_program(widen(program));
 }
@@ -296,37 +296,37 @@ bool valid(int index) { return index >= 0 && index < (int)g_commands.size(); }
 
 // ---- running ---------------------------------------------------------------------
 
-std::wstring quoted(const std::wstring& path)
+fx::PathStr quoted(const fx::PathStr& path)
 {
     // Quoted for a space, and for what a .bat's command line would take apart
     // ("R&D.txt", "a,b", "100%"); a last backslash is doubled, or it would
     // escape the closing quote.
-    if (!path.empty() && path.find_first_of(L" \t&()[]{}^=;!'+,`~%<>|") == std::wstring::npos)
+    if (!path.empty() && path.find_first_of(FX_T(" \t&()[]{}^=;!'+,`~%<>|")) == fx::PathStr::npos)
         return path;
-    std::wstring out = L"\"" + path;
-    if (!path.empty() && path.back() == L'\\')
-        out += L'\\';
-    return out + L"\"";
+    fx::PathStr out = FX_T("\"") + path;
+    if (!path.empty() && path.back() == FX_T('\\'))
+        out += FX_T('\\');
+    return out + FX_T("\"");
 }
 
-std::wstring leaf(const std::wstring& path)
+fx::PathStr leaf(const fx::PathStr& path)
 {
-    const size_t cut = path.find_last_of(L'\\');
-    return cut == std::wstring::npos || cut + 1 >= path.size() ? path : path.substr(cut + 1);
+    const size_t cut = path.find_last_of(FX_T('\\'));
+    return cut == fx::PathStr::npos || cut + 1 >= path.size() ? path : path.substr(cut + 1);
 }
 
 // `text` with its placeholders written out. `items`: the paths of this start.
-std::wstring expand(std::wstring text, const std::vector<std::wstring>& items, const std::wstring& folder)
+fx::PathStr expand(fx::PathStr text, const std::vector<fx::PathStr>& items, const fx::PathStr& folder)
 {
-    const std::wstring item = items.empty() ? folder : items[0];
-    const std::wstring name = leaf(item);
-    const size_t       dot  = name.find_last_of(L'.');
-    const bool         has  = dot != std::wstring::npos && dot > 0;
-    std::wstring       all, all_raw;
-    for (const std::wstring& p : items) {
+    const fx::PathStr item = items.empty() ? folder : items[0];
+    const fx::PathStr  name = leaf(item);
+    const size_t       dot  = name.find_last_of(FX_T('.'));
+    const bool         has  = dot != fx::PathStr::npos && dot > 0;
+    fx::PathStr        all, all_raw;
+    for (const fx::PathStr& p : items) {
         if (!all.empty()) {
-            all += L' ';
-            all_raw += L' ';
+            all += FX_T(' ');
+            all_raw += FX_T(' ');
         }
         all += quoted(p);
         all_raw += p;
@@ -336,25 +336,25 @@ std::wstring expand(std::wstring text, const std::vector<std::wstring>& items, c
     // as it is, a last backslash doubled only when the user's closing quote
     // comes right after it (it would escape that quote). {items} in quotes of
     // its own ("{items}") is a list -- it takes its own quotes and the user's go.
-    const std::wstring stem = has ? name.substr(0, dot) : name;
+    const fx::PathStr stem = has ? name.substr(0, dot) : name;
     struct Sub
     {
-        const wchar_t* key;
-        std::wstring   value;    // as put in bare
-        std::wstring   inside;   // as put in between the user's quotes
+        const fx::Char* key;
+        fx::PathStr    value;    // as put in bare
+        fx::PathStr    inside;   // as put in between the user's quotes
         bool           list;     // {items}: the user's quotes are dropped
     };
-    const std::wstring ext = has ? name.substr(dot + 1) : std::wstring();
+    const fx::PathStr ext = has ? name.substr(dot + 1) : fx::PathStr();
     const Sub subs[] = {
-        { L"{items}", all, all_raw, true },
-        { L"{item}", quoted(item), item, false },
-        { L"{folder}", quoted(folder), folder, false },
-        { L"{name}", quoted(name), name, false },
-        { L"{stem}", quoted(stem), stem, false },
+        { FX_T("{items}"), all, all_raw, true },
+        { FX_T("{item}"), quoted(item), item, false },
+        { FX_T("{folder}"), quoted(folder), folder, false },
+        { FX_T("{name}"), quoted(name), name, false },
+        { FX_T("{stem}"), quoted(stem), stem, false },
         // (Quoted bare too: a name may hold & | ^ < > or a space after its
         // last dot -- "photo.jpg&calc" through a .bat ran calc.)
         // (No extension: nothing, as before -- not an empty "" argument.)
-        { L"{ext}", ext.empty() ? ext : quoted(ext), ext, false },
+        { FX_T("{ext}"), ext.empty() ? ext : quoted(ext), ext, false },
     };
     // One pass over the text as it was written: what a placeholder stood for
     // is never read again (a file named "{folder}.txt" stays that name). The
@@ -362,30 +362,30 @@ std::wstring expand(std::wstring text, const std::vector<std::wstring>& items, c
     // argument is put in without quotes of its own (they were only seen when
     // the placeholder was the whole argument, and "{folder}\out.txt" came out
     // as ""C:\My Docs"\out.txt").
-    std::wstring out;
+    fx::PathStr  out;
     bool         in_q = false;
     for (size_t at = 0; at < text.size();) {
-        if (text[at] == L'"') {
+        if (text[at] == FX_T('"')) {
             in_q = !in_q;
             out += text[at++];
             continue;
         }
         bool put = false;
-        if (text[at] == L'{')
+        if (text[at] == FX_T('{'))
             for (const Sub& s : subs) {
                 const size_t len = wcslen(s.key);
                 if (text.compare(at, len, s.key) == 0) {
-                    const bool next_q = at + len < text.size() && text[at + len] == L'"';
-                    const bool whole  = in_q && at > 0 && text[at - 1] == L'"' && next_q;
+                    const bool next_q = at + len < text.size() && text[at + len] == FX_T('"');
+                    const bool whole  = in_q && at > 0 && text[at - 1] == FX_T('"') && next_q;
                     if (whole && s.list) {
                         out.pop_back();   // the user's opening quote
                         out += s.value;
                         at += len + 1;    // ...and the closing one
                         in_q = false;
                     } else if (in_q) {
-                        std::wstring v = s.inside;
-                        if (next_q && !v.empty() && v.back() == L'\\')
-                            v += L'\\';
+                        fx::PathStr v = s.inside;
+                        if (next_q && !v.empty() && v.back() == FX_T('\\'))
+                            v += FX_T('\\');
                         out += v;
                         at += len;
                     } else {
@@ -405,15 +405,15 @@ std::wstring expand(std::wstring text, const std::vector<std::wstring>& items, c
 // Whether the command takes this selection: its kind, and its extensions.
 // Nothing selected means the folder shown: not for a command only for files,
 // nor one only for some extensions. `why`: what it is for, said when it does not.
-bool takes(const Command& c, const std::vector<std::wstring>& paths, const std::vector<bool>& folders,
+bool takes(const Command& c, const std::vector<fx::PathStr>& paths, const std::vector<bool>& folders,
            std::string& why)
 {
     // (A command only for folders: its extensions -- greyed in the editor,
     // kept from before -- say nothing.)
-    std::wstring wanted = c.applies == 2 ? std::wstring() : widen(c.extensions);
-    for (wchar_t& ch : wanted)
-        if (ch >= L'A' && ch <= L'Z')
-            ch = (wchar_t)(ch - L'A' + L'a');
+    fx::PathStr wanted = c.applies == 2 ? fx::PathStr() : widen(c.extensions);
+    for (fx::Char& ch : wanted)
+        if (ch >= FX_T('A') && ch <= FX_T('Z'))
+            ch = (fx::Char)(ch - FX_T('A') + FX_T('a'));
     // Said by what actually stood in the way (a .jpg refused by a "files,
     // png" command was told "is only for files").
     const std::string kind_why = c.applies == 1 ? "is only for files" : "is only for folders";
@@ -424,13 +424,13 @@ bool takes(const Command& c, const std::vector<std::wstring>& paths, const std::
     }
     // "png; .jpg, txt": the extensions, once (the list was split again for
     // each item selected).
-    std::unordered_set<std::wstring> exts;
+    std::unordered_set<fx::PathStr> exts;
     for (size_t at = 0; at <= wanted.size();) {
-        size_t end = wanted.find_first_of(L";, ", at);
-        if (end == std::wstring::npos)
+        size_t end = wanted.find_first_of(FX_T(";, "), at);
+        if (end == fx::PathStr::npos)
             end = wanted.size();
-        std::wstring one = wanted.substr(at, end - at);
-        if (!one.empty() && one[0] == L'.')
+        fx::PathStr one = wanted.substr(at, end - at);
+        if (!one.empty() && one[0] == FX_T('.'))
             one.erase(0, 1);
         if (!one.empty())
             exts.insert(std::move(one));
@@ -444,12 +444,12 @@ bool takes(const Command& c, const std::vector<std::wstring>& paths, const std::
         }
         if (!wanted.empty() && !dir) {
             // The item's extension has to be one of them.
-            std::wstring       name = leaf(paths[i]);
-            const size_t       dot  = name.find_last_of(L'.');
-            std::wstring       ext  = dot == std::wstring::npos ? std::wstring() : name.substr(dot + 1);
-            for (wchar_t& ch : ext)
-                if (ch >= L'A' && ch <= L'Z')
-                    ch = (wchar_t)(ch - L'A' + L'a');
+            fx::PathStr        name = leaf(paths[i]);
+            const size_t       dot  = name.find_last_of(FX_T('.'));
+            fx::PathStr       ext  = dot == fx::PathStr::npos ? fx::PathStr() : name.substr(dot + 1);
+            for (fx::Char& ch : ext)
+                if (ch >= FX_T('A') && ch <= FX_T('Z'))
+                    ch = (fx::Char)(ch - FX_T('A') + FX_T('a'));
             if (ext.empty() || !exts.count(ext)) {
                 why = ext_why;
                 return false;
@@ -464,39 +464,39 @@ bool takes(const Command& c, const std::vector<std::wstring>& paths, const std::
 // 8,191 (a longer one failed inside cmd, past Filo's check).
 const size_t kMostLine = 32000, kMostCmdLine = 8000;
 
-bool runs_in_cmd(const std::wstring& program)
+bool runs_in_cmd(const fx::PathStr& program)
 {
-    const size_t dot = program.find_last_of(L'.');
-    if (dot == std::wstring::npos || program.find_first_of(L"\\/", dot) != std::wstring::npos)
+    const size_t dot = program.find_last_of(FX_T('.'));
+    if (dot == fx::PathStr::npos || program.find_first_of(FX_T("\\/"), dot) != fx::PathStr::npos)
         return false;
-    std::wstring ext = program.substr(dot);
-    for (wchar_t& ch : ext)
-        if (ch >= L'A' && ch <= L'Z')
-            ch = (wchar_t)(ch - L'A' + L'a');
-    return ext == L".bat" || ext == L".cmd";
+    fx::PathStr ext = program.substr(dot);
+    for (fx::Char& ch : ext)
+        if (ch >= FX_T('A') && ch <= FX_T('Z'))
+            ch = (fx::Char)(ch - FX_T('A') + FX_T('a'));
+    return ext == FX_T(".bat") || ext == FX_T(".cmd");
 }
 
-void start(int pane, const Command& c, const std::vector<std::wstring>& paths, const std::wstring& folder)
+void start(int pane, const Command& c, const std::vector<fx::PathStr>& paths, const fx::PathStr& folder)
 {
-    const std::wstring program    = widen(c.program);
-    const std::wstring parameters = widen(c.parameters.empty() ? std::string("{items}") : c.parameters);
+    const fx::PathStr program    = widen(c.program);
+    const fx::PathStr parameters = widen(c.parameters.empty() ? std::string("{items}") : c.parameters);
     // Where it starts: the command's own folder, else the folder shown (when it
     // is one on a disk). A place the shell shows -- "::{...}", and "shell:..."
     // too (Windows refused "shell:Downloads" as the folder to start in, "The
     // directory name is invalid") -- leaves it to Windows.
-    std::wstring dir = widen(c.start);
+    fx::PathStr dir = widen(c.start);
     if (dir.empty() && !shellfolder::is_shell(folder))
         dir = folder;
-    std::vector<std::wstring> lines;
+    std::vector<fx::PathStr> lines;
     if (c.each && !paths.empty())
-        for (const std::wstring& p : paths)
+        for (const fx::PathStr& p : paths)
             lines.push_back(expand(parameters, { p }, folder));
     else
-        lines.push_back(expand(parameters, paths.empty() ? std::vector<std::wstring>{ folder } : paths, folder));
+        lines.push_back(expand(parameters, paths.empty() ? std::vector<fx::PathStr>{ folder } : paths, folder));
     // Too many items for one start: nothing is started, and the window says why
     // (it failed without a word).
     const size_t most = runs_in_cmd(program) ? kMostCmdLine : kMostLine;
-    for (const std::wstring& line : lines)
+    for (const fx::PathStr& line : lines)
         if (program.size() + line.size() > most) {
             const std::string label = c.name.empty() ? c.program : c.name;
             bridge::note(pane, "\"" + label + "\" was not started: " + std::to_string(paths.size()) +
@@ -724,9 +724,9 @@ void pick_async(int what, const std::string& current, std::function<void(const s
     if (g_browsing.exchange(true))
         return;
     void* const        owner = sys::front_window();
-    const std::wstring cur   = widen(current);
+    const fx::PathStr  cur   = widen(current);
     std::thread([what, cur, owner, done = std::move(done)] {
-        std::wstring got;
+        fx::PathStr  got;
         const bool   ok = sys::pick(owner, what, cur, got);
         const std::string picked = ok ? narrow(got) : std::string();
         dil::post([picked, ok, done] {
@@ -774,8 +774,8 @@ int by_key(int key, int modifiers)
     return -1;
 }
 
-bool run(int pane, int index, const std::vector<std::wstring>& paths, const std::vector<bool>& folders,
-         const std::wstring& folder)
+bool run(int pane, int index, const std::vector<fx::PathStr>& paths, const std::vector<bool>& folders,
+         const fx::PathStr& folder)
 {
     if (!valid(index))
         return false;
@@ -791,7 +791,7 @@ bool run(int pane, int index, const std::vector<std::wstring>& paths, const std:
     // Nothing selected in a place the shell shows (This PC, Network, the
     // Recycle Bin): the folder shown is no path a program can open -- it got
     // "::{20D04FE0-...}" as its {items}.
-    if (paths.empty() && (folder.compare(0, 2, L"::") == 0 || folder.compare(0, 6, L"shell:") == 0)) {
+    if (paths.empty() && (folder.compare(0, 2, FX_T("::")) == 0 || folder.compare(0, 6, FX_T("shell:")) == 0)) {
         bridge::note(pane, "\"" + label + "\" needs items selected here: this place is not a folder on a disk", 5000);
         return false;
     }

@@ -23,7 +23,7 @@ namespace {
 
 struct Win
 {
-    std::wstring path;
+    fx::PathStr path;
     session::Geo geo;   // x, y, w, h, placed, maximized: what a session keeps of a window
     bool         minimized = false;
 };
@@ -68,7 +68,7 @@ dil::TimerHandle              g_auto;
 dil::VecModel<ui::SessionRow> g_rows;
 int                           g_open_serial = 0;
 
-std::wstring file() { return cfg::folder() + L"\\sessions.json"; }
+fx::PathStr file() { return cfg::folder() + FX_T("\\sessions.json"); }
 
 bool enabled() { return cfg::b("sessions.enabled"); }
 bool auto_on() { return enabled() && cfg::b("sessions.autoSave"); }
@@ -539,7 +539,7 @@ void windows_changed()
     g_auto = dil::after(1200, [] { save_loaded_now(); });
 }
 
-void window_closed(int slot, const std::wstring& path, const session::Geo& g, bool minimized, bool others)
+void window_closed(int slot, const fx::PathStr& path, const session::Geo& g, bool minimized, bool others)
 {
     Closed c;
     c.slot          = slot;

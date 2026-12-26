@@ -34,10 +34,10 @@ enum Kind { Section = 0, Folder = 1, Drive = 2, Place = 3, Storage = 4 };
 // Beside each row of the model: what the list does not need to draw it.
 struct Node
 {
-    std::wstring path;
+    fx::PathStr path;
     // `path` folded, and its last part folded: made once in add() (a watch
     // batch folded every open row's path, and every child's name, again).
-    std::wstring key, leaf;
+    fx::PathStr  key, leaf;
     bool         loading = false;
     // A change came while it was being read (what was read may not have it):
     // read once more when this read is in; `again_fresh` asks the device anew.
@@ -53,7 +53,7 @@ struct Node
     // Its folders the last read left out (hidden or system, the tree not
     // showing them), folded: step_reveal() stops at one of them without
     // reading the folder again.
-    std::vector<std::wstring> hidden;
+    std::vector<fx::PathStr> hidden;
 };
 
 void sync_watches();
@@ -63,28 +63,28 @@ struct Tree
     int                         pane = 0;
     dil::VecModel<ui::TreeRow>  model;
     std::vector<Node>           nodes;     // one a row, in step with the model
-    std::wstring                current;   // the pane's folder
-    std::wstring                wanted;    // being opened down to, "" when there
+    fx::PathStr                 current;   // the pane's folder
+    fx::PathStr                 wanted;    // being opened down to, "" when there
     // The open row read again once on the way to `wanted` (folded), its next
     // folder not under it: a folder made a moment ago that the read in hand,
     // or the watch, has not brought yet. Asked once a row, then let go.
-    std::wstring                reread;
+    fx::PathStr                 reread;
     int                         cur = -1;  // the row of the pane's folder, -1 when it has none
     int                         storage_at = -1;   // where the Storage section starts, -1 when it is not there
     // Rows still to open again (restore()): their section's title and path.
-    std::vector<std::pair<std::string, std::wstring>> restoring;
+    std::vector<std::pair<std::string, fx::PathStr>> restoring;
     // The rows of each folder (Node.key -> rows, top to bottom; one folder can
     // be in the tree more than once: pinned, and under its drive). Made again
     // at the first look after rows came, went or moved (rows_with()). Each
     // folder read, watch batch and step towards a folder scanned every row of
     // the tree -- a restore of many open folders, row count times over.
-    std::unordered_map<std::wstring, std::vector<int>> by_key;
+    std::unordered_map<fx::PathStr, std::vector<int>> by_key;
     bool                                               by_key_stale = true;
-    std::wstring                                       marked;   // mark_current(): `current` folded, as last marked
+    fx::PathStr                                        marked;   // mark_current(): `current` folded, as last marked
 };
 
 // The rows showing folder `key` (folded), top to bottom; null for none.
-const std::vector<int>* rows_with(Tree& t, const std::wstring& key)
+const std::vector<int>* rows_with(Tree& t, const fx::PathStr& key)
 {
     if (t.by_key_stale) {
         t.by_key.clear();
@@ -105,34 +105,34 @@ Tree* find(int pane)
     return it == g_trees.end() ? nullptr : it->second.get();
 }
 
-bool same(const std::wstring& a, const std::wstring& b)
+bool same(const fx::PathStr& a, const fx::PathStr& b)
 {
     return a.size() == b.size() && os::same_text(a.data(), (int)a.size(), b.data(), (int)b.size());
 }
 
 // Whether `inner` is `outer` or under it.
-bool within(const std::wstring& outer, const std::wstring& inner)
+bool within(const fx::PathStr& outer, const fx::PathStr& inner)
 {
     if (outer.empty() || inner.size() < outer.size())
         return false;
     if (!os::same_text(outer.data(), (int)outer.size(), inner.data(), (int)outer.size()))
         return false;
-    return inner.size() == outer.size() || outer.back() == L'\\' || inner[outer.size()] == L'\\';
+    return inner.size() == outer.size() || outer.back() == FX_T('\\') || inner[outer.size()] == FX_T('\\');
 }
 
-std::wstring leaf(const std::wstring& p)
+fx::PathStr leaf(const fx::PathStr& p)
 {
     // A place ("::{20D04FE0-...}", "shell:Downloads") by the name the shell gives it.
     if (shellfolder::is_shell(p))
         return shellfolder::name_soon(p);
-    const size_t cut = p.find_last_of(L'\\');
-    return cut == std::wstring::npos || cut + 1 >= p.size() ? p : p.substr(cut + 1);
+    const size_t cut = p.find_last_of(FX_T('\\'));
+    return cut == fx::PathStr::npos || cut + 1 >= p.size() ? p : p.substr(cut + 1);
 }
 
 // A row and its node, not put in yet (add(), add_many()).
 // `key`: `path` folded already (the readers fold it off the frame thread), or null.
-void make_row(const Tree& t, int kind, int depth, const std::wstring& label, const std::wstring& path, bool in_pc,
-              bool expanded, bool expandable, ui::TreeRow& r, Node& n, const std::wstring* key = nullptr)
+void make_row(const Tree& t, int kind, int depth, const fx::PathStr& label, const fx::PathStr& path, bool in_pc,
+              bool expanded, bool expandable, ui::TreeRow& r, Node& n, const fx::PathStr* key = nullptr)
 {
     r = ui::TreeRow();
     r.label      = narrow(label);
@@ -141,7 +141,7 @@ void make_row(const Tree& t, int kind, int depth, const std::wstring& label, con
     r.expandable = kind != Section && expandable;
     // A folder is a folder; a drive, a pinned folder and a place have their own picture.
     if (kind != Section && cfg::i("list.icons") == 0)
-        r.icon = kind == Folder ? icons::for_type(L"", 0, true) : icons::for_item(path);
+        r.icon = kind == Folder ? icons::for_type(FX_T(""), 0, true) : icons::for_item(path);
     r.expanded   = expanded;
     r.current    = !path.empty() && same(path, t.current);
     n       = Node();
@@ -154,8 +154,8 @@ void make_row(const Tree& t, int kind, int depth, const std::wstring& label, con
             n.key = path;
             fold(n.key);
         }
-        const size_t cut = n.key.find_last_of(L'\\');
-        n.leaf           = cut == std::wstring::npos ? n.key : n.key.substr(cut + 1);
+        const size_t cut = n.key.find_last_of(FX_T('\\'));
+        n.leaf           = cut == fx::PathStr::npos ? n.key : n.key.substr(cut + 1);
     }
 }
 
@@ -177,7 +177,7 @@ void add_many(Tree& t, int at, std::vector<ui::TreeRow>& rows, std::vector<Node>
         t.storage_at += k;
 }
 
-void add(Tree& t, int at, int kind, int depth, const std::wstring& label, const std::wstring& path, bool in_pc,
+void add(Tree& t, int at, int kind, int depth, const fx::PathStr& label, const fx::PathStr& path, bool in_pc,
          bool expanded = false, bool expandable = true)
 {
     ui::TreeRow r;
@@ -248,7 +248,7 @@ void storage(Tree& t)
     if (!cfg::b("tree.storage") || g_storage.empty())
         return;
     const int head = (int)t.nodes.size();
-    add(t, head, Section, 0, L"Storage", L"", false);   // (storage_at -1 meanwhile: add() moves nothing)
+    add(t, head, Section, 0, FX_T("Storage"), FX_T(""), false);   // (storage_at -1 meanwhile: add() moves nothing)
     t.storage_at = head;
     for (const ui::DriveRow& d : g_storage) {
         const int at = (int)t.nodes.size();
@@ -263,22 +263,22 @@ void storage(Tree& t)
 // A row of the Pinned or Recent section: what it shows.
 struct SectionRow
 {
-    std::wstring label, path;
+    fx::PathStr  label, path;
     bool         expandable = true;
     int          pin        = -1;
 };
 
 // The Pinned section's rows (each by its folder's own name, numbered for
 // their order), or Recent's (the folders gone to last).
-std::vector<SectionRow> section_rows(const wchar_t* title)
+std::vector<SectionRow> section_rows(const fx::Char* title)
 {
     std::vector<SectionRow> out;
-    if (wcscmp(title, L"Pinned") == 0) {
-        const std::vector<std::wstring> pins = session::pins();
+    if (wcscmp(title, FX_T("Pinned")) == 0) {
+        const std::vector<fx::PathStr> pins = session::pins();
         for (size_t i = 0; i < pins.size(); ++i)
             out.push_back({ leaf(pins[i]), pins[i], true, (int)i });
-    } else if (wcscmp(title, L"Recent") == 0) {
-        const std::vector<std::wstring> recent = session::recents();
+    } else if (wcscmp(title, FX_T("Recent")) == 0) {
+        const std::vector<fx::PathStr>  recent = session::recents();
         const int                       most   = cfg::i("tree.recentCount");
         for (size_t i = 0; i < recent.size() && (int)out.size() < most; ++i)
             out.push_back({ leaf(recent[i]), recent[i], false, -1 });
@@ -287,10 +287,10 @@ std::vector<SectionRow> section_rows(const wchar_t* title)
 }
 
 // The rows under a section's heading, made.
-int add_section_rows(Tree& t, int at, const wchar_t* title)
+int add_section_rows(Tree& t, int at, const fx::Char* title)
 {
     int n = 0;
-    if (wcscmp(title, L"Devices") == 0) {
+    if (wcscmp(title, FX_T("Devices")) == 0) {
         // Each device opens to its storages -- or, with one, straight to its folders.
         for (const mtp::Device& d : mtp::devices()) {
             add(t, at + n, Drive, 1, d.name, mtp::open_path(d.key), true, false, !d.storages.empty());
@@ -316,9 +316,9 @@ int  end_of(const Tree& t, int row);
 // a phone's free space changing during a copy -- closed every opened pinned
 // folder and dropped its read on the way.)
 // Whether a row under it was taken out: its watch may go (sync_watches()).
-bool refill(Tree& t, const wchar_t* title)
+bool refill(Tree& t, const fx::Char* title)
 {
-    const std::string name = narrow(std::wstring(title));
+    const std::string name = narrow(fx::PathStr(title));
     int               head = -1;
     for (int i = 0; i < (int)t.nodes.size(); ++i)
         if (t.model.rows()[(size_t)i].kind == Section && t.model.rows()[(size_t)i].label == name) {
@@ -335,7 +335,7 @@ bool refill(Tree& t, const wchar_t* title)
     };
     int at = head + 1;
     for (const SectionRow& s : section_rows(title)) {
-        std::wstring key = s.path;
+        fx::PathStr key = s.path;
         fold(key);
         const int end   = section_end();
         int       found = -1;
@@ -378,32 +378,32 @@ void fill(Tree& t)
 {
     t.storage_at = -1;
     if (cfg::b("tree.pinned")) {
-        add(t, (int)t.nodes.size(), Section, 0, L"Pinned", L"", false);
+        add(t, (int)t.nodes.size(), Section, 0, FX_T("Pinned"), FX_T(""), false);
         // The user's pins (the usual six until one is added or taken out).
-        add_section_rows(t, (int)t.nodes.size(), L"Pinned");
+        add_section_rows(t, (int)t.nodes.size(), FX_T("Pinned"));
     }
     if (cfg::b("tree.recent")) {
-        add(t, (int)t.nodes.size(), Section, 0, L"Recent", L"", false);
-        add_section_rows(t, (int)t.nodes.size(), L"Recent");
+        add(t, (int)t.nodes.size(), Section, 0, FX_T("Recent"), FX_T(""), false);
+        add_section_rows(t, (int)t.nodes.size(), FX_T("Recent"));
     }
     if (cfg::b("tree.thisPC")) {
-        add(t, (int)t.nodes.size(), Section, 0, L"This PC", L"", false);
+        add(t, (int)t.nodes.size(), Section, 0, FX_T("This PC"), FX_T(""), false);
         // Overview first: the drives as tiles in the list.
         if (cfg::b("tree.overview"))
-            add(t, (int)t.nodes.size(), Place, 1, L"This PC", shellfolder::kOverview, false, false, false);
-        for (const std::wstring& d : os::drive_roots())
+            add(t, (int)t.nodes.size(), Place, 1, FX_T("This PC"), shellfolder::kOverview, false, false, false);
+        for (const fx::PathStr& d : os::drive_roots())
             add(t, (int)t.nodes.size(), Drive, 1, d.substr(0, 2), d, true);
     }
     // Phones and cameras (src/mtp.h): the heading only while one is connected.
     if (cfg::b("tree.devices") && !mtp::devices().empty()) {
-        add(t, (int)t.nodes.size(), Section, 0, L"Devices", L"", false);
-        add_section_rows(t, (int)t.nodes.size(), L"Devices");
+        add(t, (int)t.nodes.size(), Section, 0, FX_T("Devices"), FX_T(""), false);
+        add_section_rows(t, (int)t.nodes.size(), FX_T("Devices"));
     }
     if (cfg::b("tree.places")) {
-        add(t, (int)t.nodes.size(), Section, 0, L"Places", L"", false);
-        add(t, (int)t.nodes.size(), Place, 1, L"This PC", shellfolder::kThisPC, false, false, false);
-        add(t, (int)t.nodes.size(), Place, 1, L"Network", shellfolder::kNetwork, false, false, false);
-        add(t, (int)t.nodes.size(), Place, 1, L"Recycle Bin", shellfolder::kRecycleBin, false, false, false);
+        add(t, (int)t.nodes.size(), Section, 0, FX_T("Places"), FX_T(""), false);
+        add(t, (int)t.nodes.size(), Place, 1, FX_T("This PC"), shellfolder::kThisPC, false, false, false);
+        add(t, (int)t.nodes.size(), Place, 1, FX_T("Network"), shellfolder::kNetwork, false, false, false);
+        add(t, (int)t.nodes.size(), Place, 1, FX_T("Recycle Bin"), shellfolder::kRecycleBin, false, false, false);
     }
     storage(t);
 }
@@ -425,9 +425,9 @@ int end_of(const Tree& t, int row)
 void mark_current(Tree& t)
 {
     t.cur = -1;
-    std::wstring now_key = t.current;
+    fx::PathStr now_key = t.current;
     fold(now_key);
-    auto look = [&](const std::wstring& key) {
+    auto look = [&](const fx::PathStr& key) {
         if (key.empty())
             return;
         const std::vector<int>* rows = rows_with(t, key);
@@ -472,8 +472,8 @@ void collapse(Tree& t, int row)
 // otherwise than its path says).
 struct Sub
 {
-    std::wstring name, path;
-    std::wstring key;   // `path` folded, on the reader (it was folded three times a subfolder on the frame thread)
+    fx::PathStr name, path;
+    fx::PathStr key;    // `path` folded, on the reader (it was folded three times a subfolder on the frame thread)
 };
 
 void expand(Tree& t, int row, bool fresh = false);
@@ -486,15 +486,15 @@ void expand(Tree& t, int row, bool fresh = false);
 // refused, as before (nothing to show under it); any other failure leaves the
 // row as it was; a read that stopped part way merges what it reached and
 // takes nothing out.
-void loaded(int pane, const std::wstring& path, const std::shared_ptr<std::vector<Sub>>& names,
-            const std::shared_ptr<std::vector<std::wstring>>& hidden, uint32_t error)
+void loaded(int pane, const fx::PathStr& path, const std::shared_ptr<std::vector<Sub>>& names,
+            const std::shared_ptr<std::vector<fx::PathStr>>& hidden, uint32_t error)
 {
     Tree* t = find(pane);
     if (!t)
         return;
     int row = -1;
     {
-        std::wstring key = path;
+        fx::PathStr key = path;
         fold(key);
         if (const std::vector<int>* rows = rows_with(*t, key))
             for (const int i : *rows)
@@ -527,9 +527,9 @@ void loaded(int pane, const std::wstring& path, const std::shared_ptr<std::vecto
     t->nodes[(size_t)row].opened  = ++tick;
     if (part) {
         // (Looked up in a set: a find in the list for each was n * m.)
-        std::vector<std::wstring>&       had = t->nodes[(size_t)row].hidden;
-        std::unordered_set<std::wstring> known(had.begin(), had.end());
-        for (std::wstring& h : *hidden)
+        std::vector<fx::PathStr>&        had = t->nodes[(size_t)row].hidden;
+        std::unordered_set<fx::PathStr>  known(had.begin(), had.end());
+        for (fx::PathStr& h : *hidden)
             if (known.insert(h).second)
                 had.push_back(std::move(h));
     } else
@@ -552,7 +552,7 @@ void loaded(int pane, const std::wstring& path, const std::shared_ptr<std::vecto
         bool   shown = false;
         size_t sub   = 0;   // its index in `names`
     };
-    std::unordered_map<std::wstring, Now> now;   // folded path -> shown already, which
+    std::unordered_map<fx::PathStr, Now> now;    // folded path -> shown already, which
     now.reserve(names->size());
     for (size_t i = 0; i < names->size(); ++i)
         now.emplace((*names)[i].key, Now{ false, i });
@@ -574,7 +574,7 @@ void loaded(int pane, const std::wstring& path, const std::shared_ptr<std::vecto
             const Sub& s = (*names)[it->second.sub];
             Node&      c = t->nodes[(size_t)shown[k].first];
             if (c.path != s.path) {
-                const std::wstring was = c.path;
+                const fx::PathStr was = c.path;
                 c.path                 = s.path;
                 ui::TreeRow cr         = t->model.rows()[(size_t)shown[k].first];
                 cr.label               = narrow(s.name);
@@ -582,7 +582,7 @@ void loaded(int pane, const std::wstring& path, const std::shared_ptr<std::vecto
                 // What is open under it says its new name too.
                 for (int d = shown[k].first + 1; d < shown[k].second; ++d) {
                     Node& u = t->nodes[(size_t)d];
-                    if (u.path.size() > was.size() && u.path[was.size()] == L'\\' && same(u.path.substr(0, was.size()), was))
+                    if (u.path.size() > was.size() && u.path[was.size()] == FX_T('\\') && same(u.path.substr(0, was.size()), was))
                         u.path = s.path + u.path.substr(was.size());
                 }
             }
@@ -653,9 +653,9 @@ void loaded(int pane, const std::wstring& path, const std::shared_ptr<std::vecto
 struct ReadTask
 {
     int          pane = 0;
-    std::wstring path;
+    fx::PathStr  path;
     bool         all = false, fresh = false;
-    std::wstring lane;      // its disk
+    fx::PathStr  lane;      // its disk
     int          most = 2;  // how many of its disk's may be read at once
 };
 
@@ -663,22 +663,22 @@ const int kMostReads = 4;
 
 std::mutex                           g_read_m;
 std::deque<ReadTask>                 g_reads;
-std::unordered_map<std::wstring, int> g_lane_busy;
+std::unordered_map<fx::PathStr, int> g_lane_busy;
 int                                  g_readers = 0;
 
 // The disk a path is on, from its text alone (nothing asked of the disk here).
-std::wstring lane_of(const std::wstring& path)
+fx::PathStr lane_of(const fx::PathStr& path)
 {
     if (mtp::is_mtp(path)) {
         mtp::Where w;
-        return mtp::split(path, w) ? L"mtp:" + w.device : std::wstring(L"mtp:");
+        return mtp::split(path, w) ? FX_T("mtp:") + w.device : fx::PathStr(FX_T("mtp:"));
     }
-    std::wstring k;
-    if (path.compare(0, 2, L"\\\\") == 0) {
+    fx::PathStr k;
+    if (path.compare(0, 2, FX_T("\\\\")) == 0) {
         // "\\server\share": up to the share.
-        size_t cut = path.find(L'\\', 2);
-        if (cut != std::wstring::npos)
-            cut = path.find(L'\\', cut + 1);
+        size_t cut = path.find(FX_T('\\'), 2);
+        if (cut != fx::PathStr::npos)
+            cut = path.find(FX_T('\\'), cut + 1);
         k = path.substr(0, cut);
     } else
         k = path.substr(0, 2);
@@ -741,14 +741,14 @@ void expand(Tree& t, int row, bool fresh)
     task.fresh = fresh;
     task.lane  = lane_of(n.path);
     // (Asked here: the kind of a drive is kept once known; a device or a share: two.)
-    task.most  = mtp::is_mtp(n.path) || n.path.compare(0, 2, L"\\\\") == 0 ? 2 : sizes::threads_for(n.path, 2);
+    task.most  = mtp::is_mtp(n.path) || n.path.compare(0, 2, FX_T("\\\\")) == 0 ? 2 : sizes::threads_for(n.path, 2);
     queue_read(std::move(task));
 }
 
 void read_task(const ReadTask& task)
 {
     const int           pane  = task.pane;
-    const std::wstring& path  = task.path;
+    const fx::PathStr&  path  = task.path;
     const bool          all   = task.all;
     const bool          fresh = task.fresh;
     {
@@ -774,7 +774,7 @@ void read_task(const ReadTask& task)
         // Folders only, and not the hidden or system ones.
         Listing               dirs;
         std::vector<uint32_t> from;   // each kept entry's index in `l` (for its path)
-        auto                  hidden = std::make_shared<std::vector<std::wstring>>();   // those left out, folded
+        auto                  hidden = std::make_shared<std::vector<fx::PathStr>>();    // those left out, folded
         // The names moved, not copied (the entries point into them by offset,
         // so `l`'s entries read them from `dirs` as well): a folder of 100,000
         // files copied all its names to keep its few folders.
@@ -787,7 +787,7 @@ void read_task(const ReadTask& task)
                 dirs.entries.push_back(e);
                 from.push_back(i);
             } else {
-                std::wstring k(dirs.name(e), e.len);
+                fx::PathStr k(dirs.name(e), e.len);
                 fold(k);
                 hidden->push_back(std::move(k));
             }
@@ -803,15 +803,15 @@ void read_task(const ReadTask& task)
                 s.path = l.paths[from[i]];
             else {
                 s.path = path;
-                if (s.path.back() != L'\\')
-                    s.path += L'\\';
+                if (s.path.back() != FX_T('\\'))
+                    s.path += FX_T('\\');
                 s.path += s.name;
             }
             s.key = s.path;
             fold(s.key);
             names->push_back(std::move(s));
         }
-        const std::wstring p     = path;
+        const fx::PathStr  p     = path;
         const uint32_t     error = l.error;   // (why it stopped, if it did: loaded())
         dil::post([pane, p, names, hidden, error] { loaded(pane, p, names, hidden, error); });
     }
@@ -828,8 +828,8 @@ void step_reveal(Tree& t)
     // by a pass over every row at each step down.
     int best = -1;
     {
-        auto consider = [&](const std::wstring& prefix) {
-            std::wstring key = prefix;
+        auto consider = [&](const fx::PathStr& prefix) {
+            fx::PathStr key = prefix;
             fold(key);
             const std::vector<int>* rows = rows_with(t, key);
             if (!rows)
@@ -842,7 +842,7 @@ void step_reveal(Tree& t)
         };
         consider(t.wanted);
         for (size_t cut = t.wanted.size(); cut-- > 0;)
-            if (t.wanted[cut] == L'\\') {
+            if (t.wanted[cut] == FX_T('\\')) {
                 consider(t.wanted.substr(0, cut + 1));   // "C:\" (a root keeps its '\')
                 if (cut > 0)
                     consider(t.wanted.substr(0, cut));
@@ -865,10 +865,10 @@ void step_reveal(Tree& t)
         // share, a round trip each time.)
         const Node&  n    = t.nodes[(size_t)best];
         size_t       from = n.path.size();
-        while (from < t.wanted.size() && t.wanted[from] == L'\\')
+        while (from < t.wanted.size() && t.wanted[from] == FX_T('\\'))
             ++from;
-        const size_t cut  = t.wanted.find(L'\\', from);
-        std::wstring next = t.wanted.substr(from, cut == std::wstring::npos ? std::wstring::npos : cut - from);
+        const size_t cut  = t.wanted.find(FX_T('\\'), from);
+        fx::PathStr next = t.wanted.substr(from, cut == fx::PathStr::npos ? fx::PathStr::npos : cut - from);
         fold(next);
         if (!next.empty() && std::find(n.hidden.begin(), n.hidden.end(), next) != n.hidden.end()) {
             t.wanted.clear();
@@ -902,10 +902,10 @@ void step_restore(Tree& t)
     // The rows still to open, by their folded paths (each row was compared
     // with every one of them: a tree put back with many folders open did rows
     // times those at every folder that came in).
-    std::unordered_multimap<std::wstring, size_t> want;   // folded path -> its place in `restoring`
+    std::unordered_multimap<fx::PathStr, size_t> want;    // folded path -> its place in `restoring`
     want.reserve(t.restoring.size());
     for (size_t k = 0; k < t.restoring.size(); ++k) {
-        std::wstring key = t.restoring[k].second;
+        fx::PathStr key = t.restoring[k].second;
         fold(key);
         want.emplace(std::move(key), k);
     }
@@ -983,16 +983,16 @@ const size_t kMostWatched = 64;
 
 struct Watched
 {
-    std::wstring  path;
+    fx::PathStr   path;
     watch::Handle handle;   // null: it could not start, or it failed since
     uint64_t      id = 0;   // which start this is (a batch of an earlier one is dropped)
 };
-std::unordered_map<std::wstring, Watched> g_watched;   // folded path -> its watch
+std::unordered_map<fx::PathStr, Watched> g_watched;    // folded path -> its watch
 uint64_t                                  g_watch_ids = 0;
 
-std::wstring folded(const std::wstring& s)
+fx::PathStr folded(const fx::PathStr& s)
 {
-    std::wstring k = s;
+    fx::PathStr k = s;
     fold(k);
     return k;
 }
@@ -1007,15 +1007,15 @@ bool changes_folders(const Tree& t, int row, const watch::Batch& b)
     // row: the children are not looked at at all (a row with 50,000
     // subfolders made a set of them all for every batch of a busy folder).
     // folded name -> 0 gone, 1 folder wanted, 2 folder not wanted; and a wanted one's name as it is now
-    std::unordered_map<std::wstring, std::pair<int, std::wstring>> asked;
-    for (const std::wstring& name : b.gone)
-        asked.emplace(folded(name), std::make_pair(0, std::wstring()));
+    std::unordered_map<fx::PathStr, std::pair<int, fx::PathStr>> asked;
+    for (const fx::PathStr& name : b.gone)
+        asked.emplace(folded(name), std::make_pair(0, fx::PathStr()));
     const bool all = cfg::b("tree.showHidden");
     for (const Entry& e : b.present.entries) {
         if (!Listing::is_dir(e))
             continue;
         const bool         wanted = all || !(e.attrs & (os::kAttrHidden | os::kAttrSystem));
-        const std::wstring name(b.present.name(e), e.len);
+        const fx::PathStr  name(b.present.name(e), e.len);
         asked[folded(name)] = { wanted ? 1 : 2, name };   // (here now wins over gone)
     }
     if (asked.empty())
@@ -1030,7 +1030,7 @@ bool changes_folders(const Tree& t, int row, const watch::Batch& b)
         if (it->second.first != 1)
             return true;   // shown, and gone or hidden since
         // Shown, and renamed in its case only: its row says the old name.
-        const std::wstring& name = it->second.second;
+        const fx::PathStr& name = it->second.second;
         if (c.path.size() < name.size() || c.path.compare(c.path.size() - name.size(), name.size(), name) != 0)
             return true;
         ++wanted_seen;
@@ -1043,21 +1043,21 @@ bool changes_folders(const Tree& t, int row, const watch::Batch& b)
 }
 
 // Rows found empty whose folder is being looked at again (check_empty): one look at a time each.
-std::unordered_set<std::wstring> g_checking;
+std::unordered_set<fx::PathStr> g_checking;
 
 // A row found empty heard more than could be told (overflow, relist): whether
 // it has a folder the tree shows now is asked on a thread, and its arrow comes
 // back only if so.
-void check_empty(const std::wstring& key, const std::wstring& path)
+void check_empty(const fx::PathStr& key, const fx::PathStr& path)
 {
     if (path.empty() || !g_checking.insert(key).second)
         return;
     const bool all = cfg::b("tree.showHidden");
     std::thread([key, path, all] {
-        std::wstring pattern = path;
-        if (pattern.back() != L'\\')
-            pattern += L'\\';
-        pattern += L'*';
+        fx::PathStr pattern = path;
+        if (pattern.back() != FX_T('\\'))
+            pattern += FX_T('\\');
+        pattern += FX_T('*');
         bool any = false;
         // Not under a folder Filo is renaming, moving or deleting right now
         // (watch::hold_off), as read_task(): this look's handle made Windows
@@ -1066,7 +1066,7 @@ void check_empty(const std::wstring& key, const std::wstring& path)
         if (reading.ok())
             os::list_dir(long_path(pattern), os::kListFolders, [&](const os::DirItem& f) {
                 if (!(f.attrs & os::kAttrDir) ||
-                    (f.name[0] == L'.' && (f.name[1] == 0 || (f.name[1] == L'.' && f.name[2] == 0))))
+                    (f.name[0] == FX_T('.') && (f.name[1] == 0 || (f.name[1] == FX_T('.') && f.name[2] == 0))))
                     return true;
                 if (all || !(f.attrs & (os::kAttrHidden | os::kAttrSystem)))
                     any = true;
@@ -1099,7 +1099,7 @@ void check_empty(const std::wstring& key, const std::wstring& path)
     }).detach();
 }
 
-void on_watch(const std::wstring& key, uint64_t id, const std::shared_ptr<watch::Batch>& b)
+void on_watch(const fx::PathStr& key, uint64_t id, const std::shared_ptr<watch::Batch>& b)
 {
     const auto w = g_watched.find(key);
     if (w == g_watched.end() || w->second.id != id || !w->second.handle)
@@ -1156,7 +1156,7 @@ void on_watch(const std::wstring& key, uint64_t id, const std::shared_ptr<watch:
 void sync_watches()
 {
     // Every folder open in some tree (or found empty), ranked: expanded first, then by when opened last.
-    std::unordered_map<std::wstring, std::pair<uint64_t, std::wstring>> open;
+    std::unordered_map<fx::PathStr, std::pair<uint64_t, fx::PathStr>> open;
     for (auto& it : g_trees) {
         const Tree& t = *it.second;
         for (size_t i = 0; i < t.nodes.size(); ++i) {
@@ -1192,7 +1192,7 @@ void sync_watches()
     for (const auto& o : open) {
         if (g_watched.count(o.first))
             continue;
-        const std::wstring key = o.first;
+        const fx::PathStr  key = o.first;
         const uint64_t     id  = ++g_watch_ids;
         Watched            w;
         w.path   = o.second.second;
@@ -1235,7 +1235,7 @@ void sync_drives(Tree& t)
     // The drives start after Overview, when it is there.
     if (head + 1 < (int)t.nodes.size() && t.nodes[(size_t)head + 1].path == shellfolder::kOverview)
         ++head;
-    const std::vector<std::wstring> drives = os::drive_roots();
+    const std::vector<fx::PathStr> drives = os::drive_roots();
     // Those shown, from the last: out when no longer there.
     std::vector<std::pair<int, int>> shown;
     for (int i = head + 1; i < (int)t.nodes.size() && t.model.rows()[(size_t)i].kind != Section;) {
@@ -1245,13 +1245,13 @@ void sync_drives(Tree& t)
     }
     for (size_t k = shown.size(); k-- > 0;) {
         bool there = false;
-        for (const std::wstring& d : drives)
+        for (const fx::PathStr& d : drives)
             there = there || same(d, t.nodes[(size_t)shown[k].first].path);
         if (!there)
             remove_rows(t, shown[k].first, shown[k].second);
     }
     int at = head + 1;
-    for (const std::wstring& d : drives) {
+    for (const fx::PathStr& d : drives) {
         const bool here = at < (int)t.nodes.size() && t.model.rows()[(size_t)at].kind == Drive;
         if (here && same(t.nodes[(size_t)at].path, d)) {
             at = end_of(t, at);
@@ -1269,7 +1269,7 @@ void sync_devices(Tree& t)
 {
     struct Want
     {
-        std::wstring name, path;
+        fx::PathStr  name, path;
         bool         openable;
     };
     std::vector<Want> want;
@@ -1303,7 +1303,7 @@ void sync_devices(Tree& t)
                 at = i;
                 break;
             }
-        add(t, at, Section, 0, L"Devices", L"", false);   // (where Storage starts, with Places off: above it, add())
+        add(t, at, Section, 0, FX_T("Devices"), FX_T(""), false);   // (where Storage starts, with Places off: above it, add())
         head = at;
     }
     // Those shown, from the last: out when no longer wanted.
@@ -1357,9 +1357,9 @@ void devices_changed()
         sync_devices(*it.second);
 }
 
-void folder_changed(const std::wstring& folder)
+void folder_changed(const fx::PathStr& folder)
 {
-    std::wstring key = folder;
+    fx::PathStr key = folder;
     fold(key);
     for (auto& it : g_trees) {
         Tree&                   t    = *it.second;
@@ -1445,7 +1445,7 @@ void rebuild_all()
         t.nodes.clear();
         t.by_key_stale = true;
         fill(t);
-        t.wanted = cfg::b("tree.follow") ? t.current : std::wstring();
+        t.wanted = cfg::b("tree.follow") ? t.current : fx::PathStr();
         t.reread.clear();
         mark_current(t);
         restore_rows(t, open);
@@ -1492,7 +1492,7 @@ void pins_changed()
 {
     bool gone = false;
     for (auto& it : g_trees)
-        gone = refill(*it.second, L"Pinned") || gone;
+        gone = refill(*it.second, FX_T("Pinned")) || gone;
     if (gone)
         sync_watches();   // (an opened pin taken out: its watch goes)
 }
@@ -1501,7 +1501,7 @@ void recent_changed()
 {
     bool gone = false;
     for (auto& it : g_trees)
-        gone = refill(*it.second, L"Recent") || gone;
+        gone = refill(*it.second, FX_T("Recent")) || gone;
     if (gone)
         sync_watches();
 }
@@ -1580,13 +1580,13 @@ std::string path_of(int pane, int row)
     return t && row >= 0 && row < (int)t->nodes.size() ? narrow(t->nodes[(size_t)row].path) : std::string();
 }
 
-void reveal(int pane, const std::wstring& path)
+void reveal(int pane, const fx::PathStr& path)
 {
     Tree* t = find(pane);
     if (!t)
         return;
     t->current = path;
-    t->wanted  = cfg::b("tree.follow") ? path : std::wstring();
+    t->wanted  = cfg::b("tree.follow") ? path : fx::PathStr();
     t->reread.clear();
     mark_current(*t);
     step_reveal(*t);

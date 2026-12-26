@@ -102,7 +102,7 @@ std::unordered_map<std::string, std::pair<std::string, std::string>> g_own;
 dil::VecModel<ui::KeyRow>                                            g_rows;
 dil::TimerHandle                                                     g_save;
 
-std::wstring file() { return cfg::folder() + L"\\keys.json"; }
+fx::PathStr file() { return cfg::folder() + FX_T("\\keys.json"); }
 
 int index_of(const std::string& id)
 {

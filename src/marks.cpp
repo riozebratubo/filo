@@ -1,5 +1,7 @@
 // Marks kept by path -- see marks.h.
 
+#include "src/os.h"
+
 #include "src/marks.h"
 
 #include "src/config.h"
@@ -22,15 +24,15 @@ namespace {
 // One folder's marked names. Never changed once made: an edit makes another.
 struct Set
 {
-    std::wstring                                dir;    // as it was given (saved so)
-    std::vector<std::wstring>                   list;   // the names, as marked
+    fx::PathStr                                 dir;    // as it was given (saved so)
+    std::vector<fx::PathStr>                    list;   // the names, as marked
     std::unordered_multimap<uint64_t, uint32_t> index;  // name_hash -> its place in `list`
 
-    bool has(const wchar_t* name, int len) const
+    bool has(const fx::Char* name, int len) const
     {
         const auto range = index.equal_range(name_hash(name, len));
         for (auto it = range.first; it != range.second; ++it) {
-            const std::wstring& n = list[it->second];
+            const fx::PathStr& n = list[it->second];
             if (same_name(n.data(), (int)n.size(), name, len))
                 return true;
         }
@@ -39,7 +41,7 @@ struct Set
 };
 using SetPtr = std::shared_ptr<const Set>;
 
-SetPtr make(const std::wstring& dir, std::vector<std::wstring> list)
+SetPtr make(const fx::PathStr& dir, std::vector<fx::PathStr> list)
 {
     auto s  = std::make_shared<Set>();
     s->dir  = dir;
@@ -51,42 +53,42 @@ SetPtr make(const std::wstring& dir, std::vector<std::wstring> list)
 }
 
 // A folder's path as a key: without its last '\' (a drive's root keeps it), folded.
-std::wstring trimmed(std::wstring dir)
+fx::PathStr trimmed(fx::PathStr dir)
 {
-    while (dir.size() > 3 && dir.back() == L'\\')
+    while (dir.size() > 3 && dir.back() == FX_T('\\'))
         dir.pop_back();
     return dir;
 }
-std::wstring key_of(const std::wstring& dir)
+fx::PathStr key_of(const fx::PathStr& dir)
 {
-    std::wstring k = trimmed(dir);
+    fx::PathStr k = trimmed(dir);
     fold(k);
     return k;
 }
 
-std::wstring join_dir(const std::wstring& dir, const std::wstring& rest)
+fx::PathStr join_dir(const fx::PathStr& dir, const fx::PathStr& rest)
 {
     if (rest.empty())
         return dir;
-    return dir.empty() || dir.back() == L'\\' ? dir + rest : dir + L"\\" + rest;
+    return dir.empty() || dir.back() == FX_T('\\') ? dir + rest : dir + FX_T("\\") + rest;
 }
 
 // "C:\a\b.txt" -> "C:\a" and "b.txt"; a drive's root -> "C:\".
-bool split_path(const std::wstring& given, std::wstring& parent, std::wstring& leaf)
+bool split_path(const fx::PathStr& given, fx::PathStr& parent, fx::PathStr& leaf)
 {
-    const std::wstring path = trimmed(given);
-    const size_t       cut  = path.find_last_of(L'\\');
-    if (cut == std::wstring::npos || cut + 1 >= path.size())
+    const fx::PathStr  path = trimmed(given);
+    const size_t       cut  = path.find_last_of(FX_T('\\'));
+    if (cut == fx::PathStr::npos || cut + 1 >= path.size())
         return false;
     parent = path.substr(0, cut);
-    if (parent.size() == 2 && parent[1] == L':')
-        parent += L'\\';
+    if (parent.size() == 2 && parent[1] == FX_T(':'))
+        parent += FX_T('\\');
     leaf = path.substr(cut + 1);
     return !parent.empty();
 }
 
 std::mutex                              g_lock;   // over g_sets
-std::unordered_map<std::wstring, SetPtr> g_sets;  // folded folder -> its marks
+std::unordered_map<fx::PathStr, SetPtr> g_sets;   // folded folder -> its marks
 std::atomic<size_t>                     g_folders{ 0 };   // g_sets.size(), read without the lock
 std::atomic<uint64_t>                   g_gen{ 1 };
 
@@ -94,14 +96,14 @@ std::mutex              g_ready_lock;
 std::condition_variable g_ready_cv;
 std::atomic<bool>       g_ready{ false };
 
-SetPtr find_locked(const std::wstring& key)
+SetPtr find_locked(const fx::PathStr& key)
 {
     const auto it = g_sets.find(key);
     return it == g_sets.end() ? nullptr : it->second;
 }
 
 // `s` (null or empty: none) is now folder `key`'s marks. Under the lock.
-void put_locked(const std::wstring& key, SetPtr s)
+void put_locked(const fx::PathStr& key, SetPtr s)
 {
     if (!s || s->list.empty())
         g_sets.erase(key);
@@ -112,7 +114,7 @@ void put_locked(const std::wstring& key, SetPtr s)
 
 void changed() { g_gen.fetch_add(1, std::memory_order_acq_rel); }
 
-std::wstring file() { return cfg::folder() + L"\\marks.txt"; }
+fx::PathStr file() { return cfg::folder() + FX_T("\\marks.txt"); }
 
 // ---- saving ----------------------------------------------------------------------
 
@@ -132,14 +134,14 @@ void write_now()
         for (const auto& it : g_sets)
             all.push_back(it.second);
     }
-    std::wstring text = L"filo-marks 1\n";
+    fx::PathStr text = FX_T("filo-marks 1\n");
     for (const SetPtr& s : all) {
-        text += L'>';
+        text += FX_T('>');
         text += s->dir;
-        text += L'\n';
-        for (const std::wstring& n : s->list) {
+        text += FX_T('\n');
+        for (const fx::PathStr& n : s->list) {
             text += n;
-            text += L'\n';
+            text += FX_T('\n');
         }
     }
     make_folders(cfg::folder());
@@ -161,36 +163,36 @@ void save_soon()
 
 // ---- reading ---------------------------------------------------------------------
 
-void read_file(std::vector<std::pair<std::wstring, std::vector<std::wstring>>>& out)
+void read_file(std::vector<std::pair<fx::PathStr, std::vector<fx::PathStr>>>& out)
 {
     std::string bytes;
     if (!os::read_file(long_path(file()), bytes, 256ll << 20, os::kReadSequential))
         return;
     if (bytes.empty())
         return;
-    const std::wstring text = widen(bytes);
+    const fx::PathStr  text = widen(bytes);
     size_t             at   = 0;
     bool               first = true;
     while (at < text.size()) {
-        size_t end = text.find(L'\n', at);
-        if (end == std::wstring::npos)
+        size_t end = text.find(FX_T('\n'), at);
+        if (end == fx::PathStr::npos)
             end = text.size();
         size_t stop = end;
-        if (stop > at && text[stop - 1] == L'\r')
+        if (stop > at && text[stop - 1] == FX_T('\r'))
             --stop;
-        const wchar_t* line = text.data() + at;
+        const fx::Char* line = text.data() + at;
         const size_t   len  = stop - at;
         at                  = end + 1;
         if (first) {
             first = false;
-            if (len < 10 || std::wstring(line, 10) != L"filo-marks")
+            if (len < 10 || fx::PathStr(line, 10) != FX_T("filo-marks"))
                 return;   // not ours
             continue;
         }
         if (len == 0)
             continue;
-        if (line[0] == L'>')
-            out.push_back({ std::wstring(line + 1, len - 1), {} });
+        if (line[0] == FX_T('>'))
+            out.push_back({ fx::PathStr(line + 1, len - 1), {} });
         else if (!out.empty())
             out.back().second.emplace_back(line, len);
     }
@@ -204,10 +206,10 @@ struct Cache
 {
     uint64_t            gen = 0;
     const Listing*      l   = nullptr;
-    std::wstring        dir;
+    fx::PathStr         dir;
     size_t              unders = 0;      // how many of l.under were looked up
     bool                below  = false;  // some folder at or under `dir` has marks
-    std::wstring        prefix;          // key_of(dir) with a '\' after it
+    fx::PathStr         prefix;          // key_of(dir) with a '\' after it
     SetPtr              own;
     std::vector<SetPtr> under;
     bool                any = false;
@@ -231,8 +233,8 @@ const Cache& cache_for(const Listing& l)
         c.own    = find_locked(key_of(l.dir));
         c.any    = c.own != nullptr;
         c.prefix = key_of(l.dir);
-        if (c.prefix.empty() || c.prefix.back() != L'\\')
-            c.prefix += L'\\';
+        if (c.prefix.empty() || c.prefix.back() != FX_T('\\'))
+            c.prefix += FX_T('\\');
         c.below = c.any;
         if (!c.below)
             for (const auto& it : g_sets)
@@ -258,9 +260,9 @@ const Cache& cache_for(const Listing& l)
 void load_async(void (*loaded)())
 {
     std::thread([loaded] {
-        std::vector<std::pair<std::wstring, std::vector<std::wstring>>> read;
+        std::vector<std::pair<fx::PathStr, std::vector<fx::PathStr>>> read;
         read_file(read);
-        std::vector<std::pair<std::wstring, SetPtr>> made;
+        std::vector<std::pair<fx::PathStr, SetPtr>> made;
         made.reserve(read.size());
         for (auto& r : read)
             if (!r.second.empty() && !r.first.empty())
@@ -274,8 +276,8 @@ void load_async(void (*loaded)())
                     continue;
                 }
                 // Marked before the file was in (a key in the first moment): both.
-                std::vector<std::wstring> list = have->list;
-                for (const std::wstring& n : m.second->list)
+                std::vector<fx::PathStr> list = have->list;
+                for (const fx::PathStr& n : m.second->list)
                     if (!have->has(n.data(), (int)n.size()))
                         list.push_back(n);
                 g_sets[m.first] = make(have->dir, std::move(list));
@@ -337,7 +339,7 @@ void fill(const Listing& l, std::vector<uint8_t>& out)
     }
 }
 
-size_t count(const std::wstring& dir)
+size_t count(const fx::PathStr& dir)
 {
     if (g_folders.load(std::memory_order_relaxed) == 0)
         return 0;
@@ -346,29 +348,29 @@ size_t count(const std::wstring& dir)
     return s ? s->list.size() : 0;
 }
 
-std::vector<std::wstring> names(const std::wstring& dir)
+std::vector<fx::PathStr> names(const fx::PathStr& dir)
 {
     std::lock_guard<std::mutex> lock(g_lock);
     const SetPtr                s = find_locked(key_of(dir));
-    return s ? s->list : std::vector<std::wstring>();
+    return s ? s->list : std::vector<fx::PathStr>();
 }
 
-std::vector<std::wstring> set(const std::wstring& dir, const std::vector<std::wstring>& names, bool on)
+std::vector<fx::PathStr> set(const fx::PathStr& dir, const std::vector<fx::PathStr>& names, bool on)
 {
-    std::vector<std::wstring> did;
+    std::vector<fx::PathStr> did;
     if (dir.empty() || names.empty())
         return did;
-    const std::wstring key = key_of(dir);
+    const fx::PathStr key = key_of(dir);
     {
         std::lock_guard<std::mutex> lock(g_lock);
         const SetPtr old = find_locked(key);
         if (on) {
-            std::vector<std::wstring> list = old ? old->list : std::vector<std::wstring>();
+            std::vector<fx::PathStr> list = old ? old->list : std::vector<fx::PathStr>();
             // Those not marked yet, each once (a name given twice: by a hash
             // of the ones taken, not each against each -- Mark on 100,000).
-            std::vector<std::wstring>                   added;
+            std::vector<fx::PathStr>                    added;
             std::unordered_multimap<uint64_t, uint32_t> taken;
-            for (const std::wstring& n : names) {
+            for (const fx::PathStr& n : names) {
                 if (n.empty() || (old && old->has(n.data(), (int)n.size())))
                     continue;
                 const uint64_t h   = name_hash(n.data(), (int)n.size());
@@ -391,17 +393,17 @@ std::vector<std::wstring> set(const std::wstring& dir, const std::vector<std::ws
                 return did;
             SetPtr gone;
             {
-                std::vector<std::wstring> drop;
-                for (const std::wstring& n : names)
+                std::vector<fx::PathStr> drop;
+                for (const fx::PathStr& n : names)
                     if (old->has(n.data(), (int)n.size()))
                         drop.push_back(n);
                 if (drop.empty())
                     return did;
                 gone = make(dir, std::move(drop));
             }
-            std::vector<std::wstring> list;
+            std::vector<fx::PathStr> list;
             list.reserve(old->list.size());
-            for (const std::wstring& n : old->list) {
+            for (const fx::PathStr& n : old->list) {
                 if (gone->has(n.data(), (int)n.size()))
                     did.push_back(n);
                 else
@@ -415,12 +417,12 @@ std::vector<std::wstring> set(const std::wstring& dir, const std::vector<std::ws
     return did;
 }
 
-std::vector<std::wstring> clear(const std::wstring& dir)
+std::vector<fx::PathStr> clear(const fx::PathStr& dir)
 {
-    std::vector<std::wstring> did;
+    std::vector<fx::PathStr> did;
     {
         std::lock_guard<std::mutex> lock(g_lock);
-        const std::wstring          key = key_of(dir);
+        const fx::PathStr           key = key_of(dir);
         const SetPtr                old = find_locked(key);
         if (!old)
             return did;
@@ -432,11 +434,11 @@ std::vector<std::wstring> clear(const std::wstring& dir)
     return did;
 }
 
-bool prune(const std::wstring& dir, const std::function<bool(const wchar_t*, int)>& present)
+bool prune(const fx::PathStr& dir, const std::function<bool(const fx::Char*, int)>& present)
 {
     if (g_folders.load(std::memory_order_relaxed) == 0)
         return false;
-    const std::wstring key = key_of(dir);
+    const fx::PathStr  key = key_of(dir);
     SetPtr             old;
     {
         std::lock_guard<std::mutex> lock(g_lock);
@@ -444,9 +446,9 @@ bool prune(const std::wstring& dir, const std::function<bool(const wchar_t*, int
     }
     if (!old)
         return false;
-    std::vector<std::wstring> keep;
+    std::vector<fx::PathStr> keep;
     keep.reserve(old->list.size());
-    for (const std::wstring& n : old->list)
+    for (const fx::PathStr& n : old->list)
         if (present(n.data(), (int)n.size()))
             keep.push_back(n);
     if (keep.size() == old->list.size())
@@ -462,7 +464,7 @@ bool prune(const std::wstring& dir, const std::function<bool(const wchar_t*, int
     return true;
 }
 
-bool moved(const std::vector<std::pair<std::wstring, std::wstring>>& pairs, std::vector<std::wstring>* touched)
+bool moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs, std::vector<fx::PathStr>* touched)
 {
     if (g_folders.load(std::memory_order_relaxed) == 0)
         return false;
@@ -470,21 +472,21 @@ bool moved(const std::vector<std::pair<std::wstring, std::wstring>>& pairs, std:
     {
         std::lock_guard<std::mutex> lock(g_lock);
         for (const auto& pr : pairs) {
-            std::wstring from_dir, from_leaf, to_dir, to_leaf;
+            fx::PathStr from_dir, from_leaf, to_dir, to_leaf;
             if (!split_path(pr.first, from_dir, from_leaf) || !split_path(pr.second, to_dir, to_leaf))
                 continue;
             // The item itself: its mark goes with it.
-            const std::wstring fk  = key_of(from_dir);
+            const fx::PathStr  fk  = key_of(from_dir);
             const SetPtr       src = find_locked(fk);
             if (src && src->has(from_leaf.data(), (int)from_leaf.size())) {
-                std::vector<std::wstring> left;
-                for (const std::wstring& n : src->list)
+                std::vector<fx::PathStr> left;
+                for (const fx::PathStr& n : src->list)
                     if (!same_name(n.data(), (int)n.size(), from_leaf.data(), (int)from_leaf.size()))
                         left.push_back(n);
                 put_locked(fk, make(src->dir, std::move(left)));
-                const std::wstring        tk  = key_of(to_dir);
+                const fx::PathStr         tk  = key_of(to_dir);
                 const SetPtr              dst = find_locked(tk);
-                std::vector<std::wstring> list = dst ? dst->list : std::vector<std::wstring>();
+                std::vector<fx::PathStr> list = dst ? dst->list : std::vector<fx::PathStr>();
                 if (!dst || !dst->has(to_leaf.data(), (int)to_leaf.size()))
                     list.push_back(to_leaf);
                 put_locked(tk, make(dst ? dst->dir : trimmed(to_dir), std::move(list)));
@@ -495,23 +497,23 @@ bool moved(const std::vector<std::pair<std::wstring, std::wstring>>& pairs, std:
                 }
             }
             // A folder: the marks in it and under it, to where it went.
-            const std::wstring old_key = key_of(pr.first);
-            const std::wstring old_pre = old_key + L"\\";
-            const std::wstring to_path = trimmed(pr.second);
-            std::vector<std::wstring> keys;
+            const fx::PathStr old_key = key_of(pr.first);
+            const fx::PathStr old_pre = old_key + FX_T("\\");
+            const fx::PathStr to_path = trimmed(pr.second);
+            std::vector<fx::PathStr> keys;
             for (const auto& it : g_sets)
                 if (it.first == old_key || it.first.compare(0, old_pre.size(), old_pre) == 0)
                     keys.push_back(it.first);
-            for (const std::wstring& k : keys) {
+            for (const fx::PathStr& k : keys) {
                 const SetPtr s = find_locked(k);
                 if (!s)
                     continue;   // (merged into another already)
-                const std::wstring now   = to_path + s->dir.substr(std::min(s->dir.size(), trimmed(pr.first).size()));
-                const std::wstring nk    = key_of(now);
+                const fx::PathStr now   = to_path + s->dir.substr(std::min(s->dir.size(), trimmed(pr.first).size()));
+                const fx::PathStr  nk    = key_of(now);
                 const SetPtr       there = find_locked(nk);
-                std::vector<std::wstring> list = s->list;
+                std::vector<fx::PathStr> list = s->list;
                 if (there)
-                    for (const std::wstring& n : there->list)
+                    for (const fx::PathStr& n : there->list)
                         if (!s->has(n.data(), (int)n.size()))
                             list.push_back(n);
                 put_locked(k, nullptr);

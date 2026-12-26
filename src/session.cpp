@@ -25,7 +25,7 @@ namespace {
 
 struct Closed
 {
-    std::wstring folder;
+    fx::PathStr  folder;
     int          slot = 0;
     uint64_t    at   = 0;   // os::ticks_ms() when it closed
 };
@@ -34,30 +34,30 @@ std::vector<Geo>          g_slots;      // by number, from 0; w == 0: never seen
 std::vector<bool>         g_used;
 std::vector<Geo>          g_closed;     // places windows closed at, the newest last
 std::vector<Closed>       g_closing;    // this run's closes, in order
-std::vector<std::wstring> g_last;       // the last session's windows
-std::wstring              g_last_folder;
-std::vector<std::wstring> g_slot_folders;   // by window number: the folder it showed last
-std::vector<std::wstring> g_pins;          // the Pinned section, once the user changed it
+std::vector<fx::PathStr>  g_last;       // the last session's windows
+fx::PathStr               g_last_folder;
+std::vector<fx::PathStr>  g_slot_folders;   // by window number: the folder it showed last
+std::vector<fx::PathStr>  g_pins;          // the Pinned section, once the user changed it
 bool                      g_pins_set = false;
 // The folders gone to, newest first: the tree's Recent section and the palette.
-std::vector<std::wstring> g_recent;
+std::vector<fx::PathStr>  g_recent;
 const size_t              kMaxRecent = 50;
 
 struct View
 {
-    std::wstring folder;   // lower case
+    fx::PathStr  folder;   // lower case
     int          mode = 0, size = 96;
 };
 struct Columns
 {
-    std::wstring     folder;   // lower case
+    fx::PathStr      folder;   // lower case
     std::vector<int> pairs;    // field, width, field, width...
 };
 std::vector<Columns> g_columns;   // the newest last, as the views
 
 struct Sort
 {
-    std::wstring folder;   // lower case
+    fx::PathStr  folder;   // lower case
     int          key        = 0;
     bool         descending = false;
 };
@@ -66,7 +66,7 @@ std::vector<Sort> g_sorts;   // the newest last, as the views
 std::vector<View> g_views;   // the newest last; the oldest go when there are too many
 const size_t      kMaxViews = 3000;
 
-std::wstring lowered(std::wstring s)
+fx::PathStr lowered(fx::PathStr s)
 {
     os::lower(s);
     return s;
@@ -79,11 +79,11 @@ std::wstring lowered(std::wstring s)
 template <class T>
 struct Index
 {
-    std::unordered_map<std::wstring, size_t> at;
+    std::unordered_map<fx::PathStr, size_t> at;
     bool                                      dirty = true;
 
     // The entry for `key` in `list`, or nullptr.
-    T* find(std::vector<T>& list, const std::wstring& key)
+    T* find(std::vector<T>& list, const fx::PathStr& key)
     {
         if (dirty) {
             at.clear();
@@ -101,12 +101,12 @@ Index<Columns> g_columns_at;
 Index<Sort>    g_sorts_at;
 dil::TimerHandle          g_save;
 
-bool same_folder(const std::wstring& a, const std::wstring& b)
+bool same_folder(const fx::PathStr& a, const fx::PathStr& b)
 {
     return os::same_text(a, b);
 }
 
-std::wstring file() { return cfg::folder() + L"\\session.json"; }
+fx::PathStr file() { return cfg::folder() + FX_T("\\session.json"); }
 
 dil::json::Value to_json(const Geo& g)
 {
@@ -156,15 +156,15 @@ Geo from_json(const dil::json::Value& v)
 struct Snap
 {
     std::vector<Geo>          slots, closed;
-    std::vector<std::wstring> last;
-    std::wstring              last_folder;
-    std::vector<std::wstring> slot_folders;
+    std::vector<fx::PathStr>  last;
+    fx::PathStr               last_folder;
+    std::vector<fx::PathStr>  slot_folders;
     std::vector<View>         views;
     std::vector<Columns>      columns;
     std::vector<Sort>         sorts;
     bool                      pins_set = false;
-    std::vector<std::wstring> pins, recent;
-    std::wstring              dir, file;   // cfg::folder(), and session.json in it
+    std::vector<fx::PathStr>  pins, recent;
+    fx::PathStr               dir, file;   // cfg::folder(), and session.json in it
     uint64_t                  serial = 0;  // later snapshots have larger ones
 };
 
@@ -205,14 +205,14 @@ void write(const Snap& s)
     for (const Geo& g : s.closed)
         closed.push_back(to_json(g));
     dil::json::Value last = dil::json::array();
-    for (const std::wstring& f : s.last)
+    for (const fx::PathStr& f : s.last)
         last.push_back(dil::json::Value(narrow(f)));
     root.set("places", slots);
     root.set("closed", closed);
     root.set("lastWindows", last);
     root.set("lastFolder", dil::json::Value(narrow(s.last_folder)));
     dil::json::Value slot_folders = dil::json::array();
-    for (const std::wstring& f : s.slot_folders)
+    for (const fx::PathStr& f : s.slot_folders)
         slot_folders.push_back(dil::json::Value(narrow(f)));
     root.set("windowFolders", slot_folders);
     dil::json::Value views = dil::json::array();
@@ -246,12 +246,12 @@ void write(const Snap& s)
     root.set("sorts", sorts);
     if (s.pins_set) {
         dil::json::Value pins = dil::json::array();
-        for (const std::wstring& f : s.pins)
+        for (const fx::PathStr& f : s.pins)
             pins.push_back(dil::json::Value(narrow(f)));
         root.set("pins", pins);
     }
     dil::json::Value recent = dil::json::array();
-    for (const std::wstring& f : s.recent)
+    for (const fx::PathStr& f : s.recent)
         recent.push_back(dil::json::Value(narrow(f)));
     root.set("recent", recent);
     const std::string text = root.dump(2) + "\n";
@@ -343,7 +343,7 @@ void load()
             g_last.push_back(widen(v.str()));
     g_last_folder = widen(root["lastFolder"].to_string());
     for (const dil::json::Value& v : root["windowFolders"])
-        g_slot_folders.push_back(v.is_string() ? widen(v.str()) : std::wstring());
+        g_slot_folders.push_back(v.is_string() ? widen(v.str()) : fx::PathStr());
     for (const dil::json::Value& v : root["views"]) {
         View w;
         w.folder = widen(v["folder"].to_string());
@@ -405,7 +405,7 @@ void put_newest(std::vector<T>& list, Index<T>& index, T item)
     index.dirty = true;   // the others moved up a place
 }
 
-bool columns_of(const std::wstring& folder, std::vector<int>& field_width_pairs)
+bool columns_of(const fx::PathStr& folder, std::vector<int>& field_width_pairs)
 {
     const Columns* c = g_columns_at.find(g_columns, lowered(folder));
     if (!c)
@@ -414,7 +414,7 @@ bool columns_of(const std::wstring& folder, std::vector<int>& field_width_pairs)
     return true;
 }
 
-void set_columns(const std::wstring& folder, const std::vector<int>& field_width_pairs)
+void set_columns(const fx::PathStr& folder, const std::vector<int>& field_width_pairs)
 {
     if (folder.empty())
         return;
@@ -425,7 +425,7 @@ void set_columns(const std::wstring& folder, const std::vector<int>& field_width
     save_soon();
 }
 
-bool sort_of(const std::wstring& folder, int& key, bool& descending)
+bool sort_of(const fx::PathStr& folder, int& key, bool& descending)
 {
     const Sort* o = g_sorts_at.find(g_sorts, lowered(folder));
     if (!o)
@@ -435,7 +435,7 @@ bool sort_of(const std::wstring& folder, int& key, bool& descending)
     return true;
 }
 
-void set_sort(const std::wstring& folder, int key, bool descending)
+void set_sort(const fx::PathStr& folder, int key, bool descending)
 {
     if (folder.empty())
         return;
@@ -447,9 +447,9 @@ void set_sort(const std::wstring& folder, int key, bool descending)
     save_soon();
 }
 
-void forget_layout(const std::wstring& folder)
+void forget_layout(const fx::PathStr& folder)
 {
-    const std::wstring name = lowered(folder);
+    const fx::PathStr name = lowered(folder);
     for (size_t i = g_sorts.size(); i-- > 0;)
         if (g_sorts[i].folder == name)
             g_sorts.erase(g_sorts.begin() + (ptrdiff_t)i);
@@ -461,7 +461,7 @@ void forget_layout(const std::wstring& folder)
     save_soon();
 }
 
-bool view_of(const std::wstring& folder, int& mode, int& size)
+bool view_of(const fx::PathStr& folder, int& mode, int& size)
 {
     const View* v = g_views_at.find(g_views, lowered(folder));
     if (!v)
@@ -471,7 +471,7 @@ bool view_of(const std::wstring& folder, int& mode, int& size)
     return true;
 }
 
-void set_view(const std::wstring& folder, int mode, int size)
+void set_view(const fx::PathStr& folder, int mode, int size)
 {
     if (folder.empty())
         return;
@@ -485,14 +485,14 @@ void set_view(const std::wstring& folder, int mode, int size)
 
 // The usual six until the user changes the pins: asked of Windows once, not
 // at every look (each navigation, palette letter and menu asked all six).
-const std::vector<std::wstring>& default_pins()
+const std::vector<fx::PathStr>& default_pins()
 {
-    static const std::vector<std::wstring> usual_pins = [] {
-        std::vector<std::wstring> out;
+    static const std::vector<fx::PathStr> usual_pins = [] {
+        std::vector<fx::PathStr> out;
         const os::Folder usual[] = { os::Folder::Desktop,  os::Folder::Documents, os::Folder::Downloads,
                                      os::Folder::Pictures, os::Folder::Music,     os::Folder::Videos };
         for (const os::Folder id : usual) {
-            const std::wstring path = os::known_folder(id);
+            const fx::PathStr path = os::known_folder(id);
             if (!path.empty())
                 out.push_back(path);
         }
@@ -502,19 +502,19 @@ const std::vector<std::wstring>& default_pins()
 }
 
 // The pins now, without a copy.
-const std::vector<std::wstring>& pin_list() { return g_pins_set ? g_pins : default_pins(); }
+const std::vector<fx::PathStr>& pin_list() { return g_pins_set ? g_pins : default_pins(); }
 
-std::vector<std::wstring> pins() { return pin_list(); }
+std::vector<fx::PathStr> pins() { return pin_list(); }
 
-bool is_pinned(const std::wstring& folder)
+bool is_pinned(const fx::PathStr& folder)
 {
-    for (const std::wstring& f : pin_list())
+    for (const fx::PathStr& f : pin_list())
         if (same_folder(f, folder))
             return true;
     return false;
 }
 
-void toggle_pin(const std::wstring& folder)
+void toggle_pin(const fx::PathStr& folder)
 {
     if (folder.empty())
         return;
@@ -544,13 +544,13 @@ void move_pin(int from, int to)
         to = n - 1;
     if (from < 0 || from >= n || from == to)
         return;
-    std::wstring f = g_pins[(size_t)from];
+    fx::PathStr f = g_pins[(size_t)from];
     g_pins.erase(g_pins.begin() + from);
     g_pins.insert(g_pins.begin() + to, f);
     save_soon();
 }
 
-void pin_at(const std::wstring& folder, int at)
+void pin_at(const fx::PathStr& folder, int at)
 {
     if (folder.empty())
         return;
@@ -570,9 +570,9 @@ void pin_at(const std::wstring& folder, int at)
 namespace {
 
 // A path without its last '\' (a drive's root keeps it).
-std::wstring trimmed(std::wstring s)
+fx::PathStr trimmed(fx::PathStr s)
 {
-    while (s.size() > 3 && s.back() == L'\\')
+    while (s.size() > 3 && s.back() == FX_T('\\'))
         s.pop_back();
     return s;
 }
@@ -586,7 +586,7 @@ bool rekey(std::vector<T>& list, Index<T>& index, const Now& now_of)
     std::vector<uint8_t> moved(list.size(), 0);
     bool                 any = false;
     for (size_t i = 0; i < list.size(); ++i) {
-        const std::wstring now = now_of(list[i].folder);
+        const fx::PathStr now = now_of(list[i].folder);
         if (now.empty())
             continue;
         list[i].folder = lowered(now);
@@ -595,7 +595,7 @@ bool rekey(std::vector<T>& list, Index<T>& index, const Now& now_of)
     }
     if (!any)
         return false;
-    std::unordered_set<std::wstring> moved_keys, kept;
+    std::unordered_set<fx::PathStr> moved_keys, kept;
     for (size_t i = 0; i < list.size(); ++i)
         if (moved[i])
             moved_keys.insert(list[i].folder);
@@ -616,13 +616,13 @@ bool rekey(std::vector<T>& list, Index<T>& index, const Now& now_of)
 
 } // namespace
 
-void paths_moved(const std::vector<std::pair<std::wstring, std::wstring>>& pairs, bool& pins, bool& recent)
+void paths_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs, bool& pins, bool& recent)
 {
     pins = recent = false;
     // Lower-case old path -> where it is now. (Never a drive's root.)
-    std::unordered_map<std::wstring, std::wstring> to_of;
+    std::unordered_map<fx::PathStr, fx::PathStr> to_of;
     for (const auto& pr : pairs) {
-        std::wstring from = lowered(trimmed(pr.first));
+        fx::PathStr from = lowered(trimmed(pr.first));
         if (from.size() <= 3 || pr.second.empty())
             continue;
         to_of[std::move(from)] = trimmed(pr.second);
@@ -633,26 +633,26 @@ void paths_moved(const std::vector<std::pair<std::wstring, std::wstring>>& pairs
     // the rest of it after; "" when nothing it is in moved. One look-up a
     // folder of it -- not every record against every pair (a batch rename of
     // thousands, the session's thousands of records).
-    auto now_of = [&](const std::wstring& path) -> std::wstring {
-        const std::wstring low = lowered(path);   // (the same length: the rest is cut from `path`)
+    auto now_of = [&](const fx::PathStr& path) -> fx::PathStr {
+        const fx::PathStr low = lowered(path);    // (the same length: the rest is cut from `path`)
         for (size_t cut = low.size(); cut > 0;) {
             const auto it = to_of.find(low.substr(0, cut));
             if (it != to_of.end())
                 return it->second + path.substr(cut);
-            const size_t up = low.find_last_of(L'\\', cut - 1);
-            if (up == std::wstring::npos)
+            const size_t up = low.find_last_of(FX_T('\\'), cut - 1);
+            if (up == fx::PathStr::npos)
                 break;
             cut = up;
         }
-        return std::wstring();
+        return fx::PathStr();
     };
     // A list of paths (pins, Recent): each moved one where it is now, the
     // first of two that are one folder now kept -- with `once` (two windows
     // of the last session may show one folder).
-    auto follow = [&](std::vector<std::wstring>& list, bool once) {
+    auto follow = [&](std::vector<fx::PathStr>& list, bool once) {
         bool any = false;
-        for (std::wstring& p : list) {
-            std::wstring now = now_of(p);
+        for (fx::PathStr& p : list) {
+            fx::PathStr now = now_of(p);
             if (!now.empty()) {
                 p   = std::move(now);
                 any = true;
@@ -660,10 +660,10 @@ void paths_moved(const std::vector<std::pair<std::wstring, std::wstring>>& pairs
         }
         if (!any || !once)
             return any;
-        std::vector<std::wstring> out;
-        for (const std::wstring& p : list) {
+        std::vector<fx::PathStr> out;
+        for (const fx::PathStr& p : list) {
             bool twice = false;
-            for (const std::wstring& o : out)
+            for (const fx::PathStr& o : out)
                 twice = twice || same_folder(o, p);
             if (!twice)
                 out.push_back(p);
@@ -673,7 +673,7 @@ void paths_moved(const std::vector<std::pair<std::wstring, std::wstring>>& pairs
     };
     bool changed = false;
     {
-        std::vector<std::wstring> list = pin_list();
+        std::vector<fx::PathStr> list = pin_list();
         if (follow(list, true)) {
             g_pins     = std::move(list);
             g_pins_set = true;
@@ -688,7 +688,7 @@ void paths_moved(const std::vector<std::pair<std::wstring, std::wstring>>& pairs
     changed = follow(g_last, false) || changed;
     changed = follow(g_slot_folders, false) || changed;
     {
-        const std::wstring now = now_of(g_last_folder);
+        const fx::PathStr now = now_of(g_last_folder);
         if (!now.empty()) {
             g_last_folder = now;
             changed       = true;
@@ -701,9 +701,9 @@ void paths_moved(const std::vector<std::pair<std::wstring, std::wstring>>& pairs
         save_soon();
 }
 
-std::vector<std::wstring> recents() { return g_recent; }
+std::vector<fx::PathStr> recents() { return g_recent; }
 
-bool add_recent(const std::wstring& folder)
+bool add_recent(const fx::PathStr& folder)
 {
     if (folder.empty())
         return false;
@@ -721,7 +721,7 @@ bool add_recent(const std::wstring& folder)
     return true;
 }
 
-void forget_recent(const std::wstring& folder)
+void forget_recent(const fx::PathStr& folder)
 {
     for (size_t i = 0; i < g_recent.size(); ++i)
         if (same_folder(g_recent[i], folder)) {
@@ -773,7 +773,7 @@ void update(int slot, const Geo& g)
     save_soon();
 }
 
-void release(int slot, const Geo& g, const std::wstring& folder)
+void release(int slot, const Geo& g, const fx::PathStr& folder)
 {
     if (slot >= 0 && slot < (int)g_used.size())
         g_used[(size_t)slot] = false;
@@ -814,11 +814,11 @@ void end()
     write(snap());   // here and now: Filo may end right after
 }
 
-std::vector<std::wstring> last_windows() { return g_last; }
+std::vector<fx::PathStr> last_windows() { return g_last; }
 
-std::wstring last_folder() { return g_last_folder; }
+fx::PathStr last_folder() { return g_last_folder; }
 
-void set_last_folder(const std::wstring& folder)
+void set_last_folder(const fx::PathStr& folder)
 {
     if (folder == g_last_folder)
         return;
@@ -826,12 +826,12 @@ void set_last_folder(const std::wstring& folder)
     save_soon();
 }
 
-std::wstring slot_folder(int slot)
+fx::PathStr slot_folder(int slot)
 {
-    return slot >= 0 && slot < (int)g_slot_folders.size() ? g_slot_folders[(size_t)slot] : std::wstring();
+    return slot >= 0 && slot < (int)g_slot_folders.size() ? g_slot_folders[(size_t)slot] : fx::PathStr();
 }
 
-void set_slot_folder(int slot, const std::wstring& folder)
+void set_slot_folder(int slot, const fx::PathStr& folder)
 {
     if (slot < 0 || folder.empty() || folder == slot_folder(slot))
         return;

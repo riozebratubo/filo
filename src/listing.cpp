@@ -24,17 +24,17 @@ namespace {
 // names use, at a table lookup a character. Filled by listing_init(), before
 // any worker runs -- not a function's static, whose first use would be two
 // workers at once.
-wchar_t g_upper[65536];
+fx::Char g_upper[65536];
 
 // What names are ordered by (and only ordered: two names are the same name by
 // g_upper alone): upper case, and a letter with an accent as the letter under
 // it, so a-cedilla-a-tilde-o stands beside "acao" rather than after "zebra". Punctuation
 // and symbols keep their code order. Filled with g_upper.
-wchar_t g_order[65536];
+fx::Char g_order[65536];
 
-inline const wchar_t* upper_table() { return g_upper; }
+inline const fx::Char* upper_table() { return g_upper; }
 
-inline bool digit(wchar_t c) { return c >= L'0' && c <= L'9'; }
+inline bool digit(fx::Char c) { return c >= FX_T('0') && c <= FX_T('9'); }
 
 } // namespace
 
@@ -43,33 +43,33 @@ void listing_init()
     listing_tables(g_upper, g_order);
 }
 
-void fold(std::wstring& s)
+void fold(fx::PathStr& s)
 {
-    for (wchar_t& c : s)
+    for (fx::Char& c : s)
         c = g_upper[(uint16_t)c];
 }
 
-bool device_name(const std::wstring& name)
+bool device_name(const fx::PathStr& name)
 {
-    std::wstring base = name.substr(0, name.find(L'.'));
-    while (!base.empty() && base.back() == L' ')
+    fx::PathStr base = name.substr(0, name.find(FX_T('.')));
+    while (!base.empty() && base.back() == FX_T(' '))
         base.pop_back();
-    for (wchar_t& ch : base)
-        if (ch >= L'a' && ch <= L'z')
-            ch = (wchar_t)(ch - L'a' + L'A');
-    if (base == L"CON" || base == L"PRN" || base == L"AUX" || base == L"NUL" || base == L"CONIN$" || base == L"CONOUT$")
+    for (fx::Char& ch : base)
+        if (ch >= FX_T('a') && ch <= FX_T('z'))
+            ch = (fx::Char)(ch - FX_T('a') + FX_T('A'));
+    if (base == FX_T("CON") || base == FX_T("PRN") || base == FX_T("AUX") || base == FX_T("NUL") || base == FX_T("CONIN$") || base == FX_T("CONOUT$"))
         return true;
-    if (base.size() == 4 && (base.compare(0, 3, L"COM") == 0 || base.compare(0, 3, L"LPT") == 0)) {
-        const wchar_t d = base[3];
-        return (d >= L'1' && d <= L'9') || d == 0x00B9 || d == 0x00B2 || d == 0x00B3;
+    if (base.size() == 4 && (base.compare(0, 3, FX_T("COM")) == 0 || base.compare(0, 3, FX_T("LPT")) == 0)) {
+        const fx::Char d = base[3];
+        return (d >= FX_T('1') && d <= FX_T('9')) || d == 0x00B9 || d == 0x00B2 || d == 0x00B3;
     }
     return false;
 }
 
-std::string bad_name_why(const std::wstring& name, bool disk)
+std::string bad_name_why(const fx::PathStr& name, bool disk)
 {
-    for (const wchar_t c : name)
-        if (c < 32 || wcschr(L"\\/:*?\"<>|", c))
+    for (const fx::Char c : name)
+        if (c < 32 || wcschr(FX_T("\\/:*?\"<>|"), c))
             return "a name cannot have any of  \\ / : * ? \" < > |  nor a control character";
     if (name.size() > 255)
         return "a name can have 255 characters at most";
@@ -80,16 +80,16 @@ std::string bad_name_why(const std::wstring& name, bool disk)
 
 // Searching goes by g_order, not g_upper: without case and without accents,
 // so "acao" finds "Ação" (and "ação" finds "Acao") -- the way names are sorted.
-void fold_search(std::wstring& s)
+void fold_search(fx::PathStr& s)
 {
-    for (wchar_t& c : s)
+    for (fx::Char& c : s)
         c = g_order[(uint16_t)c];
 }
 
-bool is_pattern(const wchar_t* needle, int n)
+bool is_pattern(const fx::Char* needle, int n)
 {
     for (int k = 0; k < n; ++k)
-        if (needle[k] == L'*' || needle[k] == L'?')
+        if (needle[k] == FX_T('*') || needle[k] == FX_T('?'))
             return true;
     return false;
 }
@@ -98,17 +98,17 @@ bool is_pattern(const wchar_t* needle, int n)
 // whole name, as Windows' own "*.mp3": the letters written are the hits.
 // Classic one-star backtracking: on a miss after a star, the star takes one
 // more letter and the hits from there are dropped.
-bool glob(const wchar_t* name, int len, const wchar_t* needle, int n, std::vector<int>* hits)
+bool glob(const fx::Char* name, int len, const fx::Char* needle, int n, std::vector<int>* hits)
 {
     int    i = 0, j = 0, star = -1, mark = 0;
     size_t hmark = 0;
     while (i < len) {
-        if (j < n && needle[j] != L'*' && (needle[j] == L'?' || g_order[(uint16_t)name[i]] == needle[j])) {
-            if (hits && needle[j] != L'?')
+        if (j < n && needle[j] != FX_T('*') && (needle[j] == FX_T('?') || g_order[(uint16_t)name[i]] == needle[j])) {
+            if (hits && needle[j] != FX_T('?'))
                 hits->push_back(i);
             ++i;
             ++j;
-        } else if (j < n && needle[j] == L'*') {
+        } else if (j < n && needle[j] == FX_T('*')) {
             star  = j++;
             mark  = i;
             hmark = hits ? hits->size() : 0;
@@ -121,17 +121,17 @@ bool glob(const wchar_t* name, int len, const wchar_t* needle, int n, std::vecto
             return false;
         }
     }
-    while (j < n && needle[j] == L'*')
+    while (j < n && needle[j] == FX_T('*'))
         ++j;
     return j == n;
 }
 
-int match(const wchar_t* name, int len, const wchar_t* needle, int n, bool partial, int* at, std::vector<int>* hits)
+int match(const fx::Char* name, int len, const fx::Char* needle, int n, bool partial, int* at, std::vector<int>* hits)
 {
     if (n <= 0)
         return 2;
     for (int k = 0; k < n; ++k) {
-        if (needle[k] != L'*' && needle[k] != L'?')
+        if (needle[k] != FX_T('*') && needle[k] != FX_T('?'))
             continue;
         // Wildcards: the whole name against the pattern, full match or none.
         if (glob(name, len, needle, n, hits)) {
@@ -143,7 +143,7 @@ int match(const wchar_t* name, int len, const wchar_t* needle, int n, bool parti
             hits->clear();
         return 0;
     }
-    const wchar_t first = needle[0];
+    const fx::Char first = needle[0];
     for (int s = 0; s + n <= len; ++s) {
         if (g_order[(uint16_t)name[s]] != first)
             continue;
@@ -177,26 +177,26 @@ int match(const wchar_t* name, int len, const wchar_t* needle, int n, bool parti
 
 namespace {
 
-inline bool alnum(wchar_t c)
+inline bool alnum(fx::Char c)
 {
     // Letters and digits of any script: what is not punctuation, a space or a symbol.
-    if (c >= L'0' && c <= L'9')
+    if (c >= FX_T('0') && c <= FX_T('9'))
         return true;
     // (0x2000-0x2FFF: general punctuation, arrows, symbols, boxes.)
-    return g_upper[(uint16_t)c] != c || (c >= L'A' && c <= L'Z') ||
+    return g_upper[(uint16_t)c] != c || (c >= FX_T('A') && c <= FX_T('Z')) ||
            (c >= 0x00C0 && c != 0x00D7 && c != 0x00F7 && !(c >= 0x2000 && c < 0x3000));
 }
 
-inline bool lower(wchar_t c) { return g_upper[(uint16_t)c] != c; }
+inline bool lower(fx::Char c) { return g_upper[(uint16_t)c] != c; }
 
 // Where a word starts: the name's start, after a space or punctuation
 // ("my_report", "a-b", "x.y", "(1)"), a capital after a small letter
 // ("myReport"), digits after letters and letters after digits ("img2024").
-bool word_start(const wchar_t* name, int i)
+bool word_start(const fx::Char* name, int i)
 {
     if (i == 0)
         return true;
-    const wchar_t a = name[i - 1], b = name[i];
+    const fx::Char a = name[i - 1], b = name[i];
     if (!alnum(a))
         return alnum(b);
     if (lower(a) && alnum(b) && !digit(b) && !lower(b))
@@ -205,17 +205,17 @@ bool word_start(const wchar_t* name, int i)
 }
 
 // The stem's length: up to the last dot (a leading dot is part of the name).
-int stem_len(const wchar_t* name, int len)
+int stem_len(const fx::Char* name, int len)
 {
     for (int i = len - 1; i > 0; --i)
-        if (name[i] == L'.')
+        if (name[i] == FX_T('.'))
             return i;
     return len;
 }
 
 } // namespace
 
-int match_score(const wchar_t* name, int len, const wchar_t* needle, int n, bool partial, std::vector<int>* hits)
+int match_score(const fx::Char* name, int len, const fx::Char* needle, int n, bool partial, std::vector<int>* hits)
 {
     if (hits)
         hits->clear();
@@ -342,18 +342,18 @@ int match_score(const wchar_t* name, int len, const wchar_t* needle, int n, bool
     return top - std::min(len - n, 100) / 4;
 }
 
-int compare_natural(const wchar_t* a, int na, const wchar_t* b, int nb)
+int compare_natural(const fx::Char* a, int na, const fx::Char* b, int nb)
 {
-    const wchar_t* up  = g_order;
+    const fx::Char* up  = g_order;
     int            tie = 0;   // the first place they differ only by an accent: what decides when nothing else does
     int i = 0, j = 0;
     while (i < na && j < nb) {
-        const wchar_t ca = a[i], cb = b[j];
+        const fx::Char ca = a[i], cb = b[j];
         if (digit(ca) && digit(cb)) {
             // Two runs of digits: the longer number (leading zeros aside) is the larger.
             int si = i, sj = j;
-            while (si < na && a[si] == L'0') ++si;
-            while (sj < nb && b[sj] == L'0') ++sj;
+            while (si < na && a[si] == FX_T('0')) ++si;
+            while (sj < nb && b[sj] == FX_T('0')) ++sj;
             int ei = si, ej = sj;
             while (ei < na && digit(a[ei])) ++ei;
             while (ej < nb && digit(b[ej])) ++ej;
@@ -367,11 +367,11 @@ int compare_natural(const wchar_t* a, int na, const wchar_t* b, int nb)
             j = ej;
             continue;
         }
-        const wchar_t ua = up[(uint16_t)ca], ub = up[(uint16_t)cb];
+        const fx::Char ua = up[(uint16_t)ca], ub = up[(uint16_t)cb];
         if (ua != ub)
             return ua < ub ? -1 : 1;
         if (tie == 0) {
-            const wchar_t xa = g_upper[(uint16_t)ca], xb = g_upper[(uint16_t)cb];
+            const fx::Char xa = g_upper[(uint16_t)ca], xb = g_upper[(uint16_t)cb];
             if (xa != xb)
                 tie = xa < xb ? -1 : 1;
         }
@@ -385,7 +385,7 @@ int compare_natural(const wchar_t* a, int na, const wchar_t* b, int nb)
     return na < nb ? -1 : na > nb ? 1 : 0;
 }
 
-uint64_t name_hash(const wchar_t* name, int len)
+uint64_t name_hash(const fx::Char* name, int len)
 {
     uint64_t h = 1469598103934665603ull;   // FNV-1a over the upper-cased units
     for (int i = 0; i < len; ++i) {
@@ -395,7 +395,7 @@ uint64_t name_hash(const wchar_t* name, int len)
     return h;
 }
 
-bool same_name(const wchar_t* a, int na, const wchar_t* b, int nb)
+bool same_name(const fx::Char* a, int na, const fx::Char* b, int nb)
 {
     if (na != nb)
         return false;
@@ -412,11 +412,11 @@ std::atomic<TypeNameFn> g_type_names{ nullptr };
 // Entries ia and ib in `spec`'s order. `tx`, `ty`: their type names, for a
 // sort by Type (null: by extension). `marked`: for a sort by Mark, each
 // entry's mark looked up once (null: asked of marks::has at each compare).
-bool entry_less(const Listing& l, const SortSpec& spec, uint32_t ia, uint32_t ib, const std::wstring* tx,
-                const std::wstring* ty, const uint8_t* marked = nullptr)
+bool entry_less(const Listing& l, const SortSpec& spec, uint32_t ia, uint32_t ib, const fx::PathStr* tx,
+                const fx::PathStr* ty, const uint8_t* marked = nullptr)
 {
     const Entry*   es    = l.entries.data();
-    const wchar_t* names = l.names.data();
+    const fx::Char* names = l.names.data();
     const Entry&   x     = es[ia];
     const Entry&   y     = es[ib];
     if (spec.folders_first) {
@@ -489,7 +489,7 @@ bool entry_less(const Listing& l, const SortSpec& spec, uint32_t ia, uint32_t ib
 
 void set_type_names(TypeNameFn fn) { g_type_names.store(fn); }
 
-const std::wstring* type_of(const Listing& l, uint32_t index)
+const fx::PathStr* type_of(const Listing& l, uint32_t index)
 {
     if (index < l.kinds.size() && !l.kinds[index].empty())
         return &l.kinds[index];
@@ -585,7 +585,7 @@ void sort_order(const Listing& l, const SortSpec& spec, std::vector<uint32_t>& o
     // By Type: each entry's type name looked up once (one per extension is
     // asked of the shell; the rest come from its cache), not at every comparison.
     // (Looked up here, on this thread: the comparisons then only read them.)
-    std::vector<const std::wstring*> types(n, nullptr);
+    std::vector<const fx::PathStr*> types(n, nullptr);
     for (uint32_t i : order)
         types[i] = type_of(l, i);
     sort_parallel(order, [&](uint32_t ia, uint32_t ib) { return entry_less(l, spec, ia, ib, types[ia], types[ib]); });

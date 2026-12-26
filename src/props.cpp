@@ -21,7 +21,7 @@ namespace props {
 namespace {
 
 int                       g_pane = 0;
-std::vector<std::wstring> g_paths;
+std::vector<fx::PathStr>  g_paths;
 
 const uint32_t kPinned   = 0x00080000;   // FILE_ATTRIBUTE_PINNED
 const uint32_t kUnpinned = 0x00100000;   // FILE_ATTRIBUTE_UNPINNED
@@ -101,7 +101,7 @@ namespace {
 // What the items have, read on a worker and shown on the frame thread.
 struct Read
 {
-    std::vector<std::wstring> paths;
+    std::vector<fx::PathStr>  paths;
     std::vector<uint32_t>     attrs;
     std::vector<int64_t>      c, m, a;      // FILETIME ticks, UTC
     bool                      folder = false;
@@ -125,14 +125,14 @@ void show(int pane, const Read& r)
                 return std::string();
         return text_of(v[0]);
     };
-    const std::wstring& p0   = g_paths[0];
-    const size_t        cut  = p0.find_last_of(L'\\');
+    const fx::PathStr&  p0   = g_paths[0];
+    const size_t        cut  = p0.find_last_of(FX_T('\\'));
     // A drive's root ("C:\") has nothing after its '\': it is its own name, in
     // no folder (the title was empty, and "C:" stood as where it is).
-    const bool root = cut != std::wstring::npos && cut + 1 >= p0.size();
-    ui::Props::set_title(g_paths.size() == 1 ? narrow(cut == std::wstring::npos || root ? p0 : p0.substr(cut + 1))
+    const bool root = cut != fx::PathStr::npos && cut + 1 >= p0.size();
+    ui::Props::set_title(g_paths.size() == 1 ? narrow(cut == fx::PathStr::npos || root ? p0 : p0.substr(cut + 1))
                                              : std::to_string(g_paths.size()) + " items");
-    ui::Props::set_where(narrow(cut == std::wstring::npos || root ? std::wstring() : p0.substr(0, cut)));
+    ui::Props::set_where(narrow(cut == fx::PathStr::npos || root ? fx::PathStr() : p0.substr(0, cut)));
     ui::Props::set_count((int)g_paths.size());
     ui::Props::set_created(date(r.c));
     ui::Props::set_modified(date(r.m));
@@ -158,7 +158,7 @@ void show(int pane, const Read& r)
 
 } // namespace
 
-void open(int pane, const std::vector<std::wstring>& paths)
+void open(int pane, const std::vector<fx::PathStr>& paths)
 {
     if (paths.empty())
         return;
@@ -170,7 +170,7 @@ void open(int pane, const std::vector<std::wstring>& paths)
         bridge::note(pane, "Reading the properties of " + std::to_string(paths.size()) + " items...", 4000);
     std::thread([pane, paths, asked] {
         auto r = std::make_shared<Read>();
-        for (const std::wstring& p : paths) {
+        for (const fx::PathStr& p : paths) {
             os::Info d;
             if (!os::stat(long_path(p), d))
                 continue;
@@ -296,7 +296,7 @@ void apply(bool set_created, const std::string& created, bool set_modified, cons
     r.kind  = jobs::Kind::Props;
     r.pane  = g_pane;
     r.props = ch;
-    for (const std::wstring& p : g_paths) {
+    for (const fx::PathStr& p : g_paths) {
         jobs::Item it;
         it.src = p;
         r.items.push_back(it);

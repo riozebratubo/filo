@@ -66,15 +66,52 @@ foreach ($f in $Files) {
                 $new = $new.Substring(0, $cm.Index) + (' ' * ($cm.Length - $grew)) + $new.Substring($cm.Index + $cm.Length)
             }
         }
-        if ($Literals) {
-            $new = [regex]::Replace($new, '(?<![\w"''])L("(?:[^"\\]|\\.)*")', 'FX_T($1)')
-            $new = [regex]::Replace($new, '(?<![\w"''])L(''(?:[^''\\]|\\.)+'')', 'FX_T($1)')
-        }
         if ($new -cne $line) { $changed = $true }
         $out[$i] = $new
     }
-    if (-not $changed) { continue }
     $new = $out -join $eol
+    if ($Literals) {
+        # Read as the compiler reads it: comments and narrow literals are stepped
+        # over whole ("Ctrl+L", "Alt+D" has no wide literal in it), a raw string
+        # to its own end, and only a literal with L before it is wrapped.
+        $sb = [Text.StringBuilder]::new($new.Length + 1024)
+        $n  = $new.Length
+        for ($k = 0; $k -lt $n;) {
+            $c = $new[$k]
+            if ($c -eq '/' -and $k + 1 -lt $n -and $new[$k + 1] -eq '/') {
+                $e = $new.IndexOf("`n", $k); if ($e -lt 0) { $e = $n }
+                [void]$sb.Append($new, $k, $e - $k); $k = $e; continue
+            }
+            if ($c -eq '/' -and $k + 1 -lt $n -and $new[$k + 1] -eq '*') {
+                $e = $new.IndexOf('*/', $k + 2); $e = if ($e -lt 0) { $n } else { $e + 2 }
+                [void]$sb.Append($new, $k, $e - $k); $k = $e; continue
+            }
+            $wide = $c -eq 'L' -and $k + 1 -lt $n -and ($new[$k + 1] -eq '"' -or $new[$k + 1] -eq "'") -and
+                    ($k -eq 0 -or $new[$k - 1] -notmatch '[\w]')
+            $at = if ($wide) { $k + 1 } else { $k }
+            $q  = $new[$at]
+            if ($q -eq '"' -and -not $wide -and $k -gt 0 -and $new[$k - 1] -eq 'R') {
+                # R"delim( ... )delim"
+                $open = $new.IndexOf('(', $k)
+                $end  = ')' + $new.Substring($k + 1, $open - $k - 1) + '"'
+                $e = $new.IndexOf($end, $open); $e = if ($e -lt 0) { $n } else { $e + $end.Length }
+                [void]$sb.Append($new, $k, $e - $k); $k = $e; continue
+            }
+            if ($q -eq '"' -or $q -eq "'") {
+                # (a digit separator -- 1'000 -- is not a character literal)
+                if ($q -eq "'" -and -not $wide -and $k -gt 0 -and $new[$k - 1] -match '[0-9a-fA-F]') { [void]$sb.Append($c); $k++; continue }
+                $e = $at + 1
+                while ($e -lt $n -and $new[$e] -ne $q -and $new[$e] -ne "`n") { if ($new[$e] -eq '\') { $e++ }; $e++ }
+                $e = [Math]::Min($e + 1, $n)
+                if ($wide) { [void]$sb.Append('FX_T(').Append($new, $at, $e - $at).Append(')'); $changed = $true }
+                else { [void]$sb.Append($new, $k, $e - $k) }
+                $k = $e; continue
+            }
+            [void]$sb.Append($c); $k++
+        }
+        $new = $sb.ToString()
+    }
+    if (-not $changed) { continue }
     if ($new -notmatch '#include "src/os\.h"' -and
         ((Split-Path $path -Leaf) -eq 'listing.h' -or $new -notmatch '#include "src/listing\.h"')) {
         $new = ([regex]'(?m)^#include ').Replace($new, "#include `"src/os.h`"$eol$eol#include ", 1)

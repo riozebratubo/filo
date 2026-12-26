@@ -1,5 +1,7 @@
 // Finding by name under a folder -- see walk.h.
 
+#include "src/os.h"
+
 #include "src/walk.h"
 #include "src/mtp.h"
 #include "src/watch.h"
@@ -23,8 +25,8 @@ namespace {
 // What the threads of one walk share.
 struct Shared
 {
-    std::wstring                                   root;
-    std::wstring                                   needle;
+    fx::PathStr                                    root;
+    fx::PathStr                                    needle;
     bool                                           partial = false;
     uint32_t                                       skip    = 0;
     bool                                           hide_ext = false;   // match a file's name without its extension
@@ -34,7 +36,7 @@ struct Shared
 
     std::mutex               m;
     std::condition_variable  more;
-    std::deque<std::wstring> todo;       // folders to read, relative to the root
+    std::deque<fx::PathStr>  todo;       // folders to read, relative to the root
     int                      busy  = 0;  // threads reading one
     int                      alive = 0;  // threads not yet returned
     int                      threads = 1;
@@ -44,11 +46,11 @@ struct Shared
 // in (src/jobs.cpp kStagePrefix):
 // never shown, and never searched -- the list leaves it out (bridge staging()),
 // and a search showed what was being unpacked in it.
-bool staging_folder(uint32_t attrs, const wchar_t* name, int len)
+bool staging_folder(uint32_t attrs, const fx::Char* name, int len)
 {
     if (!(attrs & FILE_ATTRIBUTE_DIRECTORY))
         return false;
-    for (const wchar_t* prefix : { L".filo-extract-" }) {
+    for (const fx::Char* prefix : { FX_T(".filo-extract-") }) {
         const int n = (int)wcslen(prefix);
         if (len > n && wcsncmp(name, prefix, (size_t)n) == 0)
             return true;
@@ -69,10 +71,10 @@ void worker(std::shared_ptr<Shared> sp)
     using clock = std::chrono::steady_clock;
     std::shared_ptr<Found>    chunk = std::make_shared<Found>();
     auto                      sent  = clock::now();
-    std::vector<std::wstring> subs;
+    std::vector<fx::PathStr>  subs;
 
     for (;;) {
-        std::wstring rel;
+        fx::PathStr rel;
         {
             std::unique_lock<std::mutex> lock(s.m);
             // Nothing to read now, and another thread is reading (a slow
@@ -92,10 +94,10 @@ void worker(std::shared_ptr<Shared> sp)
             ++s.busy;
         }
 
-        std::wstring dir = s.root;
+        fx::PathStr dir = s.root;
         if (!rel.empty()) {
-            if (dir.back() != L'\\')
-                dir += L'\\';
+            if (dir.back() != FX_T('\\'))
+                dir += FX_T('\\');
             dir += rel;
         }
         subs.clear();
@@ -109,14 +111,14 @@ void worker(std::shared_ptr<Shared> sp)
         const watch::Reading reading(dir);
         if (reading.ok())
             visit_dir(dir, *s.cancel, [&](const DirEntry& d) {
-            const wchar_t* name   = d.name;
+            const fx::Char* name   = d.name;
             const bool     is_dir = (d.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
             if ((d.attrs & s.skip) || staging_folder(d.attrs, name, d.len))
                 return;
             if (is_dir && !(d.attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
-                std::wstring sub = rel;
+                fx::PathStr sub = rel;
                 if (!sub.empty())
-                    sub += L'\\';
+                    sub += FX_T('\\');
                 sub.append(name, (size_t)d.len);
                 subs.push_back(std::move(sub));
             }
@@ -150,7 +152,7 @@ void worker(std::shared_ptr<Shared> sp)
         bool   over  = false;
         {
             std::lock_guard<std::mutex> lock(s.m);
-            for (std::wstring& sub : subs)
+            for (fx::PathStr& sub : subs)
                 s.todo.push_back(std::move(sub));
             --s.busy;
             over = s.busy == 0 && s.todo.empty();
@@ -190,12 +192,12 @@ void walk_device(std::shared_ptr<Shared> sp)
         using clock                  = std::chrono::steady_clock;
         std::shared_ptr<Found> chunk = std::make_shared<Found>();
         auto                   sent  = clock::now();
-        const bool done = mtp::walk(s.root, *s.cancel, [&](const std::wstring& rel, const Listing& l) {
+        const bool done = mtp::walk(s.root, *s.cancel, [&](const fx::PathStr& rel, const Listing& l) {
             uint32_t here = 0xFFFFFFFFu;
             for (const Entry& e : l.entries) {
                 if (e.attrs & s.skip)
                     continue;
-                const wchar_t* name  = l.name(e);
+                const fx::Char* name  = l.name(e);
                 const int      shown = s.hide_ext && !Listing::is_dir(e) && e.ext > 0 && e.ext < e.len ? e.ext : e.len;
                 const int      kind  = match(name, shown, s.needle.data(), (int)s.needle.size(), s.partial);
                 if (!kind)
@@ -230,7 +232,7 @@ void walk_device(std::shared_ptr<Shared> sp)
 
 } // namespace
 
-void walk(const std::wstring& root, const std::wstring& needle, bool partial,
+void walk(const fx::PathStr& root, const fx::PathStr& needle, bool partial,
           std::shared_ptr<std::atomic<bool>> cancel, std::function<void(std::shared_ptr<Found>)> on_chunk,
           std::function<void()> on_done, int threads, uint32_t skip_attrs, bool hide_ext)
 {
@@ -247,7 +249,7 @@ void walk(const std::wstring& root, const std::wstring& needle, bool partial,
         walk_device(s);
         return;
     }
-    s->todo.push_back(std::wstring());
+    s->todo.push_back(fx::PathStr());
     const int n = threads < 1 ? 1 : threads;
     s->alive    = n;   // before the first thread runs: they count themselves out
     s->threads  = n;

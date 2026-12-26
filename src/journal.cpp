@@ -56,11 +56,11 @@ struct RedoOut
     bool                             on = false;
     Step                             step;
     uint64_t                         era = 0;
-    std::unordered_set<std::wstring> did;   // pair_key() of each pair done
+    std::unordered_set<fx::PathStr>  did;   // pair_key() of each pair done
 };
 RedoOut g_redo_out;
 
-std::wstring upper(std::wstring s)
+fx::PathStr upper(fx::PathStr s)
 {
     os::upper(s);
     return s;
@@ -68,39 +68,39 @@ std::wstring upper(std::wstring s)
 
 // A pair, as a redo's and the step's are matched: by its source (a copy's
 // may be made under another name the second time), a new item by itself.
-std::wstring pair_key(const Pair& p) { return upper(p.from.empty() ? p.to : p.from); }
+fx::PathStr pair_key(const Pair& p) { return upper(p.from.empty() ? p.to : p.from); }
 
-std::wstring leaf_of(const std::wstring& p)
+fx::PathStr leaf_of(const fx::PathStr& p)
 {
-    const size_t cut = p.find_last_of(L'\\');
-    return cut == std::wstring::npos ? p : p.substr(cut + 1);
+    const size_t cut = p.find_last_of(FX_T('\\'));
+    return cut == fx::PathStr::npos ? p : p.substr(cut + 1);
 }
 
-std::wstring parent_of(const std::wstring& p)
+fx::PathStr parent_of(const fx::PathStr& p)
 {
-    const size_t cut = p.find_last_of(L'\\');
-    if (cut == std::wstring::npos)
-        return std::wstring();
-    return cut == 2 && p.size() > 1 && p[1] == L':' ? p.substr(0, 3) : p.substr(0, cut);
+    const size_t cut = p.find_last_of(FX_T('\\'));
+    if (cut == fx::PathStr::npos)
+        return fx::PathStr();
+    return cut == 2 && p.size() > 1 && p[1] == FX_T(':') ? p.substr(0, 3) : p.substr(0, cut);
 }
 
 std::string what_of(const Step& s)
 {
     const size_t n = s.pairs.size();
     // (A drive's root has nothing after its '\': by its own text, not `""`.)
-    auto one = [&](const std::wstring& p) {
-        const std::wstring leaf = leaf_of(p);
+    auto one = [&](const fx::PathStr& p) {
+        const fx::PathStr leaf = leaf_of(p);
         return n == 1 ? "\"" + narrow(leaf.empty() ? p : leaf) + "\"" : std::to_string(n) + " items";
     };
     switch (s.what) {
     case What::NewItem: return "new " + std::string(s.is_folder ? "folder " : "file ") + one(s.pairs[0].to);
     case What::Rename: return "rename of " + one(s.pairs[0].from);
-    case What::Copy: return "copy of " + one(n ? s.pairs[0].from : std::wstring());
-    case What::Move: return "move of " + one(n ? s.pairs[0].from : std::wstring());
-    case What::Recycle: return "delete of " + one(n ? s.pairs[0].from : std::wstring());
-    case What::Compress: return "compress to \"" + narrow(leaf_of(n ? s.pairs[0].to : std::wstring())) + "\"";
+    case What::Copy: return "copy of " + one(n ? s.pairs[0].from : fx::PathStr());
+    case What::Move: return "move of " + one(n ? s.pairs[0].from : fx::PathStr());
+    case What::Recycle: return "delete of " + one(n ? s.pairs[0].from : fx::PathStr());
+    case What::Compress: return "compress to \"" + narrow(leaf_of(n ? s.pairs[0].to : fx::PathStr())) + "\"";
     case What::Extract: return "extract of \"" + narrow(leaf_of(s.zip)) + "\"";
-    case What::Props: return "properties of " + one(n ? s.pairs[0].from : std::wstring());
+    case What::Props: return "properties of " + one(n ? s.pairs[0].from : fx::PathStr());
     }
     return std::string();
 }
@@ -122,20 +122,20 @@ bool run_undo(const Step& s, int pane)
     switch (s.what) {
     case What::Rename: {
         // One rename or a batch: each back to its old name, all at once.
-        std::vector<std::pair<std::wstring, std::wstring>> back;
+        std::vector<std::pair<fx::PathStr, fx::PathStr>> back;
         for (const Pair& p : s.pairs)
             back.push_back({ p.to, p.from });
         const int id = s.id;
-        ops::rename_many(back, [id](const std::vector<std::pair<std::wstring, std::wstring>>& done, bool all) {
+        ops::rename_many(back, [id](const std::vector<std::pair<fx::PathStr, fx::PathStr>>& done, bool all) {
             // Each renamed back by where it was (the step's `to`): one that
             // could not be stays to be tried again.
-            std::vector<std::wstring> keys;
+            std::vector<fx::PathStr> keys;
             for (const auto& d : done)
                 keys.push_back(d.first);
             undone(id, all && !done.empty(), keys);
             bridge::after_change();
             // A window inside one goes with it (deepest first); pins, Recent and views follow once for all.
-            bridge::items_renamed(std::vector<std::pair<std::wstring, std::wstring>>(done.rbegin(), done.rend()));
+            bridge::items_renamed(std::vector<std::pair<fx::PathStr, fx::PathStr>>(done.rbegin(), done.rend()));
         });
         return true;
     }
@@ -145,7 +145,7 @@ bool run_undo(const Step& s, int pane)
     case What::Extract: {
         // What was made goes to the Recycle Bin (one archive, however many sources).
         r.kind = jobs::Kind::Recycle;
-        std::unordered_set<std::wstring> seen;   // (a set: a list was n * n comparisons)
+        std::unordered_set<fx::PathStr> seen;    // (a set: a list was n * n comparisons)
         for (const Pair& p : s.pairs) {
             if (p.to.empty() || !seen.insert(p.to).second)
                 continue;
@@ -161,7 +161,7 @@ bool run_undo(const Step& s, int pane)
             jobs::Item it;
             it.src      = p.to;
             it.dest_dir = parent_of(p.from);
-            it.name     = leaf_of(p.from) == leaf_of(p.to) ? std::wstring() : leaf_of(p.from);
+            it.name     = leaf_of(p.from) == leaf_of(p.to) ? fx::PathStr() : leaf_of(p.from);
             r.items.push_back(it);
         }
         break;
@@ -202,17 +202,17 @@ bool run_redo(const Step& s, int pane)
     r.redo = true;
     switch (s.what) {
     case What::Rename: {
-        std::vector<std::pair<std::wstring, std::wstring>> again;
+        std::vector<std::pair<fx::PathStr, fx::PathStr>> again;
         for (const Pair& p : s.pairs)
             again.push_back({ p.from, p.to });
-        ops::rename_many(again, [](const std::vector<std::pair<std::wstring, std::wstring>>& done, bool all) {
+        ops::rename_many(again, [](const std::vector<std::pair<fx::PathStr, fx::PathStr>>& done, bool all) {
             Step d;
             d.what = What::Rename;
             for (const auto& r : done)
                 d.pairs.push_back({ r.first, r.second, {} });
             add(d, true);
             bridge::after_change();
-            bridge::items_renamed(std::vector<std::pair<std::wstring, std::wstring>>(done.rbegin(), done.rend()));
+            bridge::items_renamed(std::vector<std::pair<fx::PathStr, fx::PathStr>>(done.rbegin(), done.rend()));
             redo_ended(all);
         });
         return true;
@@ -222,7 +222,7 @@ bool run_redo(const Step& s, int pane)
         // (Refused when the name is taken now; journaled at the path it was
         // made at -- a phone's engine names it.)
         ops::new_item(parent_of(s.pairs[0].to), leaf_of(s.pairs[0].to), s.is_folder,
-                      [again](bool ok, const std::wstring& made) mutable {
+                      [again](bool ok, const fx::PathStr& made) mutable {
             if (ok) {
                 if (!made.empty())
                     again.pairs[0].to = made;
@@ -240,7 +240,7 @@ bool run_redo(const Step& s, int pane)
             jobs::Item it;
             it.src      = p.from;
             it.dest_dir = parent_of(p.to);
-            it.name     = leaf_of(p.from) == leaf_of(p.to) ? std::wstring() : leaf_of(p.to);
+            it.name     = leaf_of(p.from) == leaf_of(p.to) ? fx::PathStr() : leaf_of(p.to);
             r.items.push_back(it);
         }
         break;
@@ -263,7 +263,7 @@ bool run_redo(const Step& s, int pane)
         break;
     case What::Compress:
         r.kind = jobs::Kind::Compress;
-        r.zip  = s.pairs.empty() ? std::wstring() : s.pairs[0].to;
+        r.zip  = s.pairs.empty() ? fx::PathStr() : s.pairs[0].to;
         for (const Pair& p : s.pairs) {
             jobs::Item it;
             it.src = p.from;
@@ -295,7 +295,7 @@ size_t device_deletes(const Step& s)
     if (s.what != What::NewItem && s.what != What::Copy && s.what != What::Compress && s.what != What::Extract)
         return 0;
     // (A set: a copy of 10,000 files was 50 million comparisons on the frame thread at Ctrl+Z.)
-    std::unordered_set<std::wstring> seen;
+    std::unordered_set<fx::PathStr> seen;
     for (const Pair& p : s.pairs)
         if (mtp::is_mtp(p.to))
             seen.insert(p.to);
@@ -517,7 +517,7 @@ void undo_answer(int pane, bool yes)
     ended(yes);        // no: those waiting are let go, as after an undo that did not work
 }
 
-void undone(int id, bool ok, const std::vector<std::wstring>& done, const std::vector<std::wstring>& gone)
+void undone(int id, bool ok, const std::vector<fx::PathStr>& done, const std::vector<fx::PathStr>& gone)
 {
     const auto it = g_out.find(id);
     if (it == g_out.end())
@@ -527,14 +527,14 @@ void undone(int id, bool ok, const std::vector<std::wstring>& done, const std::v
     const OutAt was  = at != g_out_at.end() ? at->second : OutAt{ g_undo.size(), g_era };
     // Worked in part: split by what the job says it did.
     if (!ok && (!done.empty() || !gone.empty())) {
-        auto up = [](std::wstring s) {
+        auto up = [](fx::PathStr s) {
             os::upper(s);
             return s;
         };
-        std::unordered_set<std::wstring> did, lost;
-        for (const std::wstring& d : done)
+        std::unordered_set<fx::PathStr> did, lost;
+        for (const fx::PathStr& d : done)
             did.insert(up(d));
-        for (const std::wstring& g : gone)
+        for (const fx::PathStr& g : gone)
             lost.insert(up(g));
         Step&      s      = it->second;
         const bool by_src = s.what == What::Recycle || s.what == What::Props;
@@ -546,7 +546,7 @@ void undone(int id, bool ok, const std::vector<std::wstring>& done, const std::v
         Step              redone = s, left = s;   // (no pairs in them now)
         size_t            dropped = 0;
         for (Pair& p : all) {
-            const std::wstring k = up(by_src ? p.from : p.to);
+            const fx::PathStr k = up(by_src ? p.from : p.to);
             if (did.count(k))
                 redone.pairs.push_back(std::move(p));
             else if (lost.count(k))

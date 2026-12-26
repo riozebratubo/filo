@@ -26,18 +26,18 @@ namespace {
 
 struct Item
 {
-    std::wstring path, dir, stem, ext;   // ext without its dot
+    fx::PathStr  path, dir, stem, ext;   // ext without its dot
     int64_t      modified = 0;   // FILETIME ticks, UTC
     bool         folder = false;
 };
 
 int                       g_pane = 0;
 std::vector<Item>         g_items;
-std::vector<std::wstring> g_new;     // each item's new full path
+std::vector<fx::PathStr>  g_new;     // each item's new full path
 dil::VecModel<ui::BatchRow> g_rows;
 // Each item's path in upper case, and those as a set.
-std::vector<std::wstring>             g_upper_paths;
-std::unordered_set<std::wstring>      g_ours;
+std::vector<fx::PathStr>              g_upper_paths;
+std::unordered_set<fx::PathStr>       g_ours;
 
 // What is "already there", by a listing of each folder the items are in, read
 // once (a name was asked of the disk for each new name, on the frame thread:
@@ -47,16 +47,16 @@ std::unordered_set<std::wstring>      g_ours;
 // a name at a time (g_there).
 struct Folder
 {
-    std::wstring                     path;    // as the items have it
+    fx::PathStr                      path;    // as the items have it
     bool                             listed = false;
-    std::unordered_set<std::wstring> names;   // upper case, long and short names
+    std::unordered_set<fx::PathStr>  names;   // upper case, long and short names
     // Each 8.3 name that is not also a long name (upper case) -> the item's
     // long name: a new name taken by one is said as such ("already there"
     // named no item the window shows).
-    std::unordered_map<std::wstring, std::wstring> shorts;
+    std::unordered_map<fx::PathStr, fx::PathStr> shorts;
 };
-std::unordered_map<std::wstring, Folder> g_folders;   // upper-case folder path -> its listing
-std::unordered_map<std::wstring, bool>   g_there;     // the fallback: upper path -> there when asked
+std::unordered_map<fx::PathStr, Folder> g_folders;    // upper-case folder path -> its listing
+std::unordered_map<fx::PathStr, bool>   g_there;      // the fallback: upper path -> there when asked
 size_t                                   g_recheck_at = 0;   // recheck(): where the next few fallbacks start
 bool                                     g_there_asking = false;   // recheck()'s fallback asks on their worker
 uint64_t                                 g_gen        = 0;   // open() starts a new one: a relist from before is dropped
@@ -73,7 +73,7 @@ bool                                     g_checking   = false;
 struct CheckingAt
 {
     std::mutex   m;
-    std::wstring path;
+    fx::PathStr  path;
 };
 const int        kSlowCheckMs = 3000;
 dil::TimerHandle g_check_timer;
@@ -87,40 +87,40 @@ struct Asked
 } g_asked;
 std::vector<int> g_clash_rows;   // the rows that cannot be renamed so, in order
 
-std::wstring upper(std::wstring s)
+fx::PathStr upper(fx::PathStr s)
 {
     os::upper(s);
     return s;
 }
 
-std::wstring lower(std::wstring s)
+fx::PathStr lower(fx::PathStr s)
 {
     os::lower(s);
     return s;
 }
 
-std::wstring leaf(const std::wstring& p)
+fx::PathStr leaf(const fx::PathStr& p)
 {
-    const size_t cut = p.find_last_of(L'\\');
-    return cut == std::wstring::npos ? p : p.substr(cut + 1);
+    const size_t cut = p.find_last_of(FX_T('\\'));
+    return cut == fx::PathStr::npos ? p : p.substr(cut + 1);
 }
 
 // `dir`'s names, upper case (long and 8.3), and whose each 8.3 name is.
 // False: it could not be listed.
-bool list_names(const std::wstring& dir, std::unordered_set<std::wstring>& out,
-                std::unordered_map<std::wstring, std::wstring>& shorts)
+bool list_names(const fx::PathStr& dir, std::unordered_set<fx::PathStr>& out,
+                std::unordered_map<fx::PathStr, fx::PathStr>& shorts)
 {
     out.clear();
     shorts.clear();
-    std::wstring pattern = dir;
-    if (pattern.empty() || pattern.back() != L'\\')
-        pattern += L'\\';
-    pattern += L'*';
+    fx::PathStr pattern = dir;
+    if (pattern.empty() || pattern.back() != FX_T('\\'))
+        pattern += FX_T('\\');
+    pattern += FX_T('*');
     bool           opened = false;
     const uint32_t e      = os::list_dir(long_path(pattern), os::kListShortNames, [&](const os::DirItem& f) {
         out.insert(upper(f.name));
         if (f.short_name[0]) {
-            std::wstring alt = upper(f.short_name);
+            fx::PathStr alt = upper(f.short_name);
             out.insert(alt);
             shorts.emplace(std::move(alt), f.name);
         }
@@ -136,12 +136,12 @@ bool list_names(const std::wstring& dir, std::unordered_set<std::wstring>& out,
 
 // Whether `path` (`key`: it upper case) is taken. `short_owner`: when it is
 // an item's 8.3 name, that item's long name (else left empty).
-bool exists(const std::wstring& key, const std::wstring& path, std::wstring* short_owner = nullptr)
+bool exists(const fx::PathStr& key, const fx::PathStr& path, fx::PathStr* short_owner = nullptr)
 {
     // (Upper case keeps the length: the folder ends at the same place in both.)
-    const size_t cut = key.find_last_of(L'\\');
-    if (cut != std::wstring::npos && cut < path.size()) {
-        const std::wstring folder = key.substr(0, cut);
+    const size_t cut = key.find_last_of(FX_T('\\'));
+    if (cut != fx::PathStr::npos && cut < path.size()) {
+        const fx::PathStr  folder = key.substr(0, cut);
         auto               f      = g_folders.find(folder);
         // Still being listed (open()): asked again when the listings are in.
         if (f == g_folders.end() && g_checking)
@@ -153,7 +153,7 @@ bool exists(const std::wstring& key, const std::wstring& path, std::wstring* sho
             f         = g_folders.emplace(folder, std::move(nf)).first;
         }
         if (f->second.listed) {
-            const std::wstring name = key.substr(cut + 1);
+            const fx::PathStr name = key.substr(cut + 1);
             if (!f->second.names.count(name))
                 return false;
             if (short_owner) {
@@ -174,46 +174,46 @@ bool exists(const std::wstring& key, const std::wstring& path, std::wstring* sho
     return there;
 }
 
-std::wstring two(int n, int width)
+fx::PathStr two(int n, int width)
 {
-    wchar_t buf[16];
-    swprintf(buf, 16, L"%0*d", width, n);
+    fx::Char buf[16];
+    swprintf(buf, 16, FX_T("%0*d"), width, n);
     return buf;
 }
 
 // Whether a pattern has a date token ([YMD], [hms]): only then is an item's
 // local time worked out (utc_to_local: a lock and the zone's rules), for
 // each item at each letter typed -- twice, the name's and the extension's.
-bool has_date(const std::wstring& pattern)
+bool has_date(const fx::PathStr& pattern)
 {
-    return pattern.find(L"[YMD]") != std::wstring::npos || pattern.find(L"[hms]") != std::wstring::npos;
+    return pattern.find(FX_T("[YMD]")) != fx::PathStr::npos || pattern.find(FX_T("[hms]")) != fx::PathStr::npos;
 }
 
 // The pattern with its tokens filled in for item `i` (counter value `n`).
 // `st`: the item's local time, as it was on that date (summer or winter
 // time), as the list shows it -- read only when the pattern has a date token.
-std::wstring fill(const std::wstring& pattern, const Item& it, long long n, int digits, const os::DateTime& st)
+fx::PathStr fill(const fx::PathStr& pattern, const Item& it, long long n, int digits, const os::DateTime& st)
 {
-    std::wstring out;
+    fx::PathStr out;
     for (size_t i = 0; i < pattern.size();) {
-        if (pattern[i] == L'[') {
-            const size_t end = pattern.find(L']', i);
-            if (end != std::wstring::npos) {
-                const std::wstring t = pattern.substr(i + 1, end - i - 1);
+        if (pattern[i] == FX_T('[')) {
+            const size_t end = pattern.find(FX_T(']'), i);
+            if (end != fx::PathStr::npos) {
+                const fx::PathStr  t = pattern.substr(i + 1, end - i - 1);
                 bool               ok = true;
-                if (t == L"N")
+                if (t == FX_T("N"))
                     out += it.stem;
-                else if (t == L"E")
+                else if (t == FX_T("E"))
                     out += it.ext;
-                else if (t == L"C") {
-                    wchar_t buf[32];
-                    swprintf(buf, 32, L"%0*lld", digits < 1 ? 1 : digits, n);
+                else if (t == FX_T("C")) {
+                    fx::Char buf[32];
+                    swprintf(buf, 32, FX_T("%0*lld"), digits < 1 ? 1 : digits, n);
                     out += buf;
-                } else if (t == L"YMD")
+                } else if (t == FX_T("YMD"))
                     out += two(st.year, 4) + two(st.month, 2) + two(st.day, 2);
-                else if (t == L"hms")
+                else if (t == FX_T("hms"))
                     out += two(st.hour, 2) + two(st.minute, 2) + two(st.second, 2);
-                else if (t == L"P")
+                else if (t == FX_T("P"))
                     out += leaf(it.dir);
                 else
                     ok = false;
@@ -228,7 +228,7 @@ std::wstring fill(const std::wstring& pattern, const Item& it, long long n, int 
     return out;
 }
 
-std::wstring cased(const std::wstring& s, int mode)
+fx::PathStr cased(const fx::PathStr& s, int mode)
 {
     if (mode == 1)
         return lower(s);
@@ -236,11 +236,11 @@ std::wstring cased(const std::wstring& s, int mode)
         return upper(s);
     if (mode == 3 || mode == 4) {
         // Each Word: the first letter of every word up; First letter: of the first word only.
-        std::wstring out   = lower(s);
+        fx::PathStr  out   = lower(s);
         bool         start = true;
-        for (wchar_t& ch : out) {
+        for (fx::Char& ch : out) {
             // An apostrophe is inside a word ("don't", not "Don'T").
-            if (ch == L'\'' || ch == 0x2019)
+            if (ch == FX_T('\'') || ch == 0x2019)
                 continue;
             if (!os::is_alnum(ch)) {
                 start = true;
@@ -261,12 +261,12 @@ std::wstring cased(const std::wstring& s, int mode)
 // A whole new name in `mode`'s case. Each Word / First letter go over the
 // name only: its extension is not a word ("My Photo.jpg", not "My Photo.Jpg"),
 // and is put in small letters as the rest of those modes does.
-std::wstring cased_name(const std::wstring& full, int mode, bool folder)
+fx::PathStr cased_name(const fx::PathStr& full, int mode, bool folder)
 {
     if (mode != 3 && mode != 4)
         return cased(full, mode);
-    const size_t dot = folder ? std::wstring::npos : full.find_last_of(L'.');
-    if (dot == std::wstring::npos || dot == 0)
+    const size_t dot = folder ? fx::PathStr::npos : full.find_last_of(FX_T('.'));
+    if (dot == fx::PathStr::npos || dot == 0)
         return cased(full, mode);
     return cased(full.substr(0, dot), mode) + lower(full.substr(dot));
 }
@@ -276,7 +276,7 @@ std::wstring cased_name(const std::wstring& full, int mode, bool folder)
 
 // `re`: the expression, made once for all the items (it was made again for
 // each of them, at every letter typed); null for plain text.
-std::wstring replaced(const std::wstring& s, const std::wstring& find, const std::wstring& with, const dil::Regex* re,
+fx::PathStr replaced(const fx::PathStr& s, const fx::PathStr& find, const fx::PathStr& with, const dil::Regex* re,
                       const std::string& with8)
 {
     if (find.empty())
@@ -286,10 +286,10 @@ std::wstring replaced(const std::wstring& s, const std::wstring& find, const std
             return s;
         return widen(dil::regex_replace(narrow(s), *re, with8, true));
     }
-    std::wstring out;
+    fx::PathStr out;
     for (size_t at = 0;;) {
         const size_t hit = s.find(find, at);
-        if (hit == std::wstring::npos) {
+        if (hit == fx::PathStr::npos) {
             out += s.substr(at);
             break;
         }
@@ -303,19 +303,19 @@ void set_again();
 
 } // namespace
 
-void open(int pane, const std::vector<std::wstring>& paths, const std::vector<int64_t>& modified,
+void open(int pane, const std::vector<fx::PathStr>& paths, const std::vector<int64_t>& modified,
           const std::vector<bool>& folders)
 {
     g_pane = pane;
     g_items.clear();
     g_items.reserve(paths.size());
     for (size_t i = 0; i < paths.size(); ++i) {
-        const std::wstring& p = paths[i];
+        const fx::PathStr& p = paths[i];
         Item it;
         it.path = p;
-        const size_t cut = p.find_last_of(L'\\');
-        it.dir  = cut == std::wstring::npos ? std::wstring() : p.substr(0, cut);
-        const std::wstring name = leaf(p);
+        const size_t cut = p.find_last_of(FX_T('\\'));
+        it.dir  = cut == fx::PathStr::npos ? fx::PathStr() : p.substr(0, cut);
+        const fx::PathStr name = leaf(p);
         // As the list has them: the disk was asked about every item here, on
         // the frame thread (a hundred thousand selected, or a share, and the
         // window stood still).
@@ -329,9 +329,9 @@ void open(int pane, const std::vector<std::wstring>& paths, const std::vector<in
                 it.folder   = (a.attrs & os::kAttrDir) != 0;
             }
         }
-        const size_t dot = it.folder ? std::wstring::npos : name.find_last_of(L'.');
-        it.stem = dot == std::wstring::npos || dot == 0 ? name : name.substr(0, dot);
-        it.ext  = dot == std::wstring::npos || dot == 0 ? std::wstring() : name.substr(dot + 1);
+        const size_t dot = it.folder ? fx::PathStr::npos : name.find_last_of(FX_T('.'));
+        it.stem = dot == fx::PathStr::npos || dot == 0 ? name : name.substr(0, dot);
+        it.ext  = dot == fx::PathStr::npos || dot == 0 ? fx::PathStr() : name.substr(dot + 1);
         g_items.push_back(std::move(it));
     }
     g_upper_paths.clear();
@@ -349,12 +349,12 @@ void open(int pane, const std::vector<std::wstring>& paths, const std::vector<in
     // is checked against. Meanwhile the preview shows the new names, nothing
     // as taken, and Rename waits (exists(), apply()).
     {
-        auto dirs = std::make_shared<std::vector<std::pair<std::wstring, std::wstring>>>();   // upper key, path
-        std::unordered_set<std::wstring> seen;
+        auto dirs = std::make_shared<std::vector<std::pair<fx::PathStr, fx::PathStr>>>();     // upper key, path
+        std::unordered_set<fx::PathStr> seen;
         for (const Item& it : g_items) {
             if (it.dir.empty())
                 continue;
-            std::wstring key = upper(it.dir);
+            fx::PathStr key = upper(it.dir);
             if (seen.insert(key).second)
                 dirs->push_back({ std::move(key), it.dir });
         }
@@ -397,7 +397,7 @@ void open(int pane, const std::vector<std::wstring>& paths, const std::vector<in
                     g_check_timer.cancel();
                     return;
                 }
-                std::wstring path;
+                fx::PathStr  path;
                 bool         slow = false;
                 {
                     std::lock_guard<std::mutex> lock(at->m);
@@ -430,7 +430,7 @@ void set(const std::string& pattern, const std::string& ext_pattern, int start, 
     g_asked.replace   = replace;
     g_asked.regex     = regex;
     g_asked.case_mode = case_mode;
-    const std::wstring pat = widen(pattern), extp = widen(ext_pattern), f = widen(find), r = widen(replace);
+    const fx::PathStr pat = widen(pattern), extp = widen(ext_pattern), f = widen(find), r = widen(replace);
     std::string error;
     dil::Regex  re;
     const bool  use_re = regex && !find.empty();
@@ -442,8 +442,8 @@ void set(const std::string& pattern, const std::string& ext_pattern, int start, 
     g_new.clear();
     g_new.reserve(g_items.size());
     std::vector<ui::BatchRow> rows;
-    std::vector<std::wstring> keys;    // each new path, upper case, to find duplicates
-    std::vector<std::wstring> names;   // each new name
+    std::vector<fx::PathStr> keys;     // each new path, upper case, to find duplicates
+    std::vector<fx::PathStr> names;    // each new name
     rows.reserve(g_items.size());
     keys.reserve(g_items.size());
     names.reserve(g_items.size());
@@ -453,14 +453,14 @@ void set(const std::string& pattern, const std::string& ext_pattern, int start, 
         os::DateTime st;
         if (dates)
             os::utc_to_local(it.modified, st);
-        std::wstring name = fill(pat, it, n, digits, st);
-        std::wstring ext  = it.folder ? std::wstring() : fill(extp, it, n, digits, st);
-        std::wstring full = ext.empty() ? name : name + L"." + ext;
+        fx::PathStr name = fill(pat, it, n, digits, st);
+        fx::PathStr ext  = it.folder ? fx::PathStr() : fill(extp, it, n, digits, st);
+        fx::PathStr full = ext.empty() ? name : name + FX_T(".") + ext;
         full              = cased_name(replaced(full, f, r, use_re ? &re : nullptr, replace), case_mode, it.folder);
         n += step;
-        g_new.push_back(it.dir + L"\\" + full);
+        g_new.push_back(it.dir + FX_T("\\") + full);
         keys.push_back(upper(g_new.back()));
-        const std::wstring was = leaf(it.path);
+        const fx::PathStr was = leaf(it.path);
         ui::BatchRow row;
         row.from    = narrow(was);
         row.to      = narrow(full);
@@ -473,19 +473,19 @@ void set(const std::string& pattern, const std::string& ext_pattern, int start, 
     // (By name through hash tables: with thousands of items, every keystroke
     // in the window comes here.)
     int clashes = 0, changes = 0;
-    std::unordered_map<std::wstring, size_t> first;   // a new path -> the first item that gets it
+    std::unordered_map<fx::PathStr, size_t> first;    // a new path -> the first item that gets it
     first.reserve(rows.size());
-    auto control = [](const std::wstring& s) {
-        for (wchar_t ch : s)
+    auto control = [](const fx::PathStr& s) {
+        for (fx::Char ch : s)
             if (ch < 32)
                 return true;   // a tab or a line break (pasted, or from an expression): never in a name
         return false;
     };
     for (size_t i = 0; i < rows.size(); ++i) {
-        const std::wstring& name = names[i];
+        const fx::PathStr& name = names[i];
         std::string why;
-        if (name.empty() || name.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos || name.back() == L'.' ||
-            name.back() == L' ' || control(name))
+        if (name.empty() || name.find_first_of(FX_T("\\/:*?\"<>|")) != fx::PathStr::npos || name.back() == FX_T('.') ||
+            name.back() == FX_T(' ') || control(name))
             why = "not a name Windows takes";
         else if (name.size() > 255)
             why = "longer than the 255 characters a name can have";
@@ -504,7 +504,7 @@ void set(const std::string& pattern, const std::string& ext_pattern, int start, 
         // (Another item's 8.3 name is refused too -- even one being renamed:
         // its new name may well get the same short name again -- and said
         // so: "already there" named nothing the window shows.)
-        std::wstring short_owner;
+        fx::PathStr short_owner;
         if (why.empty() && rows[i].changed && g_upper_paths[i] != keys[i] && !g_ours.count(keys[i]) &&
             exists(keys[i], g_new[i], &short_owner))
             why = short_owner.empty() ? std::string("already there")   // and not one of those being renamed too
@@ -549,7 +549,7 @@ void recheck()
     // is the frame thread. Not again before four times what the last read took.
     const auto start = std::chrono::steady_clock::now();
     if (!g_relisting && start >= g_relist_after) {
-        auto dirs = std::make_shared<std::vector<std::wstring>>();
+        auto dirs = std::make_shared<std::vector<fx::PathStr>>();
         for (const auto& f : g_folders)
             if (f.second.listed)
                 dirs->push_back(f.second.path);
@@ -593,12 +593,12 @@ void recheck()
     // and 32 asks of a slow share stood the window still every two seconds.)
     struct Ask
     {
-        std::wstring key, path;   // upper case (g_there's), and as the preview has it (asked so)
+        fx::PathStr  key, path;   // upper case (g_there's), and as the preview has it (asked so)
         bool         there = false;
     };
     std::vector<Ask> now;
-    for (const std::wstring& path : g_new) {
-        std::wstring key = upper(path);
+    for (const fx::PathStr& path : g_new) {
+        fx::PathStr key = upper(path);
         if (g_there.count(key))
             now.push_back(Ask{ std::move(key), path, false });
     }
@@ -647,17 +647,17 @@ bool apply()
     if (g_checking || ui::Batch::clashes() > 0 || ui::Batch::changes() == 0 || !ui::Batch::error().empty() ||
         g_new.size() != g_items.size())
         return false;
-    std::vector<std::pair<std::wstring, std::wstring>> pairs;
+    std::vector<std::pair<fx::PathStr, fx::PathStr>> pairs;
     for (size_t i = 0; i < g_items.size(); ++i)
         if (g_items[i].path != g_new[i])
             pairs.push_back({ g_items[i].path, g_new[i] });
     const int pane = g_pane;
     const size_t asked = pairs.size();
-    std::vector<std::wstring> sources;
+    std::vector<fx::PathStr> sources;
     sources.reserve(pairs.size());
     for (const auto& pr : pairs)
         sources.push_back(pr.first);
-    ops::rename_many(pairs, [pane, asked, sources](const std::vector<std::pair<std::wstring, std::wstring>>& done, bool all) {
+    ops::rename_many(pairs, [pane, asked, sources](const std::vector<std::pair<fx::PathStr, fx::PathStr>>& done, bool all) {
         journal::Step s;
         s.what = journal::What::Rename;
         for (const auto& r : done)
@@ -669,11 +669,11 @@ bool apply()
             text = "Renamed " + items(done.size());
         else {
             // Which one did not go: the first of them, by name.
-            std::unordered_set<std::wstring> went;
+            std::unordered_set<fx::PathStr> went;
             for (const auto& r : done)
                 went.insert(upper(r.first));
-            std::wstring stuck;
-            for (const std::wstring& p : sources)
+            fx::PathStr stuck;
+            for (const fx::PathStr& p : sources)
                 if (!went.count(upper(p))) {
                     stuck = leaf(p);
                     break;
@@ -688,7 +688,7 @@ bool apply()
         // A window inside a renamed folder goes with it. (One call: every
         // path is looked up once against the old paths -- windows, history,
         // pins, Recent, views -- so the pairs' order does not matter.)
-        bridge::items_renamed(std::vector<std::pair<std::wstring, std::wstring>>(done.rbegin(), done.rend()));
+        bridge::items_renamed(std::vector<std::pair<fx::PathStr, fx::PathStr>>(done.rbegin(), done.rend()));
     });
     return true;
 }

@@ -69,7 +69,7 @@ struct Digest
 };
 
 // `path` opened to be read, with what it is as opened (the cache's key).
-bool open_file(os::File& h, const std::wstring& path, int64_t& size, int64_t& mtime)
+bool open_file(os::File& h, const fx::PathStr& path, int64_t& size, int64_t& mtime)
 {
     if (!h.open_read(long_path(path), os::kReadSequential))
         return false;
@@ -220,7 +220,7 @@ bool read_many(os::File& h, unsigned mask, std::string out[kAlgos], const std::a
 // buffers. `size` and `mtime` are what the file is as it was opened (the
 // cache's key). `done`, when given, follows the bytes read. False when it
 // could not be opened or read, or `cancel` was set (os::last_error() says why).
-bool read_file(const std::wstring& path, unsigned mask, std::string out[kAlgos], const std::atomic<bool>& cancel,
+bool read_file(const fx::PathStr& path, unsigned mask, std::string out[kAlgos], const std::atomic<bool>& cancel,
                int64_t& size, int64_t& mtime, std::atomic<int64_t>* done = nullptr)
 {
     os::File h;
@@ -253,11 +253,11 @@ struct Kept
     std::string digest;
 };
 std::mutex                              g_keep_m;
-std::unordered_map<std::wstring, Kept> g_keep;   // path + '|' + algo digit
+std::unordered_map<fx::PathStr, Kept> g_keep;    // path + '|' + algo digit
 
-std::wstring key_of(const std::wstring& path, int algo) { return path + L'|' + (wchar_t)(L'0' + algo); }
+fx::PathStr key_of(const fx::PathStr& path, int algo) { return path + FX_T('|') + (fx::Char)(FX_T('0') + algo); }
 
-void keep(const std::wstring& path, int64_t size, int64_t mtime, int algo, const std::string& digest)
+void keep(const fx::PathStr& path, int64_t size, int64_t mtime, int algo, const std::string& digest)
 {
     std::lock_guard<std::mutex> lock(g_keep_m);
     if (g_keep.size() >= 200000)
@@ -282,7 +282,7 @@ struct Running
     int                                pane;
     uint32_t                           gen;
     int                                algo;
-    std::wstring                       path;
+    fx::PathStr                        path;
     std::shared_ptr<std::atomic<bool>> cancel;
     bool                               wanted;   // (want()'s own, while it looks)
 };
@@ -380,7 +380,7 @@ void worker()
 
 const char* const kNames[kAlgos] = { "CRC-32", "MD5", "SHA-1", "SHA-256" };
 
-std::wstring                       g_win_path;
+fx::PathStr                        g_win_path;
 int64_t                            g_win_size = 0;
 uint32_t                           g_win_gen  = 0;
 std::shared_ptr<std::atomic<bool>> g_win_cancel;
@@ -434,7 +434,7 @@ std::string hex(const std::string& digest)
     return out;
 }
 
-bool cached(const std::wstring& path, int64_t size, int64_t mtime, int algo, std::string& digest)
+bool cached(const fx::PathStr& path, int64_t size, int64_t mtime, int algo, std::string& digest)
 {
     std::lock_guard<std::mutex> lock(g_keep_m);
     const auto                  it = g_keep.find(key_of(path, algo));
@@ -489,7 +489,7 @@ void want_front(int pane, uint32_t gen, int algo, std::vector<Job> jobs, int lan
         return;
     {
         std::lock_guard<std::mutex> lock(g_m);
-        std::unordered_set<std::wstring> paths;
+        std::unordered_set<fx::PathStr> paths;
         paths.reserve(jobs.size() * 2);
         for (const Job& j : jobs)
             paths.insert(j.path);
@@ -544,16 +544,16 @@ std::shared_ptr<Many> many(std::vector<Job> jobs, int algo, std::function<void(s
     return ctl;
 }
 
-void open(const std::wstring& path, int64_t size, int64_t mtime, const std::string& size_text, const std::string& time_text)
+void open(const fx::PathStr& path, int64_t size, int64_t mtime, const std::string& size_text, const std::string& time_text)
 {
     (void)mtime;
     cancel();
     g_win_path = path;
     g_win_size = size;
     g_verify.clear();
-    const size_t cut = path.find_last_of(L'\\');
-    ui::Hash::set_name(narrow(cut == std::wstring::npos ? path : path.substr(cut + 1)));
-    ui::Hash::set_where(narrow(cut == std::wstring::npos ? std::wstring() : path.substr(0, cut)));
+    const size_t cut = path.find_last_of(FX_T('\\'));
+    ui::Hash::set_name(narrow(cut == fx::PathStr::npos ? path : path.substr(cut + 1)));
+    ui::Hash::set_where(narrow(cut == fx::PathStr::npos ? fx::PathStr() : path.substr(0, cut)));
     ui::Hash::set_info(time_text.empty() ? size_text : size_text + "  \xC2\xB7  Modified " + time_text);
     clear_results();
     ui::Hash::set_openSerial(ui::Hash::openSerial() + 1);
@@ -580,7 +580,7 @@ void compute()
         ui::Hash::set_progress(f);
         say_status("Reading the file... " + std::to_string((int)(f * 100.0)) + "%", false);
     });
-    const std::wstring path = g_win_path;
+    const fx::PathStr path = g_win_path;
     std::thread([gen, cancel, done, path] {
         auto       out  = std::make_shared<std::array<std::string, kAlgos>>();
         int64_t    size = 0, mtime = 0;

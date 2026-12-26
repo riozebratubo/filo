@@ -242,7 +242,7 @@ using Texts = std::unordered_map<std::string, std::string>;
 Ints                                         g_ints;
 Texts                                        g_texts;
 std::function<void(const std::string&)>      g_changed;
-std::wstring                                 g_folder;
+fx::PathStr                                  g_folder;
 int64_t                                      g_file_time = 0;   // settings.json's, as last read or written
 dil::TimerHandle                             g_watch, g_save;
 // The keys changed since the file was last written: a read of the file
@@ -297,14 +297,14 @@ int clamp(const Def& d, int v)
     return v < d.min ? d.min : v > d.max ? d.max : v;
 }
 
-std::wstring folder_now();
+fx::PathStr folder_now();
 
-std::wstring file() { return folder_now() + L"\\settings.json"; }
+fx::PathStr file() { return folder_now() + FX_T("\\settings.json"); }
 
 // ---- where, and who --------------------------------------------------------------
 
 // The running filo.exe, whole.
-std::wstring exe_path() { return os::exe_path(); }
+fx::PathStr exe_path() { return os::exe_path(); }
 
 // A folder's path as one folder name: "D:\apps\Filo" -> "D-apps-Filo". Each
 // Filo keeps its settings under the folder its exe runs from, so a test copy
@@ -312,43 +312,43 @@ std::wstring exe_path() { return os::exe_path(); }
 // %APPDATA%\Filo, and either one's settings could land on the other's).
 // Names are compared ignoring case, as Windows does. A very long one keeps
 // its start and ends in a hash of the whole path, so two stay apart.
-std::wstring flat_name(std::wstring dir)
+fx::PathStr flat_name(fx::PathStr dir)
 {
-    if (dir.rfind(L"\\\\?\\UNC\\", 0) == 0)
-        dir = L"UNC\\" + dir.substr(8);
-    else if (dir.rfind(L"\\\\?\\", 0) == 0)
+    if (dir.rfind(FX_T("\\\\?\\UNC\\"), 0) == 0)
+        dir = FX_T("UNC\\") + dir.substr(8);
+    else if (dir.rfind(FX_T("\\\\?\\"), 0) == 0)
         dir = dir.substr(4);
-    else if (dir.rfind(L"\\\\", 0) == 0)
-        dir = L"UNC\\" + dir.substr(2);
-    std::wstring out;
-    for (wchar_t c : dir) {
-        if (c == L':')
+    else if (dir.rfind(FX_T("\\\\"), 0) == 0)
+        dir = FX_T("UNC\\") + dir.substr(2);
+    fx::PathStr out;
+    for (fx::Char c : dir) {
+        if (c == FX_T(':'))
             continue;
-        if (c == L'\\' || c == L'/')
-            c = L'-';
-        else if (c < 32 || wcschr(L"<>\"|?*", c))
-            c = L'_';
-        if (c == L'-' && !out.empty() && out.back() == L'-')
+        if (c == FX_T('\\') || c == FX_T('/'))
+            c = FX_T('-');
+        else if (c < 32 || wcschr(FX_T("<>\"|?*"), c))
+            c = FX_T('_');
+        if (c == FX_T('-') && !out.empty() && out.back() == FX_T('-'))
             continue;
         out += c;
     }
-    while (!out.empty() && (out.back() == L'-' || out.back() == L'.' || out.back() == L' '))
+    while (!out.empty() && (out.back() == FX_T('-') || out.back() == FX_T('.') || out.back() == FX_T(' ')))
         out.pop_back();
-    while (!out.empty() && (out.front() == L'-' || out.front() == L' '))
+    while (!out.empty() && (out.front() == FX_T('-') || out.front() == FX_T(' ')))
         out.erase(0, 1);
     if (out.empty())
-        return L"Filo";
+        return FX_T("Filo");
     const size_t kMax = 80;
     if (out.size() > kMax) {
         uint64_t h = 1469598103934665603ull;   // FNV-1a of the path, case folded
-        for (wchar_t c : dir) {
-            const wchar_t l = c >= L'A' && c <= L'Z' ? (wchar_t)(c - L'A' + L'a') : c;
+        for (fx::Char c : dir) {
+            const fx::Char l = c >= FX_T('A') && c <= FX_T('Z') ? (fx::Char)(c - FX_T('A') + FX_T('a')) : c;
             h = (h ^ (uint64_t)l) * 1099511628211ull;
         }
-        wchar_t tail[24];
-        swprintf(tail, 24, L"-%016llx", (unsigned long long)h);
+        fx::Char tail[24];
+        swprintf(tail, 24, FX_T("-%016llx"), (unsigned long long)h);
         out.resize(kMax - 17);
-        while (!out.empty() && (out.back() == L'-' || out.back() == L'.' || out.back() == L' '))
+        while (!out.empty() && (out.back() == FX_T('-') || out.back() == FX_T('.') || out.back() == FX_T(' ')))
             out.pop_back();
         out += tail;
     }
@@ -359,22 +359,22 @@ std::wstring flat_name(std::wstring dir)
 // %APPDATA%\Filo\<the exe's folder, flat>. Worked out on first use: what
 // asked before load() (the device asides, at start) got "" and wrote at the
 // drive's root.
-std::wstring folder_now()
+fx::PathStr folder_now()
 {
     if (!g_folder.empty())
         return g_folder;
     // (The longest path Windows has: in a folder past MAX_PATH the name came
     // back cut, and the portable settings beside it were not found.)
-    std::wstring beside = exe_path();
-    const size_t cut    = beside.find_last_of(L'\\');
-    if (cut != std::wstring::npos)
+    fx::PathStr beside = exe_path();
+    const size_t cut    = beside.find_last_of(FX_T('\\'));
+    if (cut != fx::PathStr::npos)
         beside.erase(cut);
-    if (!beside.empty() && os::attrs(long_path(beside + L"\\settings.json")) != os::kAttrNone)
+    if (!beside.empty() && os::attrs(long_path(beside + FX_T("\\settings.json"))) != os::kAttrNone)
         g_folder = beside;
     else {
-        const std::wstring roaming = os::known_folder(os::Folder::Settings, os::Known::Made);
+        const fx::PathStr roaming = os::known_folder(os::Folder::Settings, os::Known::Made);
         if (!roaming.empty())
-            g_folder = roaming + L"\\Filo\\" + flat_name(beside);
+            g_folder = roaming + FX_T("\\Filo\\") + flat_name(beside);
         else
             g_folder = beside;
     }
@@ -392,16 +392,16 @@ std::wstring folder_now()
 
 void journal(const std::string& line)
 {
-    const std::wstring dir = folder_now();
+    const fx::PathStr dir = folder_now();
     if (dir.empty())
         return;
     // (Through the long form, as every file of the settings folder: a portable
     // Filo's beside an exe past MAX_PATH were never read or written.)
-    const std::wstring path = long_path(dir + L"\\settings-changes.log");
+    const fx::PathStr path = long_path(dir + FX_T("\\settings-changes.log"));
     os::Info   a;
     const bool there = os::stat(path, a);
     if (there && a.size > (1 << 20))
-        os::replace_file(path, long_path(dir + L"\\settings-changes.old.log"));
+        os::replace_file(path, long_path(dir + FX_T("\\settings-changes.old.log")));
     // The folder made only when there is no log yet (a first run): it was
     // asked of the disk again at every line.
     if (!there)
@@ -665,24 +665,24 @@ bool write_file()
     // the hand edit was lost. Then a name with the time, and failing that no
     // save (tried again in a few seconds; the changes wait in g_dirty).
     if (g_bad_file) {
-        const std::wstring here = long_path(file());
-        const std::wstring bad  = here + L".bad";
-        std::wstring       kept;
+        const fx::PathStr here = long_path(file());
+        const fx::PathStr  bad  = here + FX_T(".bad");
+        fx::PathStr        kept;
         uint32_t           err = 0;
         if (os::copy_file(here, bad))
-            kept = L"settings.json.bad";
+            kept = FX_T("settings.json.bad");
         else {
             const os::DateTime t = os::local_now();
-            wchar_t stamp[40];
-            swprintf(stamp, 40, L".bad-%04u%02u%02u-%02u%02u%02u", (unsigned)t.year, (unsigned)t.month, (unsigned)t.day,
+            fx::Char stamp[40];
+            swprintf(stamp, 40, FX_T(".bad-%04u%02u%02u-%02u%02u%02u"), (unsigned)t.year, (unsigned)t.month, (unsigned)t.day,
                      (unsigned)t.hour, (unsigned)t.minute, (unsigned)t.second);
             if (os::copy_file(here, here + stamp))
-                kept = std::wstring(L"settings.json") + stamp;
+                kept = fx::PathStr(FX_T("settings.json")) + stamp;
             else {
                 err = os::last_error();
                 // Gone meanwhile (deleted by hand): nothing left to keep.
                 if (os::attrs(here) == os::kAttrNone)
-                    kept = L"-";
+                    kept = FX_T("-");
             }
         }
         if (kept.empty()) {
@@ -692,7 +692,7 @@ bool write_file()
                     std::to_string((unsigned long)err) + ")");
             return false;
         }
-        if (kept != L"-") {
+        if (kept != FX_T("-")) {
             dil::log_info("filo", "settings.json put aside as %s", narrow(kept).c_str());
             journal("settings.json put aside as " + narrow(kept));
         }
@@ -924,7 +924,7 @@ void changed(const std::string& key)
 
 } // namespace
 
-std::wstring folder() { return folder_now(); }
+fx::PathStr folder() { return folder_now(); }
 
 void load()
 {

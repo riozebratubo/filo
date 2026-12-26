@@ -37,8 +37,8 @@ struct Hit
     int            order = 0;   // where it came from (recent first, then pinned): between equals
     // The name and what was typed, kept for row.rich: styled only for the lines
     // shown (publish), not for each of up to 5,000 folders that matched.
-    std::wstring   name;
-    std::wstring   needle;
+    fx::PathStr    name;
+    fx::PathStr    needle;
 };
 
 std::unordered_map<int, std::unique_ptr<dil::VecModel<ui::PaletteRow>>> g_rows;
@@ -51,17 +51,17 @@ dil::VecModel<ui::PaletteRow>& model(int pane)
     return *m;
 }
 
-std::wstring leaf(const std::wstring& p)
+fx::PathStr leaf(const fx::PathStr& p)
 {
-    std::wstring s = p;
-    while (s.size() > 3 && s.back() == L'\\')
+    fx::PathStr s = p;
+    while (s.size() > 3 && s.back() == FX_T('\\'))
         s.pop_back();
-    const size_t cut = s.find_last_of(L'\\');
-    return cut == std::wstring::npos || cut + 1 >= s.size() ? s : s.substr(cut + 1);
+    const size_t cut = s.find_last_of(FX_T('\\'));
+    return cut == fx::PathStr::npos || cut + 1 >= s.size() ? s : s.substr(cut + 1);
 }
 
 // The name as styled text, the letters that matched in bold.
-std::string marked(const std::wstring& name, const std::wstring& needle)
+std::string marked(const fx::PathStr& name, const fx::PathStr& needle)
 {
     std::vector<int> hits;   // the letters of the best way it matches (what ranked it)
     if (!needle.empty())
@@ -70,7 +70,7 @@ std::string marked(const std::wstring& name, const std::wstring& needle)
     size_t      h    = 0;
     bool        bold = false;
     for (int i = 0; i < (int)name.size(); ++i) {
-        const wchar_t ch = name[(size_t)i];
+        const fx::Char ch = name[(size_t)i];
         // A pair of surrogates (an emoji) is one letter: bold when either half
         // matched, and both halves' hits passed over (as bridge.cpp marked()).
         const int n = (ch >= 0xD800 && ch <= 0xDBFF && i + 1 < (int)name.size()) ? 2 : 1;
@@ -81,11 +81,11 @@ std::string marked(const std::wstring& name, const std::wstring& needle)
             out += hit ? "<b>" : "</b>";
             bold = hit;
         }
-        if (ch == L'&')
+        if (ch == FX_T('&'))
             out += "&amp;";
-        else if (ch == L'<')
+        else if (ch == FX_T('<'))
             out += "&lt;";
-        else if (ch == L'>')
+        else if (ch == FX_T('>'))
             out += "&gt;";
         else {
             out += narrow(name.data() + i, n);
@@ -98,15 +98,15 @@ std::string marked(const std::wstring& name, const std::wstring& needle)
 }
 
 // How well `name` matches (0 none); nothing typed matches everything.
-int tier_of(const std::wstring& name, const std::wstring& needle)
+int tier_of(const fx::PathStr& name, const fx::PathStr& needle)
 {
     if (needle.empty())
         return 3;
     return match(name.data(), (int)name.size(), needle.data(), (int)needle.size(), true);
 }
 
-void add(std::vector<Hit>& out, int kind, const std::wstring& name, const std::string& detail, const std::string& id,
-         const std::string& icon, const std::wstring& needle, int order)
+void add(std::vector<Hit>& out, int kind, const fx::PathStr& name, const std::string& detail, const std::string& id,
+         const std::string& icon, const fx::PathStr& needle, int order)
 {
     const int t = tier_of(name, needle);
     if (t == 0)
@@ -128,9 +128,9 @@ void add(std::vector<Hit>& out, int kind, const std::wstring& name, const std::s
 }
 
 // A path is being typed ("D:\dev\an", "\\server\sh"), not a name to find.
-bool path_like(const std::wstring& typed)
+bool path_like(const fx::PathStr& typed)
 {
-    return typed.find(L'\\') != std::wstring::npos || (typed.size() >= 2 && typed[1] == L':');
+    return typed.find(FX_T('\\')) != fx::PathStr::npos || (typed.size() >= 2 && typed[1] == FX_T(':'));
 }
 
 // A typed path made whole: "sub\x" and "..\x" from the window's folder
@@ -138,35 +138,35 @@ bool path_like(const std::wstring& typed)
 // was read from Filo's own current folder, which nobody sees, while the pick
 // went to the window's: the list and where it went could differ. What the
 // user typed stays as typed otherwise (a last '\' means "list it").
-std::wstring whole(const std::wstring& typed, const std::wstring& base)
+fx::PathStr whole(const fx::PathStr& typed, const fx::PathStr& base)
 {
-    const bool drive = typed.size() >= 2 && typed[1] == L':';
-    const bool unc   = typed.compare(0, 2, L"\\\\") == 0;
+    const bool drive = typed.size() >= 2 && typed[1] == FX_T(':');
+    const bool unc   = typed.compare(0, 2, FX_T("\\\\")) == 0;
     if (drive || unc || base.empty())
         return typed;
-    if (!typed.empty() && typed[0] == L'\\') {
-        if (base.size() >= 2 && base[1] == L':')
+    if (!typed.empty() && typed[0] == FX_T('\\')) {
+        if (base.size() >= 2 && base[1] == FX_T(':'))
             return base.substr(0, 2) + typed;
-        if (base.compare(0, 2, L"\\\\") == 0) {
-            const size_t server = base.find(L'\\', 2);
-            const size_t share  = server == std::wstring::npos ? server : base.find(L'\\', server + 1);
+        if (base.compare(0, 2, FX_T("\\\\")) == 0) {
+            const size_t server = base.find(FX_T('\\'), 2);
+            const size_t share  = server == fx::PathStr::npos ? server : base.find(FX_T('\\'), server + 1);
             return base.substr(0, share) + typed;
         }
         return typed;
     }
-    return (base.back() == L'\\' ? base : base + L"\\") + typed;
+    return (base.back() == FX_T('\\') ? base : base + FX_T("\\")) + typed;
 }
 
 // "C:\a\..\b" as "C:\b" (the shown and picked paths; the disk takes either).
-std::wstring tidy(const std::wstring& p)
+fx::PathStr tidy(const fx::PathStr& p)
 {
-    if (p.find(L"\\.") == std::wstring::npos)
+    if (p.find(FX_T("\\.")) == fx::PathStr::npos)
         return p;
-    std::wstring full = os::full_path(p);
+    fx::PathStr full = os::full_path(p);
     if (full.empty())
         return p;
-    if (!p.empty() && p.back() == L'\\' && full.back() != L'\\')
-        full += L'\\';
+    if (!p.empty() && p.back() == FX_T('\\') && full.back() != FX_T('\\'))
+        full += FX_T('\\');
     return full;
 }
 
@@ -180,18 +180,18 @@ struct DirList
 {
     struct Sub
     {
-        std::wstring name;
+        fx::PathStr name;
         uint32_t        attrs = 0;
     };
-    std::wstring                          key;   // the folder, folded
+    fx::PathStr                           key;   // the folder, folded
     std::chrono::steady_clock::time_point at;
     bool                                  ok = false;   // it could be read
     std::vector<Sub>                      subs;
 };
 
-const DirList& list_dir(const std::wstring& dir, DirList& d)
+const DirList& list_dir(const fx::PathStr& dir, DirList& d)
 {
-    std::wstring key = dir;
+    fx::PathStr key = dir;
     fold(key);
     const auto now = std::chrono::steady_clock::now();
     if (!d.key.empty() && d.key == key && now - d.at < std::chrono::seconds(4))
@@ -212,9 +212,9 @@ const DirList& list_dir(const std::wstring& dir, DirList& d)
     // folder of 50,000 files and a few folders came over whole. (Only a
     // hint to Windows: files that still come are passed over below.)
     bool           opened = false;
-    const uint32_t e      = os::list_dir(long_path(dir + L"*"), os::kListFolders, [&](const os::DirItem& f) {
+    const uint32_t e      = os::list_dir(long_path(dir + FX_T("*")), os::kListFolders, [&](const os::DirItem& f) {
         if (!(f.attrs & os::kAttrDir) ||
-            (f.name[0] == L'.' && (f.name[1] == 0 || (f.name[1] == L'.' && f.name[2] == 0))))
+            (f.name[0] == FX_T('.') && (f.name[1] == 0 || (f.name[1] == FX_T('.') && f.name[2] == 0))))
             return true;
         DirList::Sub s;
         s.name  = f.name;
@@ -244,14 +244,14 @@ struct Told
 
 // `cache`: the window's last listed folder (a typed path's; none: listed now).
 // `told`: what the listing says of the typed path itself.
-void folders(std::vector<Hit>& out, const std::wstring& typed, uint32_t hide, DirList* cache = nullptr,
+void folders(std::vector<Hit>& out, const fx::PathStr& typed, uint32_t hide, DirList* cache = nullptr,
              Told* told = nullptr)
 {
-    std::wstring needle = typed;
+    fx::PathStr needle = typed;
     fold_search(needle);   // as names are searched: without case or accents
-    std::unordered_set<std::wstring> seen;
-    auto fresh = [&](const std::wstring& p) {
-        std::wstring k = p;
+    std::unordered_set<fx::PathStr> seen;
+    auto fresh = [&](const fx::PathStr& p) {
+        fx::PathStr k = p;
         fold(k);
         return seen.insert(std::move(k)).second;
     };
@@ -260,13 +260,13 @@ void folders(std::vector<Hit>& out, const std::wstring& typed, uint32_t hide, Di
     // the last '\'. This asks the disk: set_query() runs it on a worker.
     int        order     = 0;
     if (path_like(typed)) {
-        const size_t cut  = typed.find_last_of(L'\\');
-        std::wstring dir  = cut == std::wstring::npos ? typed : typed.substr(0, cut + 1);
-        const std::wstring typed_part = cut == std::wstring::npos ? std::wstring() : typed.substr(cut + 1);
-        std::wstring part = typed_part;
+        const size_t cut  = typed.find_last_of(FX_T('\\'));
+        fx::PathStr dir  = cut == fx::PathStr::npos ? typed : typed.substr(0, cut + 1);
+        const fx::PathStr typed_part = cut == fx::PathStr::npos ? fx::PathStr() : typed.substr(cut + 1);
+        fx::PathStr part = typed_part;
         fold_search(part);
-        if (dir.size() == 2 && dir[1] == L':')
-            dir += L'\\';
+        if (dir.size() == 2 && dir[1] == FX_T(':'))
+            dir += FX_T('\\');
         DirList        own;
         const DirList& d = list_dir(dir, cache ? *cache : own);
         // What is typed is a folder: the one listed (nothing after its '\'),
@@ -290,9 +290,9 @@ void folders(std::vector<Hit>& out, const std::wstring& typed, uint32_t hide, Di
             told->folder = there;
         }
         // (A bare "D:" goes to "D:\", as it is listed.)
-        const std::wstring go = cut == std::wstring::npos && typed_part.empty() ? dir : typed;
+        const fx::PathStr go = cut == fx::PathStr::npos && typed_part.empty() ? dir : typed;
         if (there && fresh(go))
-            add(out, Folder, go, "Go there", narrow(go), icons::for_item(go), std::wstring(), order++);
+            add(out, Folder, go, "Go there", narrow(go), icons::for_item(go), fx::PathStr(), order++);
         // Every folder is looked at; what is counted (and stopped at 5,000,
         // of which the list shows the best) is those that match.
         const size_t most = out.size() + 5000;
@@ -303,29 +303,29 @@ void folders(std::vector<Hit>& out, const std::wstring& typed, uint32_t hide, Di
             // System Volume Information were offered with both switched off).
             if (s.attrs & hide)
                 continue;
-            const std::wstring full = (dir.back() == L'\\' ? dir : dir + L"\\") + s.name;
+            const fx::PathStr full = (dir.back() == FX_T('\\') ? dir : dir + FX_T("\\")) + s.name;
             if (fresh(full))
-                add(out, Folder, s.name, narrow(dir), narrow(full), icons::for_type(L"", 0, true), part, order++);
+                add(out, Folder, s.name, narrow(dir), narrow(full), icons::for_type(FX_T(""), 0, true), part, order++);
         }
         return;
     }
 
     // The folders gone to (newest first), then the pinned ones, each by its name.
-    for (const std::wstring& p : session::recents())
+    for (const fx::PathStr& p : session::recents())
         if (fresh(p))
             add(out, Folder, shellfolder::is_shell(p) ? shellfolder::name_soon(p) : leaf(p),
                 (shellfolder::is_shell(p) ? std::string() : narrow(p)) + "   recent", narrow(p), icons::for_item(p), needle,
                 order++);
-    for (const std::wstring& p : session::pins())
+    for (const fx::PathStr& p : session::pins())
         if (fresh(p))
             add(out, Folder, shellfolder::is_shell(p) ? shellfolder::name_soon(p) : leaf(p),
                 (shellfolder::is_shell(p) ? std::string() : narrow(p)) + "   pinned", narrow(p), icons::for_item(p), needle,
                 order++);
 }
 
-void actions(std::vector<Hit>& out, const std::wstring& typed)
+void actions(std::vector<Hit>& out, const fx::PathStr& typed)
 {
-    std::wstring needle = typed;
+    fx::PathStr needle = typed;
     fold_search(needle);   // as names are searched: without case or accents
     int order = 0;
     for (const keys::Action& a : keys::actions())
@@ -344,7 +344,7 @@ std::unordered_map<int, uint32_t> g_shown;
 // not in yet): Enter goes there (pick()). It took the line under the keys of
 // the text before -- a path pasted and Enter pressed before a slow share
 // answered went to the first Recent folder.
-std::unordered_map<int, std::wstring> g_pending;
+std::unordered_map<int, fx::PathStr> g_pending;
 // What the typed path itself is, by the worker's answer (INVALID_FILE_ATTRIBUTES:
 // not there, or not a path): a FILE's path goes there on Enter, not to a folder
 // line its name happens to match in part.
@@ -400,7 +400,7 @@ void publish(int pane, std::vector<Hit>& hits, uint32_t gen, uint32_t path_attrs
 struct Ask
 {
     uint32_t     gen = 0;
-    std::wstring typed;
+    fx::PathStr  typed;
     uint32_t     hide = 0;
 };
 std::mutex                                        g_ask_lock;
@@ -408,7 +408,7 @@ std::unordered_map<int, Ask>                      g_asks;     // pane -> its new
 std::unordered_set<int>                           g_working;  // panes whose worker runs
 std::unordered_map<int, std::shared_ptr<DirList>> g_dirs;     // pane -> its last listed folder (list_dir)
 
-void ask_worker(int pane, uint32_t gen, const std::wstring& typed, uint32_t hide)
+void ask_worker(int pane, uint32_t gen, const fx::PathStr& typed, uint32_t hide)
 {
     std::lock_guard<std::mutex> lock(g_ask_lock);
     g_asks[pane] = Ask{ gen, typed, hide };
@@ -458,23 +458,23 @@ dil::Model<ui::PaletteRow>* rows(int pane) { return &model(pane); }
 
 void set_query(int pane, const std::string& text)
 {
-    std::wstring typed = widen(text);
-    const bool   acts  = !typed.empty() && typed[0] == L'>';
+    fx::PathStr  typed = widen(text);
+    const bool   acts  = !typed.empty() && typed[0] == FX_T('>');
     if (acts)
         typed.erase(0, 1);
-    while (!typed.empty() && typed[0] == L' ')
+    while (!typed.empty() && typed[0] == FX_T(' '))
         typed.erase(0, 1);
     // "C:/Users/me" as "C:\Users\me": listed through "\\?\", where '/' is no
     // separator (ERROR_INVALID_NAME), such a path listed nothing. (Not in an
     // action's name: those are matched as typed.)
     if (!acts)
-        std::replace(typed.begin(), typed.end(), L'/', L'\\');
+        std::replace(typed.begin(), typed.end(), FX_T('/'), FX_T('\\'));
     // "D:dev" as "D:\dev" (as the path box): "D:" with more after it and no
     // '\' was listed as a folder called "D:dev" -- through "\\?\", nothing --
     // and Enter went to the drive's current folder of Filo's process.
-    if (!acts && typed.size() > 2 && typed[1] == L':' && typed[2] != L'\\' &&
-        ((typed[0] >= L'A' && typed[0] <= L'Z') || (typed[0] >= L'a' && typed[0] <= L'z')))
-        typed.insert(2, 1, L'\\');
+    if (!acts && typed.size() > 2 && typed[1] == FX_T(':') && typed[2] != FX_T('\\') &&
+        ((typed[0] >= FX_T('A') && typed[0] <= FX_T('Z')) || (typed[0] >= FX_T('a') && typed[0] <= FX_T('z'))))
+        typed.insert(2, 1, FX_T('\\'));
     const uint32_t gen  = ++g_asked[pane];
     const uint32_t hide = bridge::hide_attributes();
     // A path: its folder is listed off the frame thread (a share that is not
@@ -485,17 +485,17 @@ void set_query(int pane, const std::string& text)
         // no disk folder (This PC, the Recycle Bin, Network, a phone): nothing
         // to start from. It was listed from Filo's own current folder, which
         // nobody sees, and the pick then went elsewhere (or nowhere).
-        const std::wstring base     = bridge::folder_path(pane);
-        const bool         absolute = (typed.size() >= 2 && typed[1] == L':') || typed.compare(0, 2, L"\\\\") == 0;
+        const fx::PathStr  base     = bridge::folder_path(pane);
+        const bool         absolute = (typed.size() >= 2 && typed[1] == FX_T(':')) || typed.compare(0, 2, FX_T("\\\\")) == 0;
         if (base.empty() && !absolute) {
             g_pending.erase(pane);
             std::vector<Hit> none;
             publish(pane, none, gen);
             return;
         }
-        std::wstring full = tidy(whole(typed, base));
-        if (full.size() == 2 && full[1] == L':')
-            full += L'\\';   // "D:" is D:\ (a quick Enter goes there too)
+        fx::PathStr full = tidy(whole(typed, base));
+        if (full.size() == 2 && full[1] == FX_T(':'))
+            full += FX_T('\\');   // "D:" is D:\ (a quick Enter goes there too)
         g_pending[pane] = full;
         ask_worker(pane, gen, full, hide);
         return;
