@@ -7,11 +7,6 @@
 #include "dil/runtime/dil_after.h"
 #include "dil/runtime/dil_log.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -168,20 +163,9 @@ void save_soon()
 
 void read_file(std::vector<std::pair<std::wstring, std::vector<std::wstring>>>& out)
 {
-    HANDLE h = ::CreateFileW(long_path(file()).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                             nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
+    std::string bytes;
+    if (!os::read_file(long_path(file()), bytes, 256ll << 20, os::kReadSequential))
         return;
-    std::string   bytes;
-    LARGE_INTEGER size{};
-    if (::GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart < (256ll << 20)) {
-        bytes.resize((size_t)size.QuadPart);
-        DWORD got = 0;
-        if (!::ReadFile(h, &bytes[0], (DWORD)bytes.size(), &got, nullptr))
-            got = 0;
-        bytes.resize(got);
-    }
-    ::CloseHandle(h);
     if (bytes.empty())
         return;
     const std::wstring text = widen(bytes);
