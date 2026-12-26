@@ -27,20 +27,20 @@ const uint64_t kCancelled = ~0ull;
 std::atomic<int>  g_level{ 1 };
 std::atomic<bool> g_oem_names{ true };
 
-std::wstring leaf(const std::wstring& p)
+fx::PathStr leaf(const fx::PathStr& p)
 {
-    std::wstring s = p;
-    while (s.size() > 3 && s.back() == L'\\')
+    fx::PathStr s = p;
+    while (s.size() > 3 && s.back() == FX_T('\\'))
         s.pop_back();
-    const size_t cut = s.find_last_of(L'\\');
-    return cut == std::wstring::npos ? s : s.substr(cut + 1);
+    const size_t cut = s.find_last_of(FX_T('\\'));
+    return cut == fx::PathStr::npos ? s : s.substr(cut + 1);
 }
 
-std::wstring join(const std::wstring& dir, const std::wstring& name)
+fx::PathStr join(const fx::PathStr& dir, const fx::PathStr& name)
 {
-    if (dir.empty() || dir.back() == L'\\')
+    if (dir.empty() || dir.back() == FX_T('\\'))
         return dir + name;
-    return dir + L'\\' + name;
+    return dir + FX_T('\\') + name;
 }
 
 // A date as the records hold it (FILETIME ticks) and as miniz takes it.
@@ -53,22 +53,22 @@ int64_t to_ticks(time_t t) { return (int64_t)(((uint64_t)t + 11644473600ull) * 1
 // A file whose kind is compressed already (pictures, sound, video, archives,
 // Office's and other zipped documents): stored as it is. Deflated, it took
 // the CPU of the whole job and came out the same size, or a little bigger.
-bool compressed_kind(const std::wstring& path)
+bool compressed_kind(const fx::PathStr& path)
 {
-    static const wchar_t* const kinds[] = {
-        L"jpg", L"jpeg", L"jfif", L"png", L"gif", L"webp", L"avif", L"heic", L"heif", L"jxl",
-        L"mp4", L"m4v", L"mkv", L"mov", L"avi", L"webm", L"wmv", L"flv", L"3gp",   // (not "ts": TypeScript as often as video)
-        L"mp3", L"m4a", L"aac", L"ogg", L"oga", L"opus", L"flac", L"wma",
-        L"zip", L"7z", L"rar", L"gz", L"tgz", L"bz2", L"xz", L"zst", L"lz4", L"lzma", L"cab", L"zipx",
-        L"docx", L"xlsx", L"pptx", L"odt", L"ods", L"odp", L"epub", L"jar", L"apk", L"aab", L"msix", L"appx", L"nupkg",
+    static const fx::Char* const kinds[] = {
+        FX_T("jpg"), FX_T("jpeg"), FX_T("jfif"), FX_T("png"), FX_T("gif"), FX_T("webp"), FX_T("avif"), FX_T("heic"), FX_T("heif"), FX_T("jxl"),
+        FX_T("mp4"), FX_T("m4v"), FX_T("mkv"), FX_T("mov"), FX_T("avi"), FX_T("webm"), FX_T("wmv"), FX_T("flv"), FX_T("3gp"),   // (not "ts": TypeScript as often as video)
+        FX_T("mp3"), FX_T("m4a"), FX_T("aac"), FX_T("ogg"), FX_T("oga"), FX_T("opus"), FX_T("flac"), FX_T("wma"),
+        FX_T("zip"), FX_T("7z"), FX_T("rar"), FX_T("gz"), FX_T("tgz"), FX_T("bz2"), FX_T("xz"), FX_T("zst"), FX_T("lz4"), FX_T("lzma"), FX_T("cab"), FX_T("zipx"),
+        FX_T("docx"), FX_T("xlsx"), FX_T("pptx"), FX_T("odt"), FX_T("ods"), FX_T("odp"), FX_T("epub"), FX_T("jar"), FX_T("apk"), FX_T("aab"), FX_T("msix"), FX_T("appx"), FX_T("nupkg"),
     };
-    const size_t slash = path.find_last_of(L'\\');
-    const size_t dot   = path.find_last_of(L'.');
-    if (dot == std::wstring::npos || (slash != std::wstring::npos && dot < slash) || dot + 1 >= path.size())
+    const size_t slash = path.find_last_of(FX_T('\\'));
+    const size_t dot   = path.find_last_of(FX_T('.'));
+    if (dot == fx::PathStr::npos || (slash != fx::PathStr::npos && dot < slash) || dot + 1 >= path.size())
         return false;
-    const wchar_t* ext = path.c_str() + dot + 1;
+    const fx::Char* ext = path.c_str() + dot + 1;
     const int      len = (int)(path.size() - dot - 1);
-    for (const wchar_t* k : kinds)
+    for (const fx::Char* k : kinds)
         if ((int)wcslen(k) == len && os::same_text(ext, len, k, len))
             return true;
     return false;
@@ -77,8 +77,8 @@ bool compressed_kind(const std::wstring& path)
 // One source of the archive: where it is, and the name it has at the archive's top.
 struct Root
 {
-    std::wstring src;   // on disk
-    std::wstring top;   // its name in the archive ("a (2).txt" for a second "a.txt")
+    fx::PathStr src;    // on disk
+    fx::PathStr top;    // its name in the archive ("a (2).txt" for a second "a.txt")
 };
 
 // An item to go in. Its path and its name in the archive are made from its
@@ -88,25 +88,25 @@ struct Root
 struct Item
 {
     uint32_t     root = 0;
-    std::wstring rel;     // under the root: "" for the root itself, else "\sub\file"
+    fx::PathStr  rel;     // under the root: "" for the root itself, else "\sub\file"
     uint64_t     size = 0;
     int64_t      time = 0;   // written (FILETIME ticks)
     bool         dir = false;
 };
 
-std::wstring item_path(const std::vector<Root>& roots, const Item& it)
+fx::PathStr item_path(const std::vector<Root>& roots, const Item& it)
 {
-    const std::wstring& src = roots[it.root].src;
+    const fx::PathStr& src = roots[it.root].src;
     return it.rel.empty() ? src : join(src, it.rel.substr(1));
 }
 
 // In the archive: '/' between its parts; a folder's ends with '/'.
 std::string item_name(const std::vector<Root>& roots, const Item& it)
 {
-    std::wstring n = roots[it.root].top + it.rel;
-    for (wchar_t& ch : n)
-        if (ch == L'\\')
-            ch = L'/';
+    fx::PathStr n = roots[it.root].top + it.rel;
+    for (fx::Char& ch : n)
+        if (ch == FX_T('\\'))
+            ch = FX_T('/');
     std::string s = narrow(n);
     if (it.dir)
         s += '/';
@@ -123,12 +123,12 @@ std::string item_name(const std::vector<Root>& roots, const Item& it)
 // folders (os::Dir): it was a recursion a folder deep, the listing's record
 // on the stack at each level.
 void gather(const std::vector<Root>& roots, uint32_t ri, std::vector<Item>& out, uint64_t& total, Control& c,
-            std::vector<std::wstring>& unread)
+            std::vector<fx::PathStr>& unread)
 {
-    const std::wstring& src = roots[ri].src;
-    auto path_of = [&](const std::wstring& rel) { return rel.empty() ? src : join(src, rel.substr(1)); };
+    const fx::PathStr& src = roots[ri].src;
+    auto path_of = [&](const fx::PathStr& rel) { return rel.empty() ? src : join(src, rel.substr(1)); };
     // One item in, as known; true for a folder to go into.
-    auto put = [&](const std::wstring& rel, uint32_t attrs, uint64_t size, int64_t time) {
+    auto put = [&](const fx::PathStr& rel, uint32_t attrs, uint64_t size, int64_t time) {
         Item it;
         it.root = ri;
         it.rel  = rel;
@@ -157,32 +157,32 @@ void gather(const std::vector<Root>& roots, uint32_t ri, std::vector<Item>& out,
 
     os::Info a;
     if (!os::stat(long_path(src), a)) {
-        unread.push_back(src + L" (" + os::error_text(os::last_error()) + L")");
+        unread.push_back(src + FX_T(" (") + os::error_text(os::last_error()) + FX_T(")"));
         return;
     }
-    if (!put(std::wstring(), a.attrs, (uint64_t)a.size, a.mtime))
+    if (!put(fx::PathStr(), a.attrs, (uint64_t)a.size, a.mtime))
         return;
 
     // The folders being listed, the deepest last.
     struct Open
     {
         os::Dir      dir;
-        std::wstring rel;
+        fx::PathStr  rel;
     };
     std::vector<Open> open;
-    auto start = [&](const std::wstring& rel) {
+    auto start = [&](const fx::PathStr& rel) {
         Open o;
         o.rel = rel;
-        if (!o.dir.open(long_path(join(path_of(rel), L"*")))) {
+        if (!o.dir.open(long_path(join(path_of(rel), FX_T("*"))))) {
             // (Even an empty folder lists "." and "..": nothing at all is an error.)
             const uint32_t why = o.dir.error();
             if (why != os::err::not_found && why != os::err::no_more)
-                unread.push_back(path_of(rel) + L" (" + os::error_text(why) + L")");
+                unread.push_back(path_of(rel) + FX_T(" (") + os::error_text(why) + FX_T(")"));
             return;
         }
         open.push_back(std::move(o));
     };
-    start(std::wstring());
+    start(fx::PathStr());
     while (!open.empty()) {
         Open&       top = open.back();
         os::DirItem f;
@@ -191,15 +191,15 @@ void gather(const std::vector<Root>& roots, uint32_t ri, std::vector<Item>& out,
             // moment, a disk error) is said: what it did not give was left
             // out of the archive without a word, and the job said Done.
             if (const uint32_t why = top.dir.error())
-                unread.push_back(path_of(top.rel) + L" (" + os::error_text(why) + L")");
+                unread.push_back(path_of(top.rel) + FX_T(" (") + os::error_text(why) + FX_T(")"));
             open.pop_back();
             continue;
         }
-        if (f.name[0] == L'.' && (f.name[1] == 0 || (f.name[1] == L'.' && f.name[2] == 0)))
+        if (f.name[0] == FX_T('.') && (f.name[1] == 0 || (f.name[1] == FX_T('.') && f.name[2] == 0)))
             continue;
         if (!c.keep_going())
             break;
-        const std::wstring rel = top.rel + L"\\" + f.name;
+        const fx::PathStr rel = top.rel + FX_T("\\") + f.name;
         // (`top` is not used past here: start() may move the stack.)
         if (put(rel, f.attrs, (uint64_t)f.size, f.mtime))
             start(rel);
@@ -231,7 +231,7 @@ struct Reader
     Control*     c    = nullptr;
     uint64_t*    done = nullptr;
     uint64_t     total = 0;
-    std::wstring item;
+    fx::PathStr  item;
     bool         cancelled = false;
     uint32_t     error     = 0;
     bool         failed    = false;   // the file could not be read to its end (locked, shorter than it was)
@@ -261,7 +261,7 @@ size_t read_at(void* opaque, mz_uint64 at, void* buf, size_t n)
     return got;
 }
 
-std::wstring zip_error(mz_zip_archive& z)
+fx::PathStr zip_error(mz_zip_archive& z)
 {
     const char* e = mz_zip_get_error_string(mz_zip_get_last_error(&z));
     return widen(e ? e : "unknown error");   // (miniz's own words: plain letters)
@@ -284,7 +284,7 @@ struct Archive
     mz_zip_archive z{};
     bool           open = false;
 
-    bool start(const std::wstring& path, std::wstring& error)
+    bool start(const fx::PathStr& path, fx::PathStr& error)
     {
         if (!file.open_read(long_path(path), os::kReadSequential | os::kReadNoShareWrite | os::kReadNoShareDelete)) {
             error = os::error_text(os::last_error());
@@ -312,75 +312,75 @@ struct Archive
 // An entry's name, made safe to write under a folder: its parts, none of them
 // "..", a drive or a character Windows refuses; a device's name gets a "_" in
 // front ("_CON.txt"). Empty when nothing is left.
-std::vector<std::wstring> parts_of(const mz_zip_archive_file_stat& st)
+std::vector<fx::PathStr> parts_of(const mz_zip_archive_file_stat& st)
 {
     // Bit 11: UTF-8; otherwise an old DOS code page -- this computer's, or 437 (the setting).
-    std::wstring name = (st.m_bit_flag & (1u << 11)) ? widen(st.m_filename) : os::dos_text(st.m_filename, g_oem_names.load());
-    std::vector<std::wstring> out;
-    std::wstring              part;
+    fx::PathStr name = (st.m_bit_flag & (1u << 11)) ? widen(st.m_filename) : os::dos_text(st.m_filename, g_oem_names.load());
+    std::vector<fx::PathStr>  out;
+    fx::PathStr               part;
     auto flush = [&] {
         // ".." before the trailing dots go: trimmed first, it came out empty
         // and was passed over -- "../../x" was extracted as "x" at the top,
         // not refused. (Spaces round it are what Windows drops too.)
         {
             size_t a = 0, b = part.size();
-            while (a < b && part[a] == L' ')
+            while (a < b && part[a] == FX_T(' '))
                 ++a;
-            while (b > a && part[b - 1] == L' ')
+            while (b > a && part[b - 1] == FX_T(' '))
                 --b;
-            if (part.compare(a, b - a, L"..") == 0) {
-                out.push_back(L"..");   // marks the entry as unsafe
+            if (part.compare(a, b - a, FX_T("..")) == 0) {
+                out.push_back(FX_T(".."));   // marks the entry as unsafe
                 part.clear();
                 return;
             }
         }
-        while (!part.empty() && (part.back() == L' ' || part.back() == L'.'))
+        while (!part.empty() && (part.back() == FX_T(' ') || part.back() == FX_T('.')))
             part.pop_back();
         if (part.empty()) {
             // "." or only dots: nothing to make
         } else
-            out.push_back(device_name(part) ? L"_" + part : part);
+            out.push_back(device_name(part) ? FX_T("_") + part : part);
         part.clear();
     };
     for (size_t i = 0; i < name.size(); ++i) {
-        wchar_t ch = name[i];
-        if (ch == L'/' || ch == L'\\') {
+        fx::Char ch = name[i];
+        if (ch == FX_T('/') || ch == FX_T('\\')) {
             flush();
             continue;
         }
-        if (ch == L':' && i == 1 && out.empty()) {   // "C:" at the start
+        if (ch == FX_T(':') && i == 1 && out.empty()) {   // "C:" at the start
             part.clear();
             continue;
         }
-        if (ch < 32 || wcschr(L"<>:\"|?*", ch))
-            ch = L'_';
+        if (ch < 32 || wcschr(FX_T("<>:\"|?*"), ch))
+            ch = FX_T('_');
         part += ch;
     }
     flush();
-    for (const std::wstring& p : out)
-        if (p == L"..")
+    for (const fx::PathStr& p : out)
+        if (p == FX_T(".."))
             return {};
     return out;
 }
 
 // The top folder every entry is under, or "" when there is not one.
-std::wstring common_top(mz_zip_archive& z)
+fx::PathStr common_top(mz_zip_archive& z)
 {
-    std::wstring top;
+    fx::PathStr top;
     const mz_uint n = mz_zip_reader_get_num_files(&z);
     for (mz_uint i = 0; i < n; ++i) {
         mz_zip_archive_file_stat st;
         if (!mz_zip_reader_file_stat(&z, i, &st))
-            return std::wstring();
-        const std::vector<std::wstring> parts = parts_of(st);
+            return fx::PathStr();
+        const std::vector<fx::PathStr> parts = parts_of(st);
         if (parts.empty())
             continue;
         if (parts.size() == 1 && !st.m_is_directory)
-            return std::wstring();   // a file at the top
+            return fx::PathStr();    // a file at the top
         if (top.empty())
             top = parts[0];
         else if (!os::same_text(top, parts[0]))
-            return std::wstring();
+            return fx::PathStr();
     }
     return top;   // (a top folder alone, with nothing in it, is one too)
 }
@@ -392,7 +392,7 @@ struct Sink
     std::atomic<uint64_t>* done = nullptr;   // shared by every worker of the extract
     uint64_t               total = 0;
     uint64_t               wrote = 0;        // this entry's own bytes so far
-    std::wstring           item;
+    fx::PathStr            item;
     uint32_t               error = 0;   // why a write failed (a full disk ends the extract)
 };
 
@@ -435,7 +435,7 @@ struct Packed
     size_t               comp  = 0;
     std::vector<uint8_t> raw;
     mz_uint32            crc   = 0;
-    std::wstring         why;
+    fx::PathStr          why;
     bool                 grew  = false;   // longer than listed: its first `size` bytes are in it (said, as streamed)
 };
 
@@ -449,7 +449,7 @@ void free_packed(Packed& p)
 }
 
 // The whole file read and deflated (raw deflate, as a zip holds it).
-void pack(const std::wstring& path, uint64_t size, mz_uint level, Packed& p)
+void pack(const fx::PathStr& path, uint64_t size, mz_uint level, Packed& p)
 {
     os::File f;
     if (!f.open_read(long_path(path), os::kReadSequential)) {
@@ -482,7 +482,7 @@ void pack(const std::wstring& path, uint64_t size, mz_uint level, Packed& p)
     f.close();
     if (at != p.raw.size()) {
         // (As the streamed path says it: the file was shorter than listed, or could not be read to its end.)
-        p.why   = err && err != os::err::end_of_file ? os::error_text(err) : std::wstring(L"it changed while it was read");
+        p.why   = err && err != os::err::end_of_file ? os::error_text(err) : fx::PathStr(FX_T("it changed while it was read"));
         p.state = 2;
         p.raw.clear();
         return;
@@ -506,7 +506,7 @@ void pack(const std::wstring& path, uint64_t size, mz_uint level, Packed& p)
 // Through make_folders(), a loop up and down the path: this was a recursion a
 // folder deep, and an entry's name of 64 KB ("a/a/a/...", 30,000 folders)
 // ran the job thread out of stack before the first CreateDirectory failed.
-void make_dirs(const std::wstring& dir)
+void make_dirs(const fx::PathStr& dir)
 {
     if (dir.empty() || os::attrs(long_path(dir)) != os::kAttrNone)
         return;
@@ -521,37 +521,37 @@ void configure(int level, bool oem_names)
     g_oem_names = oem_names;
 }
 
-bool is_zip(const std::wstring& path)
+bool is_zip(const fx::PathStr& path)
 {
-    return path.size() > 4 && os::same_text(path.c_str() + path.size() - 4, 4, L".zip", 4);
+    return path.size() > 4 && os::same_text(path.c_str() + path.size() - 4, 4, FX_T(".zip"), 4);
 }
 
-bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_path, Control& c, std::wstring& error,
-              std::vector<std::wstring>* skipped)
+bool compress(const std::vector<fx::PathStr>& sources, const fx::PathStr& zip_path, Control& c, fx::PathStr& error,
+              std::vector<fx::PathStr>* skipped)
 {
     std::vector<Item>         items;
     std::vector<Root>         roots;
-    std::vector<std::wstring> unread;
+    std::vector<fx::PathStr>  unread;
     uint64_t                  total = 0;
     roots.reserve(sources.size());
     // Each top item under a name of its own: two of one name (a subfolder
     // search's "a.txt" from two folders) were two entries of the same name,
     // which readers take as one replacing the other. The second is "a (2).txt".
-    std::unordered_set<std::wstring> tops;
-    for (const std::wstring& s : sources) {
-        const std::wstring name = leaf(s);
-        std::wstring       top  = name;
-        std::wstring       key  = top;
+    std::unordered_set<fx::PathStr> tops;
+    for (const fx::PathStr& s : sources) {
+        const fx::PathStr  name = leaf(s);
+        fx::PathStr        top  = name;
+        fx::PathStr        key  = top;
         fold(key);
         if (!tops.insert(key).second) {
             const uint32_t     a    = os::attrs(long_path(s));
             const bool         dir  = a != os::kAttrNone && (a & os::kAttrDir);
-            const size_t       dot  = dir ? std::wstring::npos : name.find_last_of(L'.');
-            const bool         ext  = dot != std::wstring::npos && dot > 0;
-            const std::wstring stem = ext ? name.substr(0, dot) : name;
-            const std::wstring tail = ext ? name.substr(dot) : std::wstring();
+            const size_t       dot  = dir ? fx::PathStr::npos : name.find_last_of(FX_T('.'));
+            const bool         ext  = dot != fx::PathStr::npos && dot > 0;
+            const fx::PathStr  stem = ext ? name.substr(0, dot) : name;
+            const fx::PathStr tail = ext ? name.substr(dot) : fx::PathStr();
             for (int n = 2;; ++n) {
-                top = stem + L" (" + std::to_wstring(n) + L")" + tail;
+                top = stem + FX_T(" (") + std::to_wstring(n) + FX_T(")") + tail;
                 key = top;
                 fold(key);
                 if (tops.insert(key).second)
@@ -562,7 +562,7 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
         gather(roots, (uint32_t)(roots.size() - 1), items, total, c, unread);
     }
     if (!c.keep_going()) {
-        error = L"Cancelled";
+        error = FX_T("Cancelled");
         return false;
     }
     // What could not be read is left out and said at the end, as an
@@ -575,7 +575,7 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
         skipped->insert(skipped->end(), unread.begin(), unread.end());
     }
     if (items.empty()) {
-        error = L"Nothing to compress";
+        error = FX_T("Nothing to compress");
         return false;
     }
 
@@ -602,7 +602,7 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
         const Item& it = items[i];
         if (it.dir || it.size == 0 || it.size > kAheadMost)
             continue;
-        const std::wstring& last = it.rel.empty() ? roots[it.root].src : it.rel;   // (its name decides its kind)
+        const fx::PathStr& last = it.rel.empty() ? roots[it.root].src : it.rel;    // (its name decides its kind)
         if (compressed_kind(last))
             continue;
         slot_of[i] = (int)ahead.size();
@@ -691,7 +691,7 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
                 error = zip_error(z);
             continue;
         }
-        const std::wstring path = item_path(roots, it);
+        const fx::PathStr path = item_path(roots, it);
         if (slot_of[i] >= 0) {
             // Deflated ahead: waited for, then written as it is.
             const size_t k = (size_t)slot_of[i];
@@ -702,7 +702,7 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
             // (up to kAheadBudget of it) under "Paused", and a cancel came
             // only after all of it was written.
             if (!c.keep_going()) {
-                error = L"Cancelled";
+                error = FX_T("Cancelled");
                 ok    = false;
                 break;
             }
@@ -719,17 +719,17 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
                 }
             }
             if (p.state == 0) {
-                error = L"Cancelled";
+                error = FX_T("Cancelled");
                 ok    = false;
                 break;
             }
             if (p.state == 2) {
                 if (!skipped) {
-                    error = path + L": " + p.why;
+                    error = path + FX_T(": ") + p.why;
                     ok    = false;
                     break;
                 }
-                skipped->push_back(path + L" (" + p.why + L")");
+                skipped->push_back(path + FX_T(" (") + p.why + FX_T(")"));
             } else if (p.data)
                 ok = mz_zip_writer_add_mem_ex_v2(&z, name.c_str(), p.data, p.comp, nullptr, 0, level | MZ_ZIP_FLAG_COMPRESSED_DATA,
                                                  it.size, p.crc, &t, nullptr, 0, nullptr, 0) != 0;
@@ -739,13 +739,13 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
             const bool grew = ok && p.state == 1 && p.grew;
             free_packed(p);
             if (grew) {
-                const std::wstring why = L"it grew while it was read: only its first " + std::to_wstring(it.size) +
-                                         L" bytes are in the archive";
+                const fx::PathStr why = FX_T("it grew while it was read: only its first ") + std::to_wstring(it.size) +
+                                         FX_T(" bytes are in the archive");
                 if (!skipped) {
-                    error = path + L": " + why;
+                    error = path + FX_T(": ") + why;
                     ok    = false;
                 } else
-                    skipped->push_back(path + L" (" + why + L")");
+                    skipped->push_back(path + FX_T(" (") + why + FX_T(")"));
             }
             {
                 std::lock_guard<std::mutex> g(pool.m);
@@ -756,7 +756,7 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
             if (c.progress)
                 c.progress(leaf(path), done, total);
             if (!ok && error.empty())   // (one that grew, with nowhere to say it, said why already)
-                error = path + L": " + zip_error(z);
+                error = path + FX_T(": ") + zip_error(z);
             continue;
         }
         Reader r;
@@ -765,11 +765,11 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
             // One file that cannot be read (in use, no access) is left out and
             // said at the end: the rest still make their archive.
             if (skipped) {
-                skipped->push_back(path + L" (" + os::error_text(why) + L")");
+                skipped->push_back(path + FX_T(" (") + os::error_text(why) + FX_T(")"));
                 done += it.size;
                 continue;
             }
-            error = path + L": " + os::error_text(why);
+            error = path + FX_T(": ") + os::error_text(why);
             ok    = false;
             break;
         }
@@ -793,29 +793,29 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
         }
         r.file.close();
         if (grew) {
-            const std::wstring why = L"it grew while it was read: only its first " + std::to_wstring(it.size) +
-                                     L" bytes are in the archive";
+            const fx::PathStr why = FX_T("it grew while it was read: only its first ") + std::to_wstring(it.size) +
+                                     FX_T(" bytes are in the archive");
             if (!skipped) {
-                error = path + L": " + why;
+                error = path + FX_T(": ") + why;
                 ok    = false;
                 break;
             }
-            skipped->push_back(path + L" (" + why + L")");
+            skipped->push_back(path + FX_T(" (") + why + FX_T(")"));
         }
         if (!ok && !r.cancelled && r.failed && skipped) {
             // Read part of the way: miniz gave the entry up without moving the
             // archive on (its size is only set once an entry is whole), so the
             // next one is written over what there was of this one.
-            skipped->push_back(path + L" (" +
+            skipped->push_back(path + FX_T(" (") +
                                (r.error && r.error != os::err::end_of_file ? os::error_text(r.error)
-                                                                           : std::wstring(L"it changed while it was read")) +
-                               L")");
+                                                                           : fx::PathStr(FX_T("it changed while it was read"))) +
+                               FX_T(")"));
             done = before + it.size;
             ok   = true;
             continue;
         }
         if (!ok)
-            error = r.cancelled ? std::wstring(L"Cancelled") : path + L": " + zip_error(z);
+            error = r.cancelled ? fx::PathStr(FX_T("Cancelled")) : path + FX_T(": ") + zip_error(z);
     }
     if (ok && !mz_zip_writer_finalize_archive(&z)) {
         ok    = false;
@@ -838,20 +838,20 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
     return ok;
 }
 
-bool single_top_folder(const std::wstring& zip_path)
+bool single_top_folder(const fx::PathStr& zip_path)
 {
     Archive      a;
-    std::wstring error;
+    fx::PathStr  error;
     return a.start(zip_path, error) && !common_top(a.z).empty();
 }
 
-bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_top, Control& c,
-             std::vector<std::wstring>& made, std::wstring& error, std::vector<std::wstring>* skipped)
+bool extract(const fx::PathStr& zip_path, const fx::PathStr& dest, bool strip_top, Control& c,
+             std::vector<fx::PathStr>& made, fx::PathStr& error, std::vector<fx::PathStr>* skipped)
 {
     Archive a;
     if (!a.start(zip_path, error))
         return false;
-    const std::wstring top = strip_top ? common_top(a.z) : std::wstring();
+    const fx::PathStr top = strip_top ? common_top(a.z) : fx::PathStr();
     const mz_uint      n   = mz_zip_reader_get_num_files(&a.z);
     uint64_t           total = 0;
     for (mz_uint i = 0; i < n; ++i) {
@@ -864,15 +864,15 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
     // What is made at the top, once each: looked up in a set (it was a pass
     // over every top item for each entry -- a billion compares for a flat
     // archive of 50,000 files).
-    std::unordered_set<std::wstring> made_keys;
-    for (const std::wstring& m : made) {
-        std::wstring k = m;
+    std::unordered_set<fx::PathStr> made_keys;
+    for (const fx::PathStr& m : made) {
+        fx::PathStr k = m;
         fold(k);
         made_keys.insert(std::move(k));
     }
-    auto note_made = [&](const std::wstring& first) {
-        const std::wstring p = join(dest, first);
-        std::wstring       k = p;
+    auto note_made = [&](const fx::PathStr& first) {
+        const fx::PathStr  p = join(dest, first);
+        fx::PathStr        k = p;
         fold(k);
         if (made_keys.insert(std::move(k)).second)
             made.push_back(p);
@@ -880,19 +880,19 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
     // Every file written by this extract (folded): a second entry of the same
     // name -- the case apart, or made the same by the safe-name rules ("a:b",
     // "a_b") -- is kept beside it as "name (2)", not written over it.
-    std::unordered_set<std::wstring> written;
-    auto free_path = [&](const std::wstring& path) {
-        std::wstring k = path;
+    std::unordered_set<fx::PathStr> written;
+    auto free_path = [&](const fx::PathStr& path) {
+        fx::PathStr k = path;
         fold(k);
         if (written.insert(k).second)
             return path;
-        const size_t slash = path.find_last_of(L'\\');
-        const size_t dot   = path.find_last_of(L'.');
-        const bool   ext   = dot != std::wstring::npos && dot > slash + 1;
-        const std::wstring stem = ext ? path.substr(0, dot) : path;
-        const std::wstring tail = ext ? path.substr(dot) : std::wstring();
+        const size_t slash = path.find_last_of(FX_T('\\'));
+        const size_t dot   = path.find_last_of(FX_T('.'));
+        const bool   ext   = dot != fx::PathStr::npos && dot > slash + 1;
+        const fx::PathStr  stem = ext ? path.substr(0, dot) : path;
+        const fx::PathStr tail = ext ? path.substr(dot) : fx::PathStr();
         for (int n = 2;; ++n) {
-            std::wstring p = stem + L" (" + std::to_wstring(n) + L")" + tail;
+            fx::PathStr p = stem + FX_T(" (") + std::to_wstring(n) + FX_T(")") + tail;
             k              = p;
             fold(k);
             if (written.insert(k).second)
@@ -905,30 +905,30 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
     // made already, the file under it could not be written, and the whole
     // extract failed (an extract to a new folder took everything away again).
     // Each folder made is in `written` too: a file of its name after it is "name (2)".
-    std::unordered_map<std::wstring, std::wstring> dir_as;
-    auto folder_for = [&](const std::vector<std::wstring>& parts, size_t count) {
-        std::wstring named = dest, real = dest;
+    std::unordered_map<fx::PathStr, fx::PathStr> dir_as;
+    auto folder_for = [&](const std::vector<fx::PathStr>& parts, size_t count) {
+        fx::PathStr named = dest, real = dest;
         for (size_t i = 0; i < count; ++i) {
             named          = join(named, parts[i]);
-            std::wstring k = named;
+            fx::PathStr k = named;
             fold(k);
             const auto it = dir_as.find(k);
             if (it != dir_as.end()) {
                 real = it->second;
                 continue;
             }
-            auto taken = [&](const std::wstring& p) {
-                std::wstring pk = p;
+            auto taken = [&](const fx::PathStr& p) {
+                fx::PathStr pk = p;
                 fold(pk);
                 if (written.count(pk))
                     return true;   // a file this extract wrote
                 const uint32_t at = os::attrs(long_path(p));
                 return at != os::kAttrNone && !(at & os::kAttrDir);   // a file there before
             };
-            std::wstring want = join(real, parts[i]);
+            fx::PathStr want = join(real, parts[i]);
             for (int m = 2; taken(want) && m < 10000; ++m)
-                want = join(real, parts[i] + L" (" + std::to_wstring(m) + L")");
-            std::wstring wk = want;
+                want = join(real, parts[i] + FX_T(" (") + std::to_wstring(m) + FX_T(")"));
+            fx::PathStr wk = want;
             fold(wk);
             written.insert(std::move(wk));
             dir_as.emplace(std::move(k), want);
@@ -936,18 +936,18 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
         }
         return real;
     };
-    auto leaf_of = [](const std::wstring& p) { return p.substr(p.find_last_of(L'\\') + 1); };
+    auto leaf_of = [](const fx::PathStr& p) { return p.substr(p.find_last_of(FX_T('\\')) + 1); };
     // One entry that could not be written: left out and said (a full disk
     // ends it all: every entry after it would fail the same way).
-    auto give_up = [&](const std::wstring& path, const std::wstring& why, uint32_t code) {
+    auto give_up = [&](const fx::PathStr& path, const fx::PathStr& why, uint32_t code) {
         if (!skipped || full_disk(code)) {
-            error = path + L": " + why;
+            error = path + FX_T(": ") + why;
             return false;
         }
-        skipped->push_back(path + L" (" + why + L")");
+        skipped->push_back(path + FX_T(" (") + why + FX_T(")"));
         return true;
     };
-    std::wstring last_dir;   // the folder the last file went into: made already
+    fx::PathStr last_dir;    // the folder the last file went into: made already
 
     // Where every file goes is worked out first, in the archive's order and on
     // this thread (the free names, "x (2)", come out as they always did); the
@@ -958,7 +958,7 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
     struct Task
     {
         mz_uint      index = 0;
-        std::wstring path;
+        fx::PathStr  path;
         uint64_t     size = 0;
         time_t       time = 0;
         bool         top  = false;   // a file at the top: in `made` once it is written
@@ -966,25 +966,25 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
     std::vector<Task> tasks;
     for (mz_uint i = 0; i < n; ++i) {
         if (!c.keep_going()) {
-            error = L"Cancelled";
+            error = FX_T("Cancelled");
             return false;
         }
         mz_zip_archive_file_stat st;
         if (!mz_zip_reader_file_stat(&a.z, i, &st))
             continue;
-        std::vector<std::wstring> parts = parts_of(st);
+        std::vector<fx::PathStr> parts = parts_of(st);
         if (!top.empty() && !parts.empty())
             parts.erase(parts.begin());
         if (parts.empty())
             continue;   // the top folder itself, or a name that would leave `dest`
         if (st.m_is_directory) {
-            const std::wstring path = folder_for(parts, parts.size());
+            const fx::PathStr path = folder_for(parts, parts.size());
             note_made(leaf_of(folder_for(parts, 1)));
             make_dirs(path);
             continue;
         }
-        const std::wstring dir  = folder_for(parts, parts.size() - 1);
-        const std::wstring path = free_path(join(dir, parts.back()));
+        const fx::PathStr dir  = folder_for(parts, parts.size() - 1);
+        const fx::PathStr path = free_path(join(dir, parts.back()));
         // (The top item as it is named now: a file at the top may be "x (2)", a folder "x (2)" too.)
         // A file at the top is made only once it is written: one skipped was
         // in `made`, and a staged extract then moved a file that was not there
@@ -1060,7 +1060,7 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
                 return;
             }
             // Damaged, encrypted, a method miniz does not know, or the disk refused it.
-            const std::wstring why = s.error ? os::error_text(s.error) : zip_error(z);
+            const fx::PathStr why = s.error ? os::error_text(s.error) : zip_error(z);
             {
                 std::lock_guard<std::mutex> g(m);
                 if (!give_up(t.path, why, s.error))
@@ -1077,7 +1077,7 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
     for (int h = 1; h < threads; ++h)
         helpers.emplace_back([&] {
             Archive      own;
-            std::wstring why;
+            fx::PathStr  why;
             if (!own.start(zip_path, why)) {
                 // (This one cannot read it: the others still can.)
                 return;
@@ -1089,7 +1089,7 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
         t.join();
 
     if (cancelled) {
-        error = L"Cancelled";
+        error = FX_T("Cancelled");
         return false;
     }
     if (stop)
