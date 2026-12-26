@@ -103,8 +103,9 @@ bool File::open_read(const PathStr& path, unsigned flags)
 {
     close();
     h_ = ::CreateFileW(path.c_str(), GENERIC_READ,
-                       FILE_SHARE_READ | ((flags & kReadNoShareWrite) ? 0u : FILE_SHARE_WRITE) | FILE_SHARE_DELETE, nullptr,
-                       OPEN_EXISTING, (flags & kReadSequential) ? FILE_FLAG_SEQUENTIAL_SCAN : 0u, nullptr);
+                       FILE_SHARE_READ | ((flags & kReadNoShareWrite) ? 0u : FILE_SHARE_WRITE) |
+                           ((flags & kReadNoShareDelete) ? 0u : FILE_SHARE_DELETE),
+                       nullptr, OPEN_EXISTING, (flags & kReadSequential) ? FILE_FLAG_SEQUENTIAL_SCAN : 0u, nullptr);
     return ok();
 }
 
@@ -116,11 +117,51 @@ bool File::open_append(const PathStr& path, bool fresh)
     return ok();
 }
 
-bool File::open_write(const PathStr& path)
+bool File::open_write(const PathStr& path, bool fresh)
 {
     close();
-    h_ = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    h_ = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, fresh ? CREATE_NEW : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                       nullptr);
     return ok();
+}
+
+// (A handle opened without FILE_FLAG_OVERLAPPED takes the place to read or
+// write at from an OVERLAPPED all the same, and waits for it.)
+bool File::read_at(uint64_t at, void* buf, uint32_t len, uint32_t& got)
+{
+    OVERLAPPED o{};
+    o.Offset     = (DWORD)at;
+    o.OffsetHigh = (DWORD)(at >> 32);
+    DWORD      n  = 0;
+    const bool ok = ::ReadFile((HANDLE)h_, buf, len, &n, &o) != FALSE;
+    got = n;
+    return ok;
+}
+
+bool File::write_at(uint64_t at, const void* buf, uint32_t len, uint32_t& put)
+{
+    OVERLAPPED o{};
+    o.Offset     = (DWORD)at;
+    o.OffsetHigh = (DWORD)(at >> 32);
+    DWORD      n  = 0;
+    const bool ok = ::WriteFile((HANDLE)h_, buf, len, &n, &o) != FALSE;
+    put = n;
+    return ok;
+}
+
+bool File::truncate(uint64_t size)
+{
+    LARGE_INTEGER end;
+    end.QuadPart = (LONGLONG)size;
+    return ::SetFilePointerEx((HANDLE)h_, end, nullptr, FILE_BEGIN) && ::SetEndOfFile((HANDLE)h_);
+}
+
+bool File::set_mtime(int64_t ticks)
+{
+    FILETIME ft;
+    ft.dwLowDateTime  = (DWORD)(uint64_t)ticks;
+    ft.dwHighDateTime = (DWORD)((uint64_t)ticks >> 32);
+    return ::SetFileTime((HANDLE)h_, nullptr, nullptr, &ft) != FALSE;
 }
 
 bool File::size(int64_t& out) const
@@ -230,6 +271,106 @@ uint32_t list_dir(const PathStr& pattern, unsigned flags, const std::function<bo
     const DWORD e = ended ? ERROR_NO_MORE_FILES : ::GetLastError();
     ::FindClose(h);
     return e == ERROR_NO_MORE_FILES ? 0 : e;
+}
+
+bool stat_target(const PathStr& path, Info& out)
+{
+    const HANDLE h = ::CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                   nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    BY_HANDLE_FILE_INFORMATION bi{};
+    const bool                 ok = ::GetFileInformationByHandle(h, &bi) != FALSE;
+    if (ok) {
+        out.attrs = bi.dwFileAttributes;
+        out.size  = (int64_t)(((uint64_t)bi.nFileSizeHigh << 32) | bi.nFileSizeLow);
+        out.ctime = ticks_of(bi.ftCreationTime);
+        out.atime = ticks_of(bi.ftLastAccessTime);
+        out.mtime = ticks_of(bi.ftLastWriteTime);
+    }
+    ::CloseHandle(h);
+    return ok;
+}
+
+struct Dir::State
+{
+    HANDLE           h = INVALID_HANDLE_VALUE;
+    WIN32_FIND_DATAW f{};
+    bool             fresh = true;   // `f` is the one FindFirstFileExW gave, not yet handed out
+    bool             shorts = false;
+};
+
+bool Dir::open(const PathStr& pattern, unsigned flags)
+{
+    close();
+    State* s  = new State;
+    s->shorts = (flags & kListShortNames) != 0;
+    s->h      = ::FindFirstFileExW(pattern.c_str(), s->shorts ? FindExInfoStandard : FindExInfoBasic, &s->f,
+                                   (flags & kListFolders) ? FindExSearchLimitToDirectories : FindExSearchNameMatch, nullptr,
+                                   FIND_FIRST_EX_LARGE_FETCH);
+    if (s->h == INVALID_HANDLE_VALUE) {
+        error_ = ::GetLastError();
+        delete s;
+        return false;
+    }
+    error_ = 0;
+    s_     = s;
+    return true;
+}
+
+bool Dir::next(DirItem& out)
+{
+    if (!s_)
+        return false;
+    if (s_->fresh)
+        s_->fresh = false;
+    else if (!::FindNextFileW(s_->h, &s_->f)) {
+        const DWORD e = ::GetLastError();
+        error_        = e == ERROR_NO_MORE_FILES ? 0 : e;
+        return false;
+    }
+    const WIN32_FIND_DATAW& f = s_->f;
+    out.name       = f.cFileName;
+    out.short_name = s_->shorts ? f.cAlternateFileName : L"";
+    out.attrs      = f.dwFileAttributes;
+    out.size       = (int64_t)(((uint64_t)f.nFileSizeHigh << 32) | f.nFileSizeLow);
+    out.ctime      = ticks_of(f.ftCreationTime);
+    out.mtime      = ticks_of(f.ftLastWriteTime);
+    out.link       = (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(f.dwReserved0);
+    return true;
+}
+
+void Dir::close()
+{
+    if (s_) {
+        ::FindClose(s_->h);
+        delete s_;
+        s_ = nullptr;
+    }
+}
+
+PathStr error_text(uint32_t code)
+{
+    wchar_t* text = nullptr;
+    ::FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
+                     code, 0, (LPWSTR)&text, 0, nullptr);
+    std::wstring out = text ? text : L"error " + std::to_wstring(code);
+    if (text)
+        ::LocalFree(text);
+    while (!out.empty() && (out.back() == L'\n' || out.back() == L'\r' || out.back() == L' '))
+        out.pop_back();
+    return out;
+}
+
+PathStr dos_text(const char* s, bool system_page)
+{
+    const UINT codepage = system_page ? CP_OEMCP : 437;
+    const int  n        = ::MultiByteToWideChar(codepage, 0, s, -1, nullptr, 0);
+    if (n <= 1)
+        return std::wstring();
+    std::wstring out((size_t)n - 1, L'\0');
+    ::MultiByteToWideChar(codepage, 0, s, -1, &out[0], n);
+    return out;
 }
 
 bool replace_file(const PathStr& from, const PathStr& to, bool through)

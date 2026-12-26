@@ -1,6 +1,7 @@
 // Zip archives, made and opened by Filo itself (miniz, vendored in
 // third_party/miniz): ZIP64 for anything over 4 GB, names in UTF-8, every byte
-// through Win32 handles (long paths, any characters). Runs on the job's thread
+// through the system's own files (os::File: long paths, any characters), none
+// of miniz's stdio. Runs on the job's thread
 // (src/jobs.h); `Control` says how far it got and lets it be paused or cancelled.
 #pragma once
 

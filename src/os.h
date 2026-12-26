@@ -134,8 +134,9 @@ const Caps& caps();
 // range, that all of it was read. Opened sharing everything -- another Filo's
 // save puts its file in place by a rename, which an open without delete-sharing
 // refuses -- but writing with kReadNoShareWrite.
-const unsigned kReadSequential   = 1;   // read ahead: a big file taken front to back
-const unsigned kReadNoShareWrite = 2;
+const unsigned kReadSequential    = 1;   // read ahead: a big file taken front to back
+const unsigned kReadNoShareWrite  = 2;
+const unsigned kReadNoShareDelete = 4;   // ...nor may another program delete or rename it meanwhile (File::open_read)
 bool read_file(const PathStr& path, std::string& out, int64_t limit, unsigned flags = 0, uint32_t* error = nullptr,
                bool* whole = nullptr);
 
@@ -152,6 +153,10 @@ struct Info
 };
 uint32_t attrs(const PathStr& path);
 bool     stat(const PathStr& path, Info& out);
+// The same of what a link names, the link followed (a path that is no link:
+// the item itself). Asked without leave to read it. False for a link that
+// leads nowhere.
+bool     stat_target(const PathStr& path, Info& out);
 
 // A folder's items handed to `each` one at a time, "." and ".." among them
 // where the system lists them; `each` returning false ends it. `pattern` is
@@ -172,6 +177,42 @@ const unsigned kListShortNames = 1;
 const unsigned kListFolders    = 2;   // folders are all that is wanted: a hint, files may still come
 uint32_t list_dir(const PathStr& pattern, unsigned flags, const std::function<bool(const DirItem&)>& each,
                   bool* opened = nullptr);
+
+// The same listing held open and asked an item at a time, for a walk that
+// keeps a folder open while it is in another under it. open(): false when
+// there is nothing to give, error() saying why (err::not_found for a folder
+// that lists nothing at all). next(): false at the folder's end (error() 0) or
+// where the listing stopped (error()); the item's strings live until the next
+// call on this Dir.
+class Dir
+{
+public:
+    Dir() = default;
+    ~Dir() { close(); }
+    Dir(Dir&& o) noexcept : s_(o.s_), error_(o.error_) { o.s_ = nullptr; }
+    Dir& operator=(Dir&& o) noexcept
+    {
+        if (this != &o) {
+            close();
+            s_     = o.s_;
+            error_ = o.error_;
+            o.s_   = nullptr;
+        }
+        return *this;
+    }
+    Dir(const Dir&)            = delete;
+    Dir& operator=(const Dir&) = delete;
+
+    bool     open(const PathStr& pattern, unsigned flags = 0);   // kListShortNames, kListFolders
+    bool     next(DirItem& out);
+    uint32_t error() const { return error_; }
+    void     close();
+
+private:
+    struct State;
+    State*   s_     = nullptr;
+    uint32_t error_ = 0;
+};
 
 // A file held open. Reading shares everything with other programs (a file
 // being written, or renamed over, still opens). A failure leaves last_error().
@@ -197,8 +238,9 @@ public:
     // To add at its end, others reading meanwhile: made new (`fresh`: refused
     // when it is there) or one that is there. To write from its start, alone:
     // made, or emptied when it is there.
+    // (`fresh` there too: refused, err::file_exists, when it is there.)
     bool open_append(const PathStr& path, bool fresh);
-    bool open_write(const PathStr& path);
+    bool open_write(const PathStr& path, bool fresh = false);
     bool ok() const { return h_ != none(); }
     void close();
     // What the open file is: its size and times as they are now; its size alone.
@@ -209,6 +251,15 @@ public:
     // All of `len` bytes written (false for fewer); what was written put on the disk.
     bool write(const void* buf, uint32_t len);
     bool flush();
+    // At a place of the caller's choosing, `at` bytes from the start: up to
+    // `len` bytes read (`got` 0, or false with err::end_of_file, past the
+    // end), or written (`put` how many went in). The file's own place for
+    // read() and write() is not to be counted on after these.
+    bool read_at(uint64_t at, void* buf, uint32_t len, uint32_t& got);
+    bool write_at(uint64_t at, const void* buf, uint32_t len, uint32_t& put);
+    // The file cut (or grown) to `size` bytes; its date written set (FILETIME ticks).
+    bool truncate(uint64_t size);
+    bool set_mtime(int64_t ticks);
 
     void* native() const { return h_; }   // the system's own handle
 
@@ -231,6 +282,16 @@ bool remove_dir(const PathStr& path);
 bool rename(const PathStr& from, const PathStr& to);
 bool copy_file(const PathStr& from, const PathStr& to, bool keep = false);
 bool append_file(const PathStr& path, const std::string& text);
+
+// What the system says of an error number, in its own words and the user's
+// language, with nothing after its last letter or stop ("error 1234" when it
+// has no words for it).
+PathStr error_text(uint32_t code);
+
+// A name written before names were Unicode (a zip entry's without its UTF-8
+// mark): read by this computer's own old code page (`system_page`, as its
+// file manager reads them), or by code page 437, the first PC's.
+PathStr dos_text(const char* s, bool system_page);
 
 // `p` with its "." and ".." parts worked out ("C:\a\..\b" is "C:\b"); "" when
 // the system cannot say.

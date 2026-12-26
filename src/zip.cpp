@@ -6,11 +6,6 @@
 
 #include "third_party/miniz/miniz.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -32,26 +27,6 @@ const uint64_t kCancelled = ~0ull;
 std::atomic<int>  g_level{ 1 };
 std::atomic<bool> g_oem_names{ true };
 
-std::string utf8(const std::wstring& s)
-{
-    if (s.empty())
-        return std::string();
-    const int    n = ::WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0, nullptr, nullptr);
-    std::string  out((size_t)n, '\0');
-    ::WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), &out[0], n, nullptr, nullptr);
-    return out;
-}
-
-std::wstring from(const char* s, UINT codepage)
-{
-    const int n = ::MultiByteToWideChar(codepage, 0, s, -1, nullptr, 0);
-    if (n <= 1)
-        return std::wstring();
-    std::wstring out((size_t)n - 1, L'\0');
-    ::MultiByteToWideChar(codepage, 0, s, -1, &out[0], n);
-    return out;
-}
-
 std::wstring leaf(const std::wstring& p)
 {
     std::wstring s = p;
@@ -68,23 +43,10 @@ std::wstring join(const std::wstring& dir, const std::wstring& name)
     return dir + L'\\' + name;
 }
 
-time_t to_time(const FILETIME& ft)
-{
-    ULARGE_INTEGER u;
-    u.LowPart  = ft.dwLowDateTime;
-    u.HighPart = ft.dwHighDateTime;
-    return (time_t)(u.QuadPart / 10000000ull) - (time_t)11644473600ll;
-}
+// A date as the records hold it (FILETIME ticks) and as miniz takes it.
+time_t to_time(int64_t ticks) { return (time_t)((uint64_t)ticks / 10000000ull) - (time_t)11644473600ll; }
 
-FILETIME to_filetime(time_t t)
-{
-    ULARGE_INTEGER u;
-    u.QuadPart = ((uint64_t)t + 11644473600ull) * 10000000ull;
-    FILETIME ft;
-    ft.dwLowDateTime  = u.LowPart;
-    ft.dwHighDateTime = u.HighPart;
-    return ft;
-}
+int64_t to_ticks(time_t t) { return (int64_t)(((uint64_t)t + 11644473600ull) * 10000000ull); }
 
 // ---- making one ----------------------------------------------------------------
 
@@ -107,7 +69,7 @@ bool compressed_kind(const std::wstring& path)
     const wchar_t* ext = path.c_str() + dot + 1;
     const int      len = (int)(path.size() - dot - 1);
     for (const wchar_t* k : kinds)
-        if ((int)wcslen(k) == len && ::CompareStringOrdinal(ext, len, k, len, TRUE) == CSTR_EQUAL)
+        if ((int)wcslen(k) == len && os::same_text(ext, len, k, len))
             return true;
     return false;
 }
@@ -128,7 +90,7 @@ struct Item
     uint32_t     root = 0;
     std::wstring rel;     // under the root: "" for the root itself, else "\sub\file"
     uint64_t     size = 0;
-    FILETIME     time{};
+    int64_t      time = 0;   // written (FILETIME ticks)
     bool         dir = false;
 };
 
@@ -145,13 +107,11 @@ std::string item_name(const std::vector<Root>& roots, const Item& it)
     for (wchar_t& ch : n)
         if (ch == L'\\')
             ch = L'/';
-    std::string s = utf8(n);
+    std::string s = narrow(n);
     if (it.dir)
         s += '/';
     return s;
 }
-
-std::wstring win_error(DWORD code);
 
 // Root `ri` and everything under it, each folder before what is in it. Links
 // to folders are kept as empty folders, never followed. What cannot be looked
@@ -160,37 +120,31 @@ std::wstring win_error(DWORD code);
 // The items under the root are taken as their folder's listing gives them
 // (attributes, size, date): each was asked of the disk again by itself (a
 // round trip a file on a share). One walk with its own stack of open
-// folders: it was a recursion a folder deep, a WIN32_FIND_DATAW on the
-// stack at each level.
+// folders (os::Dir): it was a recursion a folder deep, the listing's record
+// on the stack at each level.
 void gather(const std::vector<Root>& roots, uint32_t ri, std::vector<Item>& out, uint64_t& total, Control& c,
             std::vector<std::wstring>& unread)
 {
     const std::wstring& src = roots[ri].src;
     auto path_of = [&](const std::wstring& rel) { return rel.empty() ? src : join(src, rel.substr(1)); };
     // One item in, as known; true for a folder to go into.
-    auto put = [&](const std::wstring& rel, DWORD attrs, uint64_t size, const FILETIME& time) {
+    auto put = [&](const std::wstring& rel, uint32_t attrs, uint64_t size, int64_t time) {
         Item it;
         it.root = ri;
         it.rel  = rel;
         it.time = time;
-        it.dir  = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        it.dir  = (attrs & os::kAttrDir) != 0;
         if (!it.dir) {
             it.size = size;
             // A link to a file: the size above is the link's own (0), but the
             // archive reads through it -- the file it points to, so its size and
             // date (it went in empty, or was given up as "changed while read").
             // A link that leads nowhere keeps 0: its read fails and is said.
-            if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) {
-                const HANDLE h = ::CreateFileW(long_path(path_of(rel)).c_str(), FILE_READ_ATTRIBUTES,
-                                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                                               0, nullptr);
-                if (h != INVALID_HANDLE_VALUE) {
-                    BY_HANDLE_FILE_INFORMATION bi{};
-                    if (::GetFileInformationByHandle(h, &bi)) {
-                        it.size = ((uint64_t)bi.nFileSizeHigh << 32) | bi.nFileSizeLow;
-                        it.time = bi.ftLastWriteTime;
-                    }
-                    ::CloseHandle(h);
+            if (attrs & os::kAttrLink) {
+                os::Info target;
+                if (os::stat_target(long_path(path_of(rel)), target)) {
+                    it.size = (uint64_t)target.size;
+                    it.time = target.mtime;
                 }
             }
             total += it.size;
@@ -198,90 +152,73 @@ void gather(const std::vector<Root>& roots, uint32_t ri, std::vector<Item>& out,
             return false;
         }
         out.push_back(std::move(it));
-        return (attrs & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+        return (attrs & os::kAttrLink) == 0;
     };
 
-    WIN32_FILE_ATTRIBUTE_DATA a{};
-    if (!::GetFileAttributesExW(long_path(src).c_str(), GetFileExInfoStandard, &a)) {
-        unread.push_back(src + L" (" + win_error(::GetLastError()) + L")");
+    os::Info a;
+    if (!os::stat(long_path(src), a)) {
+        unread.push_back(src + L" (" + os::error_text(os::last_error()) + L")");
         return;
     }
-    if (!put(std::wstring(), a.dwFileAttributes, ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow, a.ftLastWriteTime))
+    if (!put(std::wstring(), a.attrs, (uint64_t)a.size, a.mtime))
         return;
 
-    // The folders being listed, the deepest last; `f` the entry in hand
-    // (`fresh`: the one FindFirstFileExW gave, not yet taken).
+    // The folders being listed, the deepest last.
     struct Open
     {
-        HANDLE           h = INVALID_HANDLE_VALUE;
-        std::wstring     rel;
-        WIN32_FIND_DATAW f{};
-        bool             fresh = true;
+        os::Dir      dir;
+        std::wstring rel;
     };
     std::vector<Open> open;
     auto start = [&](const std::wstring& rel) {
         Open o;
         o.rel = rel;
-        o.h   = ::FindFirstFileExW(long_path(join(path_of(rel), L"*")).c_str(), FindExInfoBasic, &o.f, FindExSearchNameMatch,
-                                   nullptr, FIND_FIRST_EX_LARGE_FETCH);
-        if (o.h == INVALID_HANDLE_VALUE) {
+        if (!o.dir.open(long_path(join(path_of(rel), L"*")))) {
             // (Even an empty folder lists "." and "..": nothing at all is an error.)
-            const DWORD why = ::GetLastError();
-            if (why != ERROR_FILE_NOT_FOUND && why != ERROR_NO_MORE_FILES)
-                unread.push_back(path_of(rel) + L" (" + win_error(why) + L")");
+            const uint32_t why = o.dir.error();
+            if (why != os::err::not_found && why != os::err::no_more)
+                unread.push_back(path_of(rel) + L" (" + os::error_text(why) + L")");
             return;
         }
         open.push_back(std::move(o));
     };
     start(std::wstring());
     while (!open.empty()) {
-        Open& top = open.back();
-        if (top.fresh)
-            top.fresh = false;
-        else if (!::FindNextFileW(top.h, &top.f)) {
+        Open&       top = open.back();
+        os::DirItem f;
+        if (!top.dir.next(f)) {
             // A listing that stopped before its end (a share gone for a
             // moment, a disk error) is said: what it did not give was left
             // out of the archive without a word, and the job said Done.
-            const DWORD why = ::GetLastError();
-            if (why != ERROR_NO_MORE_FILES)
-                unread.push_back(path_of(top.rel) + L" (" + win_error(why) + L")");
-            ::FindClose(top.h);
+            if (const uint32_t why = top.dir.error())
+                unread.push_back(path_of(top.rel) + L" (" + os::error_text(why) + L")");
             open.pop_back();
             continue;
         }
-        const WIN32_FIND_DATAW& f = top.f;
-        if (f.cFileName[0] == L'.' && (f.cFileName[1] == 0 || (f.cFileName[1] == L'.' && f.cFileName[2] == 0)))
+        if (f.name[0] == L'.' && (f.name[1] == 0 || (f.name[1] == L'.' && f.name[2] == 0)))
             continue;
         if (!c.keep_going())
             break;
-        const std::wstring rel = top.rel + L"\\" + f.cFileName;
+        const std::wstring rel = top.rel + L"\\" + f.name;
         // (`top` is not used past here: start() may move the stack.)
-        if (put(rel, f.dwFileAttributes, ((uint64_t)f.nFileSizeHigh << 32) | f.nFileSizeLow, f.ftLastWriteTime))
+        if (put(rel, f.attrs, (uint64_t)f.size, f.mtime))
             start(rel);
     }
-    for (Open& o : open)
-        ::FindClose(o.h);
 }
 
 struct Writer
 {
-    HANDLE file = INVALID_HANDLE_VALUE;
+    os::File file;
 };
 
 size_t write_at(void* opaque, mz_uint64 at, const void* buf, size_t n)
 {
-    Writer*    w = (Writer*)opaque;
-    OVERLAPPED o{};
-    o.Offset     = (DWORD)at;
-    o.OffsetHigh = (DWORD)(at >> 32);
-    size_t done  = 0;
+    Writer* w    = (Writer*)opaque;
+    size_t  done = 0;
     while (done < n) {
-        const DWORD chunk = (DWORD)std::min<size_t>(n - done, 1u << 30);
-        DWORD       wrote = 0;
-        const uint64_t pos = at + done;
-        o.Offset     = (DWORD)pos;
-        o.OffsetHigh = (DWORD)(pos >> 32);
-        if (!::WriteFile(w->file, (const char*)buf + done, chunk, &wrote, &o) || wrote == 0)
+        const uint32_t chunk = (uint32_t)std::min<size_t>(n - done, 1u << 30);
+        uint32_t       wrote = 0;
+        if (!w->file.write_at(at + done, (const char*)buf + done, chunk, wrote) || wrote == 0)
             break;
         done += wrote;
     }
@@ -290,13 +227,13 @@ size_t write_at(void* opaque, mz_uint64 at, const void* buf, size_t n)
 
 struct Reader
 {
-    HANDLE       file = INVALID_HANDLE_VALUE;
+    os::File     file;
     Control*     c    = nullptr;
     uint64_t*    done = nullptr;
     uint64_t     total = 0;
     std::wstring item;
     bool         cancelled = false;
-    DWORD        error     = 0;
+    uint32_t     error     = 0;
     bool         failed    = false;   // the file could not be read to its end (locked, shorter than it was)
 };
 
@@ -307,13 +244,10 @@ size_t read_at(void* opaque, mz_uint64 at, void* buf, size_t n)
         r->cancelled = true;
         return (size_t)kCancelled;   // more than asked for: miniz fails the entry
     }
-    OVERLAPPED o{};
-    o.Offset     = (DWORD)at;
-    o.OffsetHigh = (DWORD)(at >> 32);
-    DWORD got    = 0;
-    if (!::ReadFile(r->file, buf, (DWORD)n, &got, &o)) {
-        r->error = ::GetLastError();
-        if (r->error != ERROR_HANDLE_EOF) {
+    uint32_t got = 0;
+    if (!r->file.read_at(at, buf, (uint32_t)n, got)) {
+        r->error = os::last_error();
+        if (r->error != os::err::end_of_file) {
             r->failed = true;
             return (size_t)kCancelled;
         }
@@ -330,66 +264,48 @@ size_t read_at(void* opaque, mz_uint64 at, void* buf, size_t n)
 std::wstring zip_error(mz_zip_archive& z)
 {
     const char* e = mz_zip_get_error_string(mz_zip_get_last_error(&z));
-    return from(e ? e : "unknown error", CP_ACP);
-}
-
-std::wstring win_error(DWORD code)
-{
-    wchar_t* text = nullptr;
-    ::FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
-                     code, 0, (LPWSTR)&text, 0, nullptr);
-    std::wstring out = text ? text : L"error " + std::to_wstring(code);
-    if (text)
-        ::LocalFree(text);
-    while (!out.empty() && (out.back() == L'\n' || out.back() == L'\r' || out.back() == L' '))
-        out.pop_back();
-    return out;
+    return widen(e ? e : "unknown error");   // (miniz's own words: plain letters)
 }
 
 // ---- opening one -----------------------------------------------------------------
 
 size_t read_archive(void* opaque, mz_uint64 at, void* buf, size_t n)
 {
-    OVERLAPPED o{};
-    o.Offset     = (DWORD)at;
-    o.OffsetHigh = (DWORD)(at >> 32);
-    DWORD got    = 0;
-    if (!::ReadFile(*(HANDLE*)opaque, buf, (DWORD)n, &got, &o))
+    uint32_t got = 0;
+    if (!((os::File*)opaque)->read_at(at, buf, (uint32_t)n, got))
         return 0;
     return got;
 }
 
+// (Read alone: no other program may write, delete or rename it meanwhile.)
 struct Archive
 {
-    HANDLE         file = INVALID_HANDLE_VALUE;
+    os::File       file;
     mz_zip_archive z{};
     bool           open = false;
 
     bool start(const std::wstring& path, std::wstring& error)
     {
-        file = ::CreateFileW(long_path(path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                             FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-        if (file == INVALID_HANDLE_VALUE) {
-            error = win_error(::GetLastError());
+        if (!file.open_read(long_path(path), os::kReadSequential | os::kReadNoShareWrite | os::kReadNoShareDelete)) {
+            error = os::error_text(os::last_error());
             return false;
         }
-        LARGE_INTEGER size{};
-        ::GetFileSizeEx(file, &size);
+        int64_t size = 0;
+        file.size(size);
         z.m_pRead      = &read_archive;
         z.m_pIO_opaque = &file;
-        if (!mz_zip_reader_init(&z, (mz_uint64)size.QuadPart, 0)) {
+        if (!mz_zip_reader_init(&z, (mz_uint64)size, 0)) {
             error = zip_error(z);
             return false;
         }
         open = true;
         return true;
     }
+    // (The reader ended before its file is closed.)
     ~Archive()
     {
         if (open)
             mz_zip_reader_end(&z);
-        if (file != INVALID_HANDLE_VALUE)
-            ::CloseHandle(file);
     }
 };
 
@@ -399,7 +315,7 @@ struct Archive
 std::vector<std::wstring> parts_of(const mz_zip_archive_file_stat& st)
 {
     // Bit 11: UTF-8; otherwise an old DOS code page -- this computer's, or 437 (the setting).
-    std::wstring name = from(st.m_filename, (st.m_bit_flag & (1u << 11)) ? CP_UTF8 : g_oem_names.load() ? CP_OEMCP : 437);
+    std::wstring name = (st.m_bit_flag & (1u << 11)) ? widen(st.m_filename) : os::dos_text(st.m_filename, g_oem_names.load());
     std::vector<std::wstring> out;
     std::wstring              part;
     auto flush = [&] {
@@ -463,7 +379,7 @@ std::wstring common_top(mz_zip_archive& z)
             return std::wstring();   // a file at the top
         if (top.empty())
             top = parts[0];
-        else if (::CompareStringOrdinal(top.c_str(), -1, parts[0].c_str(), -1, TRUE) != CSTR_EQUAL)
+        else if (!os::same_text(top, parts[0]))
             return std::wstring();
     }
     return top;   // (a top folder alone, with nothing in it, is one too)
@@ -471,13 +387,13 @@ std::wstring common_top(mz_zip_archive& z)
 
 struct Sink
 {
-    HANDLE                 file = INVALID_HANDLE_VALUE;
+    os::File               file;
     Control*               c    = nullptr;
     std::atomic<uint64_t>* done = nullptr;   // shared by every worker of the extract
     uint64_t               total = 0;
     uint64_t               wrote = 0;        // this entry's own bytes so far
     std::wstring           item;
-    DWORD                  error = 0;   // why a write failed (a full disk ends the extract)
+    uint32_t               error = 0;   // why a write failed (a full disk ends the extract)
 };
 
 size_t write_out(void* opaque, mz_uint64 at, const void* buf, size_t n)
@@ -485,12 +401,9 @@ size_t write_out(void* opaque, mz_uint64 at, const void* buf, size_t n)
     Sink* s = (Sink*)opaque;
     if (!s->c->keep_going())
         return 0;
-    OVERLAPPED o{};
-    o.Offset     = (DWORD)at;
-    o.OffsetHigh = (DWORD)(at >> 32);
-    DWORD wrote  = 0;
-    if (!::WriteFile(s->file, buf, (DWORD)n, &wrote, &o)) {
-        s->error = ::GetLastError();
+    uint32_t wrote = 0;
+    if (!s->file.write_at(at, buf, (uint32_t)n, wrote)) {
+        s->error = os::last_error();
         return 0;
     }
     s->wrote += wrote;
@@ -500,7 +413,7 @@ size_t write_out(void* opaque, mz_uint64 at, const void* buf, size_t n)
     return wrote;
 }
 
-bool full_disk(DWORD e) { return e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL; }
+bool full_disk(uint32_t e) { return e == os::err::disk_full || e == os::err::handle_full; }
 
 // ---- deflating ahead, on several threads -------------------------------------------
 //
@@ -538,20 +451,19 @@ void free_packed(Packed& p)
 // The whole file read and deflated (raw deflate, as a zip holds it).
 void pack(const std::wstring& path, uint64_t size, mz_uint level, Packed& p)
 {
-    const HANDLE f = ::CreateFileW(long_path(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                   nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (f == INVALID_HANDLE_VALUE) {
-        p.why   = win_error(::GetLastError());
+    os::File f;
+    if (!f.open_read(long_path(path), os::kReadSequential)) {
+        p.why   = os::error_text(os::last_error());
         p.state = 2;
         return;
     }
     p.raw.resize((size_t)size);
-    size_t at = 0;
-    DWORD  err = 0;
+    size_t   at  = 0;
+    uint32_t err = 0;
     while (at < p.raw.size()) {
-        DWORD got = 0;
-        if (!::ReadFile(f, p.raw.data() + at, (DWORD)std::min<size_t>(p.raw.size() - at, 1u << 24), &got, nullptr)) {
-            err = ::GetLastError();
+        uint32_t got = 0;
+        if (!f.read(p.raw.data() + at, (uint32_t)std::min<size_t>(p.raw.size() - at, 1u << 24), got)) {
+            err = os::last_error();
             break;
         }
         if (got == 0)
@@ -562,15 +474,15 @@ void pack(const std::wstring& path, uint64_t size, mz_uint level, Packed& p)
     // listed size is there. It goes in cut at that size, and is said so --
     // as a streamed (bigger) one is. (It was left out of the archive.)
     if (at == p.raw.size() && !err) {
-        uint8_t more = 0;
-        DWORD   got  = 0;
-        if (::ReadFile(f, &more, 1, &got, nullptr) && got > 0)
+        uint8_t  more = 0;
+        uint32_t got  = 0;
+        if (f.read(&more, 1, got) && got > 0)
             p.grew = true;
     }
-    ::CloseHandle(f);
+    f.close();
     if (at != p.raw.size()) {
         // (As the streamed path says it: the file was shorter than listed, or could not be read to its end.)
-        p.why   = err && err != ERROR_HANDLE_EOF ? win_error(err) : std::wstring(L"it changed while it was read");
+        p.why   = err && err != os::err::end_of_file ? os::error_text(err) : std::wstring(L"it changed while it was read");
         p.state = 2;
         p.raw.clear();
         return;
@@ -596,7 +508,7 @@ void pack(const std::wstring& path, uint64_t size, mz_uint level, Packed& p)
 // ran the job thread out of stack before the first CreateDirectory failed.
 void make_dirs(const std::wstring& dir)
 {
-    if (dir.empty() || ::GetFileAttributesW(long_path(dir).c_str()) != INVALID_FILE_ATTRIBUTES)
+    if (dir.empty() || os::attrs(long_path(dir)) != os::kAttrNone)
         return;
     make_folders(dir);
 }
@@ -611,7 +523,7 @@ void configure(int level, bool oem_names)
 
 bool is_zip(const std::wstring& path)
 {
-    return path.size() > 4 && ::CompareStringOrdinal(path.c_str() + path.size() - 4, 4, L".zip", 4, TRUE) == CSTR_EQUAL;
+    return path.size() > 4 && os::same_text(path.c_str() + path.size() - 4, 4, L".zip", 4);
 }
 
 bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_path, Control& c, std::wstring& error,
@@ -632,8 +544,8 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
         std::wstring       key  = top;
         fold(key);
         if (!tops.insert(key).second) {
-            const DWORD        a    = ::GetFileAttributesW(long_path(s).c_str());
-            const bool         dir  = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+            const uint32_t     a    = os::attrs(long_path(s));
+            const bool         dir  = a != os::kAttrNone && (a & os::kAttrDir);
             const size_t       dot  = dir ? std::wstring::npos : name.find_last_of(L'.');
             const bool         ext  = dot != std::wstring::npos && dot > 0;
             const std::wstring stem = ext ? name.substr(0, dot) : name;
@@ -668,9 +580,8 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
     }
 
     Writer w;
-    w.file = ::CreateFileW(long_path(zip_path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (w.file == INVALID_HANDLE_VALUE) {
-        error = win_error(::GetLastError());
+    if (!w.file.open_write(long_path(zip_path), true)) {
+        error = os::error_text(os::last_error());
         return false;
     }
     mz_zip_archive z{};
@@ -849,18 +760,16 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
             continue;
         }
         Reader r;
-        r.file = ::CreateFileW(long_path(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                               nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-        if (r.file == INVALID_HANDLE_VALUE) {
-            const DWORD why = ::GetLastError();
+        if (!r.file.open_read(long_path(path), os::kReadSequential)) {
+            const uint32_t why = os::last_error();
             // One file that cannot be read (in use, no access) is left out and
             // said at the end: the rest still make their archive.
             if (skipped) {
-                skipped->push_back(path + L" (" + win_error(why) + L")");
+                skipped->push_back(path + L" (" + os::error_text(why) + L")");
                 done += it.size;
                 continue;
             }
-            error = path + L": " + win_error(why);
+            error = path + L": " + os::error_text(why);
             ok    = false;
             break;
         }
@@ -879,10 +788,10 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
         // file that shrank is -- it went by as "Done".
         bool grew = false;
         if (ok) {
-            LARGE_INTEGER now{};
-            grew = ::GetFileSizeEx(r.file, &now) && (uint64_t)now.QuadPart > it.size;
+            int64_t now = 0;
+            grew = r.file.size(now) && (uint64_t)now > it.size;
         }
-        ::CloseHandle(r.file);
+        r.file.close();
         if (grew) {
             const std::wstring why = L"it grew while it was read: only its first " + std::to_wstring(it.size) +
                                      L" bytes are in the archive";
@@ -898,8 +807,8 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
             // archive on (its size is only set once an entry is whole), so the
             // next one is written over what there was of this one.
             skipped->push_back(path + L" (" +
-                               (r.error && r.error != ERROR_HANDLE_EOF ? win_error(r.error)
-                                                                       : std::wstring(L"it changed while it was read")) +
+                               (r.error && r.error != os::err::end_of_file ? os::error_text(r.error)
+                                                                           : std::wstring(L"it changed while it was read")) +
                                L")");
             done = before + it.size;
             ok   = true;
@@ -917,17 +826,15 @@ bool compress(const std::vector<std::wstring>& sources, const std::wstring& zip_
     // the last of them stayed after the end record -- more than 64 KB of it,
     // and no reader found the archive's end any more.
     if (ok) {
-        LARGE_INTEGER end;
-        end.QuadPart = (LONGLONG)z.m_archive_size;
-        if (!::SetFilePointerEx(w.file, end, nullptr, FILE_BEGIN) || !::SetEndOfFile(w.file)) {
+        if (!w.file.truncate(z.m_archive_size)) {
             ok    = false;
-            error = win_error(::GetLastError());
+            error = os::error_text(os::last_error());
         }
     }
     mz_zip_writer_end(&z);
-    ::CloseHandle(w.file);
+    w.file.close();
     if (!ok)
-        ::DeleteFileW(long_path(zip_path).c_str());
+        os::remove_file(long_path(zip_path));
     return ok;
 }
 
@@ -1015,8 +922,8 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
                 fold(pk);
                 if (written.count(pk))
                     return true;   // a file this extract wrote
-                const DWORD at = ::GetFileAttributesW(long_path(p).c_str());
-                return at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY);   // a file there before
+                const uint32_t at = os::attrs(long_path(p));
+                return at != os::kAttrNone && !(at & os::kAttrDir);   // a file there before
             };
             std::wstring want = join(real, parts[i]);
             for (int m = 2; taken(want) && m < 10000; ++m)
@@ -1032,7 +939,7 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
     auto leaf_of = [](const std::wstring& p) { return p.substr(p.find_last_of(L'\\') + 1); };
     // One entry that could not be written: left out and said (a full disk
     // ends it all: every entry after it would fail the same way).
-    auto give_up = [&](const std::wstring& path, const std::wstring& why, DWORD code) {
+    auto give_up = [&](const std::wstring& path, const std::wstring& why, uint32_t code) {
         if (!skipped || full_disk(code)) {
             error = path + L": " + why;
             return false;
@@ -1121,13 +1028,11 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
             }
             const Task& t = tasks[k];
             Sink        s;
-            s.file = ::CreateFileW(long_path(t.path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
-                                   nullptr);
-            if (s.file == INVALID_HANDLE_VALUE) {
-                const DWORD why = ::GetLastError();
+            if (!s.file.open_write(long_path(t.path))) {
+                const uint32_t why = os::last_error();
                 {
                     std::lock_guard<std::mutex> g(m);
-                    if (!give_up(t.path, win_error(why), why))
+                    if (!give_up(t.path, os::error_text(why), why))
                         stop = true;
                 }
                 done += t.size;
@@ -1140,16 +1045,14 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
             if (c.progress)
                 c.progress(s.item, done.load(), total);
             const bool ok = mz_zip_reader_extract_to_callback(&z, t.index, &write_out, &s, 0) != 0;
-            if (ok && t.time) {
-                const FILETIME ft = to_filetime(t.time);
-                ::SetFileTime(s.file, nullptr, nullptr, &ft);
-            }
-            ::CloseHandle(s.file);
+            if (ok && t.time)
+                s.file.set_mtime(to_ticks(t.time));
+            s.file.close();
             if (ok) {
                 whole[k] = 1;
                 continue;
             }
-            ::DeleteFileW(long_path(t.path).c_str());
+            os::remove_file(long_path(t.path));
             if (!c.keep_going()) {
                 std::lock_guard<std::mutex> g(m);
                 cancelled = true;
@@ -1157,7 +1060,7 @@ bool extract(const std::wstring& zip_path, const std::wstring& dest, bool strip_
                 return;
             }
             // Damaged, encrypted, a method miniz does not know, or the disk refused it.
-            const std::wstring why = s.error ? win_error(s.error) : zip_error(z);
+            const std::wstring why = s.error ? os::error_text(s.error) : zip_error(z);
             {
                 std::lock_guard<std::mutex> g(m);
                 if (!give_up(t.path, why, s.error))
