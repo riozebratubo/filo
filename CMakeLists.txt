@@ -33,19 +33,19 @@ dil_app(
         src/menuorder.cpp
         src/commands.cpp
         src/config.cpp
-        src/icons.cpp
+        src/win/icons.cpp
         src/session.cpp
         src/sessions.cpp
-        src/shellfolder.cpp
-        src/bin.cpp
-        src/shellmenu.cpp
+        src/win/shellfolder.cpp
+        src/win/bin.cpp
+        src/win/shellmenu.cpp
         src/ops.cpp
         src/tree.cpp
         src/walk.cpp
-        src/watch.cpp
-        src/dnd.cpp
+        src/win/watch.cpp
+        src/win/dnd.cpp
         src/sizes.cpp
-        src/disks.cpp
+        src/win/disks.cpp
         src/jobs.cpp
         src/fastops.cpp
         src/journal.cpp
@@ -56,7 +56,7 @@ dil_app(
         src/props.cpp
         src/hashes.cpp
         src/mtp.cpp
-        src/devclip.cpp
+        src/win/devclip.cpp
         src/win/commands_win.cpp
         src/win/os_win.cpp
         src/win/sizes_win.cpp
