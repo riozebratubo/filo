@@ -290,6 +290,13 @@ bool same_text(const Char* a, int na, const Char* b, int nb)
 }
 
 uint64_t ticks_ms() { return ::GetTickCount64(); }
+
+uint64_t fine_ticks()
+{
+    LARGE_INTEGER t{};
+    ::QueryPerformanceCounter(&t);
+    return (uint64_t)t.QuadPart;
+}
 uint32_t pid() { return ::GetCurrentProcessId(); }
 
 int64_t now_ticks()

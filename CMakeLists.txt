@@ -57,6 +57,7 @@ dil_app(
         src/hashes.cpp
         src/mtp.cpp
         src/devclip.cpp
+        src/win/commands_win.cpp
         src/win/os_win.cpp
         src/win/sizes_win.cpp
         third_party/miniz/miniz.c

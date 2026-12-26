@@ -222,6 +222,8 @@ bool same_text(const Char* a, int na, const Char* b, int nb);
 uint64_t ticks_ms();
 uint32_t pid();
 int64_t  now_ticks();
+// The system's finest counter, in its own unit: for telling moments apart.
+uint64_t fine_ticks();
 
 // This program's own file, whole ("" when it cannot be said).
 PathStr exe_path();
