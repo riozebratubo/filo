@@ -67,6 +67,7 @@ set(FILO_SOURCES
     src/win/jobs_shell.cpp
     src/win/bridge_win.cpp
     src/win/mtp_wpd.cpp
+    src/win/places_win.cpp
     third_party/miniz/miniz.c
 )
 if(WIN32)
