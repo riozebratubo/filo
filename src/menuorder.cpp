@@ -174,11 +174,13 @@ bool is_sub(const std::string& k) { return k == "sortBy" || k == "moreCmds" || k
 // The entries about files' hashes: shown only while the setting menu.hashes is on.
 bool is_hash_key(const std::string& k) { return k == "hashes" || k == "computeHashes" || k == "copyHash"; }
 
+// (None for an action this system does not offer, keys::offered(): a saved
+// order's entry for it is read as an unknown key, and left out.)
 const Def* def_of(const std::string& k)
 {
     for (const Def& d : kDefs)
         if (k == d.key)
-            return &d;
+            return keys::offered(k) ? &d : nullptr;
     return nullptr;
 }
 
@@ -446,7 +448,7 @@ std::vector<std::string> defaults(int which, const std::vector<std::string>& cmd
         if (std::string(k) == "@cmds") {
             for (size_t i = 0; i < cmd_ids.size() && i < kDefaultCmds; ++i)
                 out.push_back("cmd:" + cmd_ids[i]);
-        } else
+        } else if (keys::offered(k))   // (Properties, More options...: only where the system has them)
             out.push_back(k);
     };
     if (which == Folder)
@@ -728,7 +730,7 @@ std::vector<std::string> addable(int which, int kind)
         if (index_of(keys, k) < 0 && (which == Items || std::string(k) != "copyHash"))
             out.push_back(k);
     for (const Def& d : kDefs)
-        if (index_of(keys, d.key) < 0 && !never_in(d.rule, which))
+        if (index_of(keys, d.key) < 0 && !never_in(d.rule, which) && keys::offered(d.key))
             out.push_back(d.key);
     return out;
 }

@@ -859,35 +859,35 @@ PropsWindow : Window {
             columns: 2
             columnSpacing: 24
             rowSpacing: 2
-            CheckBox { id: roBox; text: dTr("Read-only"); tristate: Props.readOnly == 2; onClicked: { ew.roTouched = true } }
-            CheckBox { id: hiddenBox; text: dTr("Hidden"); tristate: Props.hidden == 2; onClicked: { ew.hiddenTouched = true } }
-            CheckBox { id: systemBox; text: dTr("System"); tristate: Props.system == 2; onClicked: { ew.systemTouched = true } }
-            CheckBox { id: archiveBox; text: dTr("Ready for archiving"); tristate: Props.archive == 2; onClicked: { ew.archiveTouched = true } }
-            CheckBox { id: indexBox; text: dTr("Not content-indexed"); tristate: Props.notIndexed == 2; onClicked: { ew.indexTouched = true } }
+            CheckBox { id: roBox; visible: Caps.attributes; text: dTr("Read-only"); tristate: Props.readOnly == 2; onClicked: { ew.roTouched = true } }
+            CheckBox { id: hiddenBox; visible: Caps.attributes; text: dTr("Hidden"); tristate: Props.hidden == 2; onClicked: { ew.hiddenTouched = true } }
+            CheckBox { id: systemBox; visible: Caps.attributes; text: dTr("System"); tristate: Props.system == 2; onClicked: { ew.systemTouched = true } }
+            CheckBox { id: archiveBox; visible: Caps.attributes; text: dTr("Ready for archiving"); tristate: Props.archive == 2; onClicked: { ew.archiveTouched = true } }
+            CheckBox { id: indexBox; visible: Caps.attributes; text: dTr("Not content-indexed"); tristate: Props.notIndexed == 2; onClicked: { ew.indexTouched = true } }
             CheckBox {
                 id: compBox
-                visible: Props.canCompress
+                visible: Props.canCompress && Caps.compression
                 text: dTr("Compressed (NTFS)")
                 tristate: Props.compressed == 2
                 onClicked: { ew.compTouched = true }
             }
             CheckBox {
                 id: encBox
-                visible: Props.canEncrypt
+                visible: Props.canEncrypt && Caps.encryption
                 text: dTr("Encrypted (EFS)")
                 tristate: Props.encrypted == 2
                 onClicked: { ew.encTouched = true }
             }
             CheckBox {
                 id: pinBox
-                visible: Props.cloud
+                visible: Props.cloud && Caps.cloudPin
                 text: dTr("Always keep on this device")
                 tristate: Props.pinned == 2
                 onClicked: { ew.pinTouched = true }
             }
         }
         Text {
-            visible: Props.cloud
+            visible: Props.cloud && Caps.cloudPin
             width: fill
             wrapMode: Text.WordWrap
             // (Each item by itself: a folder's files only with the box below.)

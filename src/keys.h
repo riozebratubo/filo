@@ -37,6 +37,14 @@ struct Action
 std::vector<Action> actions();
 std::string         label_of(const std::string& action);
 
+// Whether an action is offered on this system: one that only makes sense with
+// something the system has (src/os.h Caps: its own Properties window, its
+// menu, a bin, phones) is left out without it -- of the Keys page, the
+// palette, the menus and what the Menus page can add -- and has no key. Asked
+// of every action's id, a menu's own ("moreOptions", "restore"...) too; true
+// for one that needs nothing. What keys.json says of one not offered is kept.
+bool offered(const std::string& action);
+
 // Whether a key is one of Filo's own: an action's, or one of the fixed keys of
 // the list (arrows, Enter, Home...). `key`/`mods` are key codes.
 bool is_own(int key, int mods);

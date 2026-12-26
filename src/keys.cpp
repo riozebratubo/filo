@@ -145,6 +145,8 @@ const Parsed& parsed_at(int i)
     if (g_parsed_gen != g_own_gen) {
         g_parsed.assign((size_t)kCount, Parsed());
         for (int a = 0; a < kCount; ++a) {
+            if (!offered(kDefs[a].id))
+                continue;   // (no key is its: nothing here can take one from it or lose one to it)
             const auto        k       = keys_at(a);
             const std::string* t[2]   = { &k.first, &k.second };
             Parsed&           p       = g_parsed[(size_t)a];
@@ -197,6 +199,8 @@ void publish(bool save)
 {
     std::vector<ui::KeyRow> rows;
     for (int i = 0; i < kCount; ++i) {
+        if (!offered(kDefs[i].id))
+            continue;
         const auto k = keys_at(i);
         ui::KeyRow r;
         r.id          = kDefs[i].id;
@@ -278,7 +282,7 @@ void one_owner()
         own_at[(size_t)i] = g_own.count(kDefs[i].id) != 0;
     auto pass = [&](bool own) {
         for (int i = 0; i < kCount; ++i) {
-            if (own_at[(size_t)i] != own)
+            if (own_at[(size_t)i] != own || !offered(kDefs[i].id))
                 continue;
             const auto               k = keys_at(i);
             std::vector<std::string> kept;
@@ -339,7 +343,7 @@ std::vector<std::string> of(const std::string& action)
 {
     std::vector<std::string> out;
     const int i = index_of(action);
-    if (i < 0)
+    if (i < 0 || !offered(action))
         return out;
     const auto k = keys_at(i);
     for (const std::string& t : { k.first, k.second }) {
@@ -389,6 +393,8 @@ std::vector<Action> actions()
 {
     std::vector<Action> out;
     for (int i = 0; i < kCount; ++i) {
+        if (!offered(kDefs[i].id))
+            continue;
         const auto k = keys_at(i);
         out.push_back({ kDefs[i].id, kDefs[i].label,
                         k.first + (k.second.empty() ? "" : (k.first.empty() ? "" : ", ") + k.second) });
@@ -400,6 +406,30 @@ std::string label_of(const std::string& action)
 {
     const int i = index_of(action);
     return i < 0 ? std::string() : kDefs[i].label;
+}
+
+bool offered(const std::string& action)
+{
+    static const struct
+    {
+        const char* id;
+        bool os::Caps::* cap;
+    } kNeeds[] = {
+        // The system's own Properties window, and its context menu.
+        { "properties", &os::Caps::shellProperties },
+        { "moreOptions", &os::Caps::shellMenu },
+        // Deleted items kept to be put back: what is done inside the bin.
+        { "restore", &os::Caps::trash },
+        { "restoreWhole", &os::Caps::trash },
+        { "purge", &os::Caps::trash },
+        { "emptyBin", &os::Caps::trash },
+        // A phone's storage.
+        { "sizeStorage", &os::Caps::devices },
+    };
+    for (const auto& n : kNeeds)
+        if (action == n.id)
+            return os::caps().*n.cap;
+    return true;
 }
 
 bool is_own(int key, int mods)

@@ -2499,7 +2499,7 @@ BrowserWindow : Window {
                                     win.treeMenuRow = index
                                     win.treeMenuPin = Fx.pinOfRow(win.pane, index)
                                     win.treeMenuPins = Fx.pinCount()
-                                    if Fx.shiftDown() {
+                                    if Fx.shiftDown() && Caps.shellMenu {
                                         Fx.shellMenuPath(win.pane, path)
                                     } else {
                                         treeMenu.popup(nodeArea, mouse.x, mouse.y)
@@ -3228,7 +3228,7 @@ BrowserWindow : Window {
                                 win.menuKeyX = -1
                                 win.menuKeyY = -1
                                 // Not in the Recycle Bin: the shell's menu there cuts and renames.
-                                if Fx.shiftDown() && !win.st.inBin {
+                                if Fx.shiftDown() && Caps.shellMenu && !win.st.inBin {
                                     Fx.shellMenu(win.pane, win.selection())
                                 } else if r >= 0 {
                                     win.prepMenu(0)
@@ -3517,7 +3517,7 @@ BrowserWindow : Window {
                                                 win.treeMenuPlain = Fx.pathIsPlain(model.root)
                                                 win.treeMenuRow = -1
                                                 win.treeMenuPin = -1
-                                                if Fx.shiftDown() && Fx.pathShellKnown(model.root) {
+                                                if Fx.shiftDown() && Caps.shellMenu && Fx.pathShellKnown(model.root) {
                                                     Fx.shellMenuPath(win.pane, model.root)
                                                 } else {
                                                     treeMenu.popup(tileArea, mouse.x, mouse.y)

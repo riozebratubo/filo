@@ -395,11 +395,12 @@ void fill(Tree& t)
             add(t, (int)t.nodes.size(), Drive, 1, d.substr(0, 2), d, true);
     }
     // Phones and cameras (src/mtp.h): the heading only while one is connected.
-    if (cfg::b("tree.devices") && !mtp::devices().empty()) {
+    if (os::caps().devices && cfg::b("tree.devices") && !mtp::devices().empty()) {
         add(t, (int)t.nodes.size(), Section, 0, FX_T("Devices"), FX_T(""), false);
         add_section_rows(t, (int)t.nodes.size(), FX_T("Devices"));
     }
-    if (cfg::b("tree.places")) {
+    // (The places only the system's shell shows: none without it.)
+    if (os::caps().shellPlaces && cfg::b("tree.places")) {
         add(t, (int)t.nodes.size(), Section, 0, FX_T("Places"), FX_T(""), false);
         add(t, (int)t.nodes.size(), Place, 1, FX_T("This PC"), shellfolder::kThisPC, false, false, false);
         add(t, (int)t.nodes.size(), Place, 1, FX_T("Network"), shellfolder::kNetwork, false, false, false);
@@ -1273,7 +1274,7 @@ void sync_devices(Tree& t)
         bool         openable;
     };
     std::vector<Want> want;
-    if (cfg::b("tree.devices"))
+    if (os::caps().devices && cfg::b("tree.devices"))
         for (const mtp::Device& d : mtp::devices())
             want.push_back({ d.name, mtp::open_path(d.key), !d.storages.empty() });
     int head = -1;
