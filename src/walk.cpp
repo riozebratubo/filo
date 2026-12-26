@@ -6,11 +6,6 @@
 #include "src/mtp.h"
 #include "src/watch.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-
 #include <chrono>
 #include <condition_variable>
 #include <cwchar>
@@ -48,7 +43,7 @@ struct Shared
 // and a search showed what was being unpacked in it.
 bool staging_folder(uint32_t attrs, const fx::Char* name, int len)
 {
-    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY))
+    if (!(attrs & os::kAttrDir))
         return false;
     for (const fx::Char* prefix : { FX_T(".filo-extract-") }) {
         const int n = (int)wcslen(prefix);
@@ -112,10 +107,10 @@ void worker(std::shared_ptr<Shared> sp)
         if (reading.ok())
             visit_dir(dir, *s.cancel, [&](const DirEntry& d) {
             const fx::Char* name   = d.name;
-            const bool     is_dir = (d.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            const bool     is_dir = (d.attrs & os::kAttrDir) != 0;
             if ((d.attrs & s.skip) || staging_folder(d.attrs, name, d.len))
                 return;
-            if (is_dir && !(d.attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            if (is_dir && !(d.attrs & os::kAttrLink)) {
                 fx::PathStr sub = rel;
                 if (!sub.empty())
                     sub += FX_T('\\');
