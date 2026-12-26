@@ -166,6 +166,7 @@ struct DirItem
     uint32_t    attrs;
     int64_t     size;
     int64_t     ctime, mtime;
+    bool        link;         // a link or junction: what it names is elsewhere (not a cloud placeholder)
 };
 const unsigned kListShortNames = 1;
 const unsigned kListFolders    = 2;   // folders are all that is wanted: a hint, files may still come
@@ -193,12 +194,21 @@ public:
     File& operator=(const File&) = delete;
 
     bool open_read(const PathStr& path, unsigned flags = 0);   // kReadSequential, kReadNoShareWrite
+    // To add at its end, others reading meanwhile: made new (`fresh`: refused
+    // when it is there) or one that is there. To write from its start, alone:
+    // made, or emptied when it is there.
+    bool open_append(const PathStr& path, bool fresh);
+    bool open_write(const PathStr& path);
     bool ok() const { return h_ != none(); }
     void close();
-    // What the open file is: its size and times as they are now.
+    // What the open file is: its size and times as they are now; its size alone.
     bool info(Info& out) const;
+    bool size(int64_t& out) const;
     // Up to `len` bytes from where the last read ended; `got` 0 at the end.
     bool read(void* buf, uint32_t len, uint32_t& got);
+    // All of `len` bytes written (false for fewer); what was written put on the disk.
+    bool write(const void* buf, uint32_t len);
+    bool flush();
 
     void* native() const { return h_; }   // the system's own handle
 
@@ -211,7 +221,14 @@ void set_last_error(uint32_t e);
 // `from` put in place of `to` (which may be there); `from` copied to `to`
 // (written over unless `keep`); `text` added at the end of `path`, made when
 // missing, in one write (whole lines, even from two programs at once).
-bool replace_file(const PathStr& from, const PathStr& to);
+bool replace_file(const PathStr& from, const PathStr& to, bool through = false);   // `through`: on the disk before it returns
+// The plain calls, by path (a link is followed as the system follows one):
+// a file deleted, a folder made, an empty folder removed, an item renamed (not
+// over another). False with last_error().
+bool remove_file(const PathStr& path);
+bool make_dir(const PathStr& path);
+bool remove_dir(const PathStr& path);
+bool rename(const PathStr& from, const PathStr& to);
 bool copy_file(const PathStr& from, const PathStr& to, bool keep = false);
 bool append_file(const PathStr& path, const std::string& text);
 

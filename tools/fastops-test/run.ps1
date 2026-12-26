@@ -129,6 +129,21 @@ foreach ($l in $said) { $out.Add('  > ' + $l) }
 $parts = @(Get-ChildItem (Join-Path $Root 'cut2') -Recurse -Force -Filter '*.filopart' -ErrorAction SilentlyContinue).Count
 $out.Add("-- part files left: $parts; journals left: $(@(Get-ChildItem $jobs -File).Count)")
 
+# Links: a tree with a junction in it and a junction by itself are not this engine's to copy
+# (left whole, for the shell's); deleting such a tree takes the junction, never what it names.
+$lt = Join-Path $Root 'linktree'
+New-Item -ItemType Directory -Force -Path (Join-Path $lt 'sub') | Out-Null
+[IO.File]::WriteAllText((Join-Path $lt 'sub\plain.txt'), 'plain')
+[IO.File]::SetLastWriteTimeUtc((Join-Path $lt 'sub\plain.txt'), [datetime]::new(2021, 1, 2, 3, 4, 5, [DateTimeKind]::Utc))
+New-Item -ItemType Junction -Path (Join-Path $lt 'sub\j') -Target (Join-Path $src 'd') | Out-Null
+function Count-Under([string]$at) { if (Test-Path -LiteralPath $at) { @([IO.Directory]::EnumerateFiles($at, '*', 'AllDirectories')).Count } else { -1 } }
+Step 'copy a tree with a junction in it' @('copy', $lt, (Join-Path $Root 'linkcopy')) @()
+$out.Add("-- the copy is there: $(Test-Path (Join-Path $Root 'linkcopy'))")
+Step 'copy a junction itself' @('copy', (Join-Path $lt 'sub\j'), (Join-Path $Root 'jcopy')) @()
+$out.Add("-- the copy is there: $(Test-Path (Join-Path $Root 'jcopy'))")
+Step 'delete a tree with a junction in it' @('delete', $lt) @()
+$out.Add("-- the tree is there: $(Test-Path $lt); files under what the junction named: $(Count-Under (Join-Path $src 'd'))")
+
 # Deleting for good: a tree with read-only and hidden files in it, a single file, and what is not there.
 Step 'delete a tree' @('delete', (Join-Path $Root 'copy3')) @((Join-Path $Root 'copy3'))
 Step 'delete a file and a missing one' @('delete', (Join-Path $Root 'moved1\a\file 3.txt'), (Join-Path $Root 'moved1\no such')) `

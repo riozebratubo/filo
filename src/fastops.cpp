@@ -7,19 +7,12 @@
 #include "src/fastops.h"
 
 #include "src/disks.h"
+#include "src/fastops_os.h"
 #include "src/listing.h"
 #include "src/sizes.h"
 
 #include "dil/runtime/dil_log.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0A00
-#endif
-#include <windows.h>
-#include <shlobj.h>
 
 #include <algorithm>
 #include <chrono>
@@ -53,15 +46,14 @@ const uint64_t kRenameWeight = 64ull << 10;
 // only means that file is looked at again on resume).
 const auto kJournalSync = std::chrono::milliseconds(250);
 // The attributes a copied folder is given from its original, once its contents are in.
-const DWORD kDirAttrs = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE |
-                        FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
+const uint32_t kDirAttrs = os::kAttrReadOnly | os::kAttrHidden | os::kAttrSystem | os::kAttrArchive |
+                        os::kAttrNotIndexed;
 
 // ---- small things ------------------------------------------------------------------
 
 std::wstring upper(std::wstring s)
 {
-    if (!s.empty())
-        ::CharUpperBuffW(&s[0], (DWORD)s.size());
+    os::upper(s);
     return s;
 }
 
@@ -91,107 +83,30 @@ std::wstring join(const std::wstring& dir, const std::wstring& name)
 
 size_t depth_of(const std::wstring& p) { return (size_t)std::count(p.begin(), p.end(), L'\\'); }
 
-DWORD attrs_of(const std::wstring& p) { return ::GetFileAttributesW(long_path(p).c_str()); }
-bool  exists(const std::wstring& p) { return attrs_of(p) != INVALID_FILE_ATTRIBUTES; }
+// The system's half (src/fastops_os.h), under the names the engine had for them.
+using sys::attrs_of;
+using sys::delete_item;
+using sys::inside_by_id;
+using sys::is_link;
+using sys::job_wide;
+using sys::kSettable;
+using sys::move_into_place;
+using sys::notify_dirs;
+using sys::removable;
+using sys::same_file;
+using sys::Seen;
+using sys::set_own_attrs;
+using sys::stat;
 
-struct Seen
-{
-    DWORD    attrs = 0;
-    uint64_t size  = 0;
-    FILETIME time{};
-    FILETIME made{};   // created
-};
-
-bool stat(const std::wstring& p, Seen& s)
-{
-    WIN32_FILE_ATTRIBUTE_DATA a{};
-    if (!::GetFileAttributesExW(long_path(p).c_str(), GetFileExInfoStandard, &a))
-        return false;
-    s.attrs = a.dwFileAttributes;
-    s.size  = ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow;
-    s.time  = a.ftLastWriteTime;
-    s.made  = a.ftCreationTime;
-    return true;
-}
-
-uint64_t ticks(const FILETIME& f) { return ((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime; }
-
+bool exists(const std::wstring& p) { return attrs_of(p) != os::kAttrNone; }
 // Same size and modification time (CopyFile2 keeps it; 2 s of slack for FAT and exFAT sticks).
 bool same_meta(const std::wstring& a, const std::wstring& b)
 {
     Seen x, y;
     if (!stat(a, x) || !stat(b, y) || x.size != y.size)
         return false;
-    const uint64_t s = ticks(x.time), t = ticks(y.time);
+    const uint64_t s = x.time, t = y.time;
     return (s > t ? s - t : t - s) <= 20000000ull;
-}
-
-// What an item is on its volume: the volume and the whole file id --
-// FILE_ID_INFO's 128 bits. ReFS (a Dev Drive) ids do not fit in
-// BY_HANDLE_FILE_INFORMATION's 64: cut to them, two files could seem one, and
-// a Replace was taken for a file onto itself (nothing copied, said done). A
-// volume that does not answer FileIdInfo is asked for the 64-bit one (as
-// ops.cpp same_item()).
-struct FileId
-{
-    bool                       ok    = false;
-    bool                       whole = false;
-    FILE_ID_INFO               info{};
-    BY_HANDLE_FILE_INFORMATION old{};
-};
-
-FileId id_of(const std::wstring& p)
-{
-    FileId       out;
-    const HANDLE h = ::CreateFileW(long_path(p).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                                   OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        return out;
-    out.whole = ::GetFileInformationByHandleEx(h, FileIdInfo, &out.info, sizeof out.info) != 0;
-    out.ok    = out.whole || ::GetFileInformationByHandle(h, &out.old) != 0;
-    ::CloseHandle(h);
-    return out;
-}
-
-bool same_id(const FileId& x, const FileId& y)
-{
-    if (!x.ok || !y.ok || x.whole != y.whole)
-        return false;   // (one volume answers FileIdInfo and the other does not: not one volume)
-    if (x.whole)
-        return x.info.VolumeSerialNumber == y.info.VolumeSerialNumber &&
-               memcmp(&x.info.FileId, &y.info.FileId, sizeof x.info.FileId) == 0;
-    return x.old.dwVolumeSerialNumber == y.old.dwVolumeSerialNumber && x.old.nFileIndexHigh == y.old.nFileIndexHigh &&
-           x.old.nFileIndexLow == y.old.nFileIndexLow;
-}
-
-// Two paths are one file or folder (volume and file id): Z: and
-// \\nas\share, a junction, subst. "Replace" wrote the file over itself, and a
-// move then deleted the "original", the only copy.
-bool same_file(const std::wstring& a, const std::wstring& b)
-{
-    const FileId x = id_of(a);
-    return x.ok && same_id(x, id_of(b));
-}
-
-// The settable attributes (what FileBasicInfo takes).
-const DWORD kSettable = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE |
-                        FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED |
-                        0x00080000 /* PINNED */ | 0x00100000 /* UNPINNED */;
-
-// An item's own attributes, through a handle opened on the item itself: a
-// link is the link. (By path, SetFileAttributesW went to a link's target: a
-// read-only link in a Replace's way had its TARGET's flag taken off for good.)
-bool set_own_attrs(const std::wstring& p, DWORD attrs)
-{
-    const HANDLE h = ::CreateFileW(long_path(p).c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                   nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        return false;
-    FILE_BASIC_INFO b{};   // (zero times: left as they are)
-    b.FileAttributes = (attrs & kSettable) ? (attrs & kSettable) : FILE_ATTRIBUTE_NORMAL;
-    const bool ok    = ::SetFileInformationByHandle(h, FileBasicInfo, &b, sizeof b) != 0;
-    ::CloseHandle(h);
-    return ok;
 }
 
 // `inner` is `outer` or inside it, letters' case aside.
@@ -203,101 +118,6 @@ bool inside(const std::wstring& inner, const std::wstring& outer)
     while (!o.empty() && o.back() == L'\\')
         o.pop_back();
     return i == o || (i.size() > o.size() && i.compare(0, o.size(), o) == 0 && i[o.size()] == L'\\');
-}
-
-// The same, by the folders themselves (volume serial and file index): a
-// mapped drive, a subst drive or a junction spells one folder two ways, and
-// "\\nas\share\a" into "Z:\a\sub" was not seen as a folder into itself.
-// `inner` and each folder holding it, up to its root, against `outer`.
-bool inside_by_id(const std::wstring& inner, const std::wstring& outer)
-{
-    // (`outer` asked once, not again at every level up.)
-    const FileId out = id_of(outer);
-    if (!out.ok)
-        return false;
-    std::wstring at = inner;
-    while (!at.empty()) {
-        // ("C:" alone is the drive's current folder: its root is meant.)
-        // A share's root ("\\server\share") ends it too: above it is no folder.
-        const bool drive = (at.size() == 2 || at.size() == 3) && at[1] == L':';
-        const bool share = at.size() > 2 && at[0] == L'\\' && at[1] == L'\\' && std::count(at.begin() + 2, at.end(), L'\\') <= 1;
-        const bool root  = drive || share;
-        if (drive)
-            at = at.substr(0, 2) + L"\\";
-        if (same_id(id_of(at), out))
-            return true;
-        if (root)
-            break;
-        const std::wstring up = parent_of(at);
-        if (up.size() >= at.size())
-            break;
-        at = up;
-    }
-    return false;
-}
-
-// FileDispositionInfoEx (Windows 10 1809+), spelled out: older SDK headers
-// leave it out.
-const FILE_INFO_BY_HANDLE_CLASS kDispositionEx = (FILE_INFO_BY_HANDLE_CLASS)21;
-const ULONG kDispDelete = 0x1, kDispPosix = 0x2, kDispIgnoreReadOnly = 0x10;
-struct DispositionEx
-{
-    ULONG Flags;
-};
-
-// A file or an empty folder deleted through a handle of its own, opened on the
-// item itself: a link is the link. (By path, clearing a read-only link's flag
-// with SetFileAttributesW went to its target: the target was given the link's
-// attributes.) Read-only is ignored (1809+), or else taken off the item's own
-// handle and put back when it stays. POSIX semantics: the name is gone at
-// once even while a scanner or the indexer still holds the file, so its
-// folder can go right after.
-bool delete_item(const std::wstring& p)
-{
-    const std::wstring lp    = long_path(p);
-    const DWORD        share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-    const DWORD        flags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
-    bool               attrs = true;
-    HANDLE h = ::CreateFileW(lp.c_str(), DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, share, nullptr, OPEN_EXISTING, flags, nullptr);
-    if (h == INVALID_HANDLE_VALUE && ::GetLastError() == ERROR_ACCESS_DENIED) {
-        attrs = false;   // (allowed to delete it, not to change it)
-        h     = ::CreateFileW(lp.c_str(), DELETE, share, nullptr, OPEN_EXISTING, flags, nullptr);
-    }
-    if (h == INVALID_HANDLE_VALUE)
-        return false;
-    DispositionEx ex{ kDispDelete | kDispPosix | kDispIgnoreReadOnly };
-    if (::SetFileInformationByHandle(h, kDispositionEx, &ex, sizeof ex)) {
-        ::CloseHandle(h);
-        return true;
-    }
-    DWORD e = ::GetLastError();
-    // Not there (before 1809) or not on this file system (FAT, exFAT, some
-    // shares): the plain disposition, a read-only flag taken off first.
-    if (e == ERROR_INVALID_PARAMETER || e == ERROR_NOT_SUPPORTED || e == ERROR_INVALID_FUNCTION) {
-        FILE_BASIC_INFO b{};
-        const bool      ro = attrs && ::GetFileInformationByHandleEx(h, FileBasicInfo, &b, sizeof b) &&
-                        (b.FileAttributes & FILE_ATTRIBUTE_READONLY);
-        const DWORD     was = b.FileAttributes;
-        if (ro) {
-            FILE_BASIC_INFO off{};   // (zero times: left as they are)
-            off.FileAttributes = (was & ~FILE_ATTRIBUTE_READONLY) ? (was & ~FILE_ATTRIBUTE_READONLY) : FILE_ATTRIBUTE_NORMAL;
-            ::SetFileInformationByHandle(h, FileBasicInfo, &off, sizeof off);
-        }
-        FILE_DISPOSITION_INFO d{ TRUE };
-        if (::SetFileInformationByHandle(h, FileDispositionInfo, &d, sizeof d)) {
-            ::CloseHandle(h);
-            return true;
-        }
-        e = ::GetLastError();
-        if (ro) {
-            FILE_BASIC_INFO back{};
-            back.FileAttributes = was;
-            ::SetFileInformationByHandle(h, FileBasicInfo, &back, sizeof back);
-        }
-    }
-    ::CloseHandle(h);
-    ::SetLastError(e);
-    return false;
 }
 
 // A file deleted, read-only or not (a link to one: the link).
@@ -322,47 +142,16 @@ bool is_root(const std::wstring& path)
     return false;
 }
 
-// A link or junction (a name surrogate: what it names is elsewhere), from a
-// listing's reparse tag. Other reparse points -- OneDrive's and other cloud
-// placeholders, deduplicated files -- are the files themselves: copied as
-// files, not handed to Windows' engine whole.
-bool surrogate(DWORD attrs, DWORD tag)
-{
-    return (attrs & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(tag);
-}
-
-// The same of one path (its own entry listed for its tag). Not told: a link.
-bool is_link(const std::wstring& p, DWORD attrs)
-{
-    if (!(attrs & FILE_ATTRIBUTE_REPARSE_POINT))
-        return false;
-    WIN32_FIND_DATAW fd{};
-    const HANDLE     h = ::FindFirstFileExW(long_path(p).c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
-    if (h == INVALID_HANDLE_VALUE)
-        return true;
-    ::FindClose(h);
-    return surrogate(fd.dwFileAttributes, fd.dwReserved0);
-}
-
 // While the items are listed before the work: a pause holds it, and the job
 // is told how many it found (every 500).
 void looking(const Control& c, size_t& seen, size_t more)
 {
     while (c.paused && c.paused->load() && !(c.cancel && c.cancel->load()))
-        ::Sleep(100);
+        os::sleep_ms(100);
     const size_t before = seen;
     seen += more;
     if (c.looking && (before == 0 || before / 500 != seen / 500))
         c.looking(seen);
-}
-
-// Explorer windows told a folder changed (Filo's own watch sees it anyway).
-void notify_dirs(const std::vector<std::wstring>& dirs)
-{
-    std::unordered_set<std::wstring> told;
-    for (const std::wstring& d : dirs)
-        if (!d.empty() && told.insert(upper(d)).second)
-            ::SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, d.c_str(), nullptr);
 }
 
 int cores()
@@ -387,15 +176,6 @@ std::wstring volume_key(const std::wstring& p)
         return upper(s.substr(0, b));
     }
     return upper(s);
-}
-
-bool removable(const std::wstring& p)
-{
-    if (p.size() < 2 || p[1] != L':')
-        return false;
-    wchar_t root[] = L"X:\\";
-    root[0]        = p[0];
-    return ::GetDriveTypeW(root) == DRIVE_REMOVABLE;
 }
 
 // ---- the speed limit: one bucket for every copy ------------------------------------
@@ -429,7 +209,7 @@ void throttle(uint64_t bytes, const std::function<bool()>& stop)
     }
     const auto until = Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(wait));
     while (Clock::now() < until && !stop())
-        ::Sleep((DWORD)std::max<int64_t>(
+        os::sleep_ms((unsigned)std::max<int64_t>(
             1, std::min<int64_t>(100, std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()).count())));
 }
 
@@ -483,19 +263,18 @@ std::string line_of(const std::vector<std::wstring>& r)
 // Its whole records (a line cut by a crash is left out).
 bool read_records(const std::wstring& path, Records& out)
 {
-    const HANDLE h = ::CreateFileW(long_path(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                   nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
+    os::File h;
+    if (!h.open_read(long_path(path), os::kReadSequential))
         return false;
-    LARGE_INTEGER size{};
-    std::string   text;
-    bool          ok = ::GetFileSizeEx(h, &size) && size.QuadPart < (1ll << 31);
+    int64_t     size = 0;
+    std::string text;
+    bool        ok = h.size(size) && size < (1ll << 31);
     if (ok) {
-        text.resize((size_t)size.QuadPart);
-        DWORD got = 0;
-        ok = text.empty() || (::ReadFile(h, &text[0], (DWORD)text.size(), &got, nullptr) && got == text.size());
+        text.resize((size_t)size);
+        uint32_t got = 0;
+        ok = text.empty() || (h.read(&text[0], (uint32_t)text.size(), got) && got == text.size());
     }
-    ::CloseHandle(h);
+    h.close();
     if (!ok)
         return false;
     size_t at = 0;
@@ -525,21 +304,20 @@ public:
     // Made new (`fresh`) or opened to add to.
     static std::unique_ptr<Journal> open(const std::wstring& path, bool fresh)
     {
-        const HANDLE h = ::CreateFileW(long_path(path).c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
-                                       fresh ? CREATE_NEW : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE)
+        os::File h;
+        if (!h.open_append(long_path(path), fresh))
             return nullptr;
         std::unique_ptr<Journal> j(new Journal());
-        j->h_      = h;
+        j->h_      = std::move(h);
         j->path_   = path;
         j->synced_ = Clock::now();
         return j;
     }
     ~Journal()
     {
-        if (h_ != INVALID_HANDLE_VALUE) {
+        if (h_.ok()) {
             write_out(false);
-            ::CloseHandle(h_);
+            h_.close();
         }
     }
 
@@ -593,11 +371,10 @@ public:
         write_out(keep);
         {
             std::lock_guard<std::mutex> w(w_);
-            ::CloseHandle(h_);
-            h_ = INVALID_HANDLE_VALUE;
+            h_.close();
         }
         if (!keep)
-            ::DeleteFileW(long_path(path_).c_str());
+            os::remove_file(long_path(path_));
     }
 
 private:
@@ -612,19 +389,17 @@ private:
             std::lock_guard<std::mutex> g(m_);
             out.swap(buf_);
         }
-        if (h_ == INVALID_HANDLE_VALUE)
+        if (!h_.ok())
             return false;
         bool ok = true;
-        if (!out.empty()) {
-            DWORD put = 0;
-            ok        = ::WriteFile(h_, out.data(), (DWORD)out.size(), &put, nullptr) && put == out.size();
-        }
+        if (!out.empty())
+            ok = h_.write(out.data(), (uint32_t)out.size());
         if (sync)
-            ok = ::FlushFileBuffers(h_) && ok;
+            ok = h_.flush() && ok;
         return ok;
     }
 
-    HANDLE            h_ = INVALID_HANDLE_VALUE;
+    os::File          h_;
     std::wstring      path_;
     std::string       buf_;        // under m_
     std::mutex        m_;          // the buffer
@@ -668,7 +443,7 @@ struct Plan
     std::vector<std::pair<std::wstring, std::wstring>>     new_dirs;    // (original, copy): attributes after; a move's originals
     // ...and each original's attributes as the plan's listing gave them
     // (INVALID_FILE_ATTRIBUTES: not known -- a resumed plan's -- asked then).
-    std::vector<DWORD>                                     new_dir_attrs;
+    std::vector<uint32_t>                                     new_dir_attrs;
     std::vector<Task>                                      tasks;
     std::vector<uint32_t>                                  whole;       // units for Windows' engine
     std::vector<size_t>                                    gone;
@@ -679,7 +454,7 @@ struct Plan
 // surrogate pair, which NTFS allows and UTF-8 cannot carry.
 bool journal_safe(const wchar_t* s, int n = -1)
 {
-    return n == 0 || ::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, s, n, nullptr, 0, nullptr, nullptr) > 0;
+    return sys::journal_safe(s, n);
 }
 bool journal_safe(const std::wstring& s) { return journal_safe(s.data(), (int)s.size()); }
 
@@ -687,7 +462,7 @@ bool journal_safe(const std::wstring& s) { return journal_safe(s.data(), (int)s.
 // that could not be listed, or a name the journal cannot carry -- Windows'
 // engine takes the unit whole.
 // `attrs`: the folder's own, as already asked.
-bool walk_new(const std::wstring& src, const std::wstring& dst, DWORD attrs, uint32_t unit, Plan& p, const Control& c, size_t& seen)
+bool walk_new(const std::wstring& src, const std::wstring& dst, uint32_t attrs, uint32_t unit, Plan& p, const Control& c, size_t& seen)
 {
     p.dirs.push_back(dst);
     p.dir_units.push_back(unit);
@@ -703,42 +478,41 @@ bool walk_new(const std::wstring& src, const std::wstring& dst, DWORD attrs, uin
             return true;   // (the run stops before anything is written)
         const auto at = stack.back();
         stack.pop_back();
-        WIN32_FIND_DATAW fd{};
-        const HANDLE h = ::FindFirstFileExW(long_path(join(at.first, L"*")).c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch,
-                                            nullptr, FIND_FIRST_EX_LARGE_FETCH);
-        if (h == INVALID_HANDLE_VALUE) {
-            if (::GetLastError() == ERROR_FILE_NOT_FOUND)
-                continue;
-            return false;
-        }
-        bool ok = true;
-        do {
-            const wchar_t* n = fd.cFileName;
+        bool           ok     = true;
+        bool           opened = false;
+        const uint32_t e      = os::list_dir(long_path(join(at.first, L"*")), 0, [&](const os::DirItem& fd) {
+            const wchar_t* n = fd.name;
             if (n[0] == L'.' && (n[1] == 0 || (n[1] == L'.' && n[2] == 0)))
-                continue;
-            if (surrogate(fd.dwFileAttributes, fd.dwReserved0) || !journal_safe(n)) {
+                return true;
+            if (fd.link || !journal_safe(n)) {
                 ok = false;
-                break;
+                return false;
             }
             const std::wstring a = join(at.first, n), b = join(at.second, n);
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (fd.attrs & os::kAttrDir) {
                 p.dirs.push_back(b);
                 p.dir_units.push_back(unit);
                 p.new_dirs.push_back({ a, b });
-                p.new_dir_attrs.push_back(fd.dwFileAttributes);
+                p.new_dir_attrs.push_back(fd.attrs);
                 stack.push_back({ a, b });
             } else {
                 Task t;
                 t.src  = a;
                 t.dst  = b;
-                t.size = ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+                t.size = (uint64_t)fd.size;
                 t.unit = unit;
                 p.tasks.push_back(std::move(t));
             }
-        } while (::FindNextFileW(h, &fd));
-        if (ok && ::GetLastError() != ERROR_NO_MORE_FILES)
+            return true;
+        }, &opened);
+        if (!opened) {
+            if (e == os::err::not_found)
+                continue;
+            return false;
+        }
+        // (Stopped before its end: not all of it is known.)
+        if (ok && e != 0)
             ok = false;
-        ::FindClose(h);
         if (!ok)
             return false;
     }
@@ -822,7 +596,7 @@ struct Run
     std::atomic<uint64_t> done{ 0 };
     // CopyFile2's cancel flag (it removes the partial file). Written with
     // InterlockedExchange, read by every copy thread and by CopyFile2 itself.
-    volatile LONG  stop = 0;
+    volatile long  stop = 0;
     std::mutex        report_m;
     Clock::time_point last_report{};
 
@@ -832,13 +606,13 @@ struct Run
     bool cancelled()
     {
         if (user_cancel())
-            ::InterlockedExchange(&stop, 1);
+            sys::raise(stop);
         return stop != 0 || cut();
     }
     void wait_if_paused()
     {
         while (c.paused && c.paused->load() && !cancelled())
-            ::Sleep(100);
+            os::sleep_ms(100);
     }
     // `moved`: bytes CopyFile2 really copied, which the speed limit counts.
     // Not: a rename's weight, what is left of a file that failed (a 40 GB file
@@ -865,93 +639,50 @@ struct Run
     }
 };
 
-struct FileCtx
-{
-    Run*                run;
-    const std::wstring* name;
-    uint64_t            sent;
-    bool                restart;   // carried on: its first chunk's count holds what was done before the cut
-};
-
-COPYFILE2_MESSAGE_ACTION CALLBACK on_chunk(const COPYFILE2_MESSAGE* m, PVOID p)
-{
-    FileCtx& f = *static_cast<FileCtx*>(p);
-    if (m->Type == COPYFILE2_CALLBACK_CHUNK_FINISHED) {
-        const uint64_t t     = m->Info.ChunkFinished.uliTotalBytesTransferred.QuadPart;
-        const uint64_t delta = t > f.sent ? t - f.sent : 0;
-        f.sent               = t;
-        f.run->add(delta, f.name, !f.restart);
-        f.restart = false;
-    }
-    f.run->wait_if_paused();
-    if (f.run->user_cancel())
-        return COPYFILE2_PROGRESS_CANCEL;
-    // Filo is ending: stopped, not cancelled -- a restartable copy keeps what
-    // it has for the next start.
-    if (f.run->cut())
-        return COPYFILE2_PROGRESS_STOP;
-    return COPYFILE2_PROGRESS_CONTINUE;
-}
-
 // `restart`: carry on a restartable copy into the partial `dst` there.
-// Buffered, as Explorer: rustyfiles measured unbuffered writes of big files
-// twice as slow (1 GB: 755 ms against Windows' 348; buffered 285 against 265).
-HRESULT copy_file(const std::wstring& src, const std::wstring& dst, uint64_t size, Run& run, bool restart)
+sys::Hr copy_file(const std::wstring& src, const std::wstring& dst, uint64_t size, Run& run, bool restart)
 {
-    FileCtx                        ctx{ &run, &src, 0, restart };
-    COPYFILE2_EXTENDED_PARAMETERS p{};
-    p.dwSize      = sizeof p;
-    p.dwCopyFlags = restart ? 0 : COPY_FILE_FAIL_IF_EXISTS;
-    if (run.restartable && size >= kRestartable)
-        p.dwCopyFlags |= COPY_FILE_RESTARTABLE;
-    p.pfCancel           = (BOOL*)(LONG*)&run.stop;   // (BOOL and LONG: one 32-bit int)
-    p.pProgressRoutine   = on_chunk;
-    p.pvCallbackContext  = &ctx;
-    const HRESULT hr     = ::CopyFile2(long_path(src).c_str(), long_path(dst).c_str(), &p);
+    uint64_t      sent  = 0;
+    bool          first = restart;   // carried on: its first chunk's count holds what was done before the cut
+    const sys::Hr hr    = sys::copy_file(src, dst, !restart, run.restartable && size >= kRestartable, &run.stop,
+                                         [&](bool chunk, uint64_t t) {
+                                             if (chunk) {
+                                                 const uint64_t delta = t > sent ? t - sent : 0;
+                                                 sent                 = t;
+                                                 run.add(delta, &src, !first);
+                                                 first = false;
+                                             }
+                                             run.wait_if_paused();
+                                             if (run.user_cancel())
+                                                 return sys::Next::Cancel;
+                                             // Filo is ending: stopped, not cancelled -- a restartable copy keeps what
+                                             // it has for the next start.
+                                             if (run.cut())
+                                                 return sys::Next::Stop;
+                                             return sys::Next::Go;
+                                         });
     const uint64_t weight = std::max<uint64_t>(size, 1);   // (an empty file reports no chunk)
-    if (ctx.sent < weight)
-        run.add(weight - ctx.sent, nullptr, false);   // (an empty file, or the rest of one that failed)
+    if (sent < weight)
+        run.add(weight - sent, nullptr, false);   // (an empty file, or the rest of one that failed)
     return hr;
 }
-
-// `from` over `to` (replacing it when asked), a read-only flag in the way
-// cleared for it (and put back when it stays).
-HRESULT move_into_place(const std::wstring& from, const std::wstring& to, bool replace)
-{
-    const std::wstring f = long_path(from), t = long_path(to);
-    const DWORD        flags = replace ? MOVEFILE_REPLACE_EXISTING : 0;
-    if (::MoveFileExW(f.c_str(), t.c_str(), flags))
-        return S_OK;
-    DWORD e = ::GetLastError();
-    // (GetFileAttributesW does not follow a link: these are the item's own.
-    // Set through the item's own handle too -- by path a link's target's.)
-    const DWORD a = replace && e == ERROR_ACCESS_DENIED ? ::GetFileAttributesW(t.c_str()) : INVALID_FILE_ATTRIBUTES;
-    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_READONLY) && set_own_attrs(to, a & ~FILE_ATTRIBUTE_READONLY)) {
-        if (::MoveFileExW(f.c_str(), t.c_str(), flags))
-            return S_OK;
-        e = ::GetLastError();
-        set_own_attrs(to, a);
-    }
-    return HRESULT_FROM_WIN32(e);
-}
-
 // A copy into `to`; a resumed one carries on, and starts over if Windows cannot.
-HRESULT copy_or_resume(const Task& t, const std::wstring& to, Run& run)
+sys::Hr copy_or_resume(const Task& t, const std::wstring& to, Run& run)
 {
     if (t.resume && exists(to)) {
-        const HRESULT hr = copy_file(t.src, to, t.size, run, true);
-        if (SUCCEEDED(hr) || run.cancelled())
+        const sys::Hr hr = copy_file(t.src, to, t.size, run, true);
+        if (sys::ok(hr) || run.cancelled())
             return hr;
         dil::log_info("filo", "fastops: carrying on %s failed (0x%08lx), copying it again", narrow(t.dst).c_str(), (unsigned long)hr);
-        ::DeleteFileW(long_path(to).c_str());
+        os::remove_file(long_path(to));
     }
     return copy_file(t.src, to, t.size, run, false);
 }
 
-HRESULT run_task(const Task& t, Run& run)
+sys::Hr run_task(const Task& t, Run& run)
 {
     if (t.rename) {
-        const HRESULT hr = move_into_place(t.src, t.dst, t.replace);
+        const sys::Hr hr = move_into_place(t.src, t.dst, t.replace);
         run.add(t.size, &t.src, false);   // (no bytes went: not held to the speed limit)
         return hr;
     }
@@ -959,62 +690,14 @@ HRESULT run_task(const Task& t, Run& run)
         return copy_or_resume(t, t.dst, run);
     const std::wstring tmp = part_name(t.dst, run.tag);
     if (!t.resume)
-        ::DeleteFileW(long_path(tmp).c_str());
-    const HRESULT hr = copy_or_resume(t, tmp, run);
-    if (FAILED(hr))
+        os::remove_file(long_path(tmp));
+    const sys::Hr hr = copy_or_resume(t, tmp, run);
+    if (!sys::ok(hr))
         return hr;
-    const HRESULT put = move_into_place(tmp, t.dst, true);
-    if (FAILED(put))
-        ::DeleteFileW(long_path(tmp).c_str());
+    const sys::Hr put = move_into_place(tmp, t.dst, true);
+    if (!sys::ok(put))
+        os::remove_file(long_path(tmp));
     return put;
-}
-
-// Same bytes; the copy read past the cache (what the disk holds).
-bool same_bytes(const std::wstring& a, const std::wstring& b, Run& run)
-{
-    const size_t kChunk = 1u << 20;
-    const HANDLE fa     = ::CreateFileW(long_path(a).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-                                        FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (fa == INVALID_HANDLE_VALUE)
-        return false;
-    const HANDLE fb = ::CreateFileW(long_path(b).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-                                    FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (fb == INVALID_HANDLE_VALUE) {
-        ::CloseHandle(fa);
-        return false;
-    }
-    // (Unbuffered reads need a sector-aligned buffer: VirtualAlloc's pages are.)
-    uint8_t* bb = (uint8_t*)::VirtualAlloc(nullptr, kChunk, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    std::vector<uint8_t> ba(kChunk);
-    bool same = bb != nullptr;
-    while (same && !run.cancelled()) {
-        DWORD n = 0;
-        if (!::ReadFile(fb, bb, (DWORD)kChunk, &n, nullptr)) {
-            same = false;
-            break;
-        }
-        DWORD m = 0;
-        while (m < n) {
-            DWORD k = 0;
-            if (!::ReadFile(fa, ba.data() + m, n - m, &k, nullptr) || k == 0)
-                break;
-            m += k;
-        }
-        if (m != n || memcmp(ba.data(), bb, n) != 0) {
-            same = false;
-            break;
-        }
-        if (n < kChunk) {
-            DWORD k = 0;   // the copy ended: the original must too
-            same = ::ReadFile(fa, ba.data(), 1, &k, nullptr) && k == 0;
-            break;
-        }
-    }
-    if (bb)
-        ::VirtualFree(bb, 0, MEM_RELEASE);
-    ::CloseHandle(fa);
-    ::CloseHandle(fb);
-    return same;
 }
 
 // Originals whose copy does not match.
@@ -1039,7 +722,7 @@ std::vector<std::wstring> check(const std::vector<std::pair<std::wstring, std::w
                 if (k >= pairs.size())
                     return;
                 const auto& p   = pairs[k];
-                const bool same = same_meta(p.first, p.second) && (mode == Verify::Quick || same_bytes(p.first, p.second, run));
+                const bool same = same_meta(p.first, p.second) && (mode == Verify::Quick || sys::same_bytes(p.first, p.second, [&run] { return run.cancelled(); }));
                 if (!same && !run.cancelled()) {
                     dil::log_info("filo", "fastops: %s does not match %s", narrow(p.second).c_str(), narrow(p.first).c_str());
                     std::lock_guard<std::mutex> g(m);
@@ -1101,7 +784,7 @@ void remove_verified(const std::vector<const Copied*>& files, std::vector<std::w
                     gone[k] = 1;
                     continue;
                 }
-                dil::log_info("filo", "fastops: original kept: %s (%lu)", narrow(files[k]->src).c_str(), ::GetLastError());
+                dil::log_info("filo", "fastops: original kept: %s (%lu)", narrow(files[k]->src).c_str(), (unsigned long)os::last_error());
                 std::lock_guard<std::mutex> g(m);
                 kept.push_back(files[k]->src);
             }
@@ -1115,27 +798,25 @@ void remove_verified(const std::vector<const Copied*>& files, std::vector<std::w
         remove_dir(d);
 }
 
-std::wstring pid_text() { return std::to_wstring(::GetCurrentProcessId()); }
+std::wstring pid_text() { return std::to_wstring(os::pid()); }
 
 uint64_t now_ticks()
 {
-    FILETIME f{};
-    ::GetSystemTimeAsFileTime(&f);
-    return ticks(f);
+    return (uint64_t)os::now_ticks();
 }
 
 // When `p` was created (FILETIME ticks); 0 when it cannot be told.
 uint64_t created_ticks(const std::wstring& p)
 {
-    WIN32_FILE_ATTRIBUTE_DATA a{};
-    return ::GetFileAttributesExW(long_path(p).c_str(), GetFileExInfoStandard, &a) ? ticks(a.ftCreationTime) : 0;
+    os::Info a;
+    return os::stat(long_path(p), a) ? (uint64_t)a.ctime : 0;
 }
 
 // The time a journal was last written: when its job was cut off.
 uint64_t written_ticks(const std::wstring& p)
 {
-    WIN32_FILE_ATTRIBUTE_DATA a{};
-    return ::GetFileAttributesExW(long_path(p).c_str(), GetFileExInfoStandard, &a) ? ticks(a.ftLastWriteTime) : 0;
+    os::Info a;
+    return os::stat(long_path(p), a) ? (uint64_t)a.mtime : 0;
 }
 
 // Slack around the plan's start and the cut: a file is created up to a sync
@@ -1156,24 +837,6 @@ bool made_at_job(uint64_t created, uint64_t started, uint64_t cut)
 bool made_by_job(const std::wstring& p, uint64_t started, uint64_t cut)
 {
     return !started || !cut || made_at_job(created_ticks(p), started, cut);
-}
-
-// An error that is the whole job's, not one file's: every file after it would fail the same way.
-bool job_wide(HRESULT hr)
-{
-    switch (HRESULT_CODE(hr)) {
-    case ERROR_DISK_FULL:
-    case ERROR_HANDLE_DISK_FULL:
-    case ERROR_NETNAME_DELETED:
-    case ERROR_BAD_NETPATH:
-    case ERROR_NETWORK_UNREACHABLE:
-    case ERROR_UNEXP_NET_ERR:
-    case ERROR_DEV_NOT_EXIST:
-    case ERROR_WRITE_PROTECT:
-    case ERROR_DISK_QUOTA_EXCEEDED:
-    case ERROR_NOT_READY: return HRESULT_FACILITY(hr) == FACILITY_WIN32;
-    default: return false;
-    }
 }
 
 } // namespace
@@ -1242,7 +905,7 @@ void Transfer::Impl::make_plan()
             plan.whole.push_back(u);
             continue;
         }
-        const bool         dir   = (s.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        const bool         dir   = (s.attrs & os::kAttrDir) != 0;
         const std::wstring from  = parent_of(unit.src), to = parent_of(unit.dst);
         bool               rename = false;
         if (move) {
@@ -1308,7 +971,7 @@ void Transfer::Impl::start_journal()
     const std::wstring path = join(dir, stem + L".jrn");
     jr = Journal::open(path, true);
     if (!jr) {
-        dil::log_info("filo", "fastops: no journal at %s (%lu)", narrow(path).c_str(), ::GetLastError());
+        dil::log_info("filo", "fastops: no journal at %s (%lu)", narrow(path).c_str(), (unsigned long)os::last_error());
         return;
     }
     tag = stem;
@@ -1354,7 +1017,7 @@ std::unique_ptr<Transfer> Transfer::resume(const std::wstring& journal, Control 
     Records records;
     if (!read_records(journal, records) || records.empty() || records[0].size() < 5 || records[0][0] != L"B" ||
         std::none_of(records.begin(), records.end(), [](const std::vector<std::wstring>& r) { return r[0] == L"P"; })) {
-        ::DeleteFileW(long_path(journal).c_str());
+        os::remove_file(long_path(journal));
         return nullptr;
     }
     std::unique_ptr<Transfer> t(new Transfer({}, false, Verify::Off, std::wstring(), std::move(c)));
@@ -1377,7 +1040,7 @@ std::unique_ptr<Transfer> Transfer::resume(const std::wstring& journal, Control 
             d.plan.dirs.push_back(r[2]);
         } else if (k == L"N" && r.size() == 3) {
             d.plan.new_dirs.push_back({ r[1], r[2] });
-            d.plan.new_dir_attrs.push_back(INVALID_FILE_ATTRIBUTES);   // (not in the journal: asked at the end)
+            d.plan.new_dir_attrs.push_back(os::kAttrNone);   // (not in the journal: asked at the end)
         }
         else if (k == L"W" && r.size() == 2)
             d.plan.whole.push_back((uint32_t)_wtoi(r[1].c_str()));
@@ -1412,7 +1075,7 @@ std::unique_ptr<Transfer> Transfer::resume(const std::wstring& journal, Control 
     auto top = [&](const Task& x) { return x.unit < d.units.size() && x.dst == d.units[x.unit].dst; };
     // Same size and time, from what was asked once each (same_meta()'s test).
     auto same_seen = [](const Seen& x, const Seen& y) {
-        const uint64_t s = ticks(x.time), t = ticks(y.time);
+        const uint64_t s = x.time, t = y.time;
         return x.size == y.size && (s > t ? s - t : t - s) <= 20000000ull;
     };
     for (size_t i = 0; i < tasks.size(); ++i) {
@@ -1433,7 +1096,7 @@ std::unique_ptr<Transfer> Transfer::resume(const std::wstring& journal, Control 
         } else {
             const std::wstring tmp = part_name(x.dst, d.tag);
             if (!src_there) {
-                ::DeleteFileW(long_path(tmp).c_str());
+                os::remove_file(long_path(tmp));
                 if (d.move || (finished.count(i) && dst_there)) {
                     // A move that deleted it (its copy checked out then), or a
                     // copy that finished before its original went.
@@ -1445,14 +1108,14 @@ std::unique_ptr<Transfer> Transfer::resume(const std::wstring& journal, Control 
                 }
                 // A copy whose original went since: nothing to copy from. Its
                 // half-written copy goes, if it is the job's own.
-                if (dst_there && made_at_job(ticks(dst_seen.made), d.started, d.cut))
+                if (dst_there && made_at_job(dst_seen.made, d.started, d.cut))
                     remove_file(x.dst);
                 if (gone.insert(x.unit).second)
                     d.plan.gone.push_back(x.unit);
                 continue;
             }
             if (dst_there && (finished.count(i) || same_seen(src_seen, dst_seen))) {
-                ::DeleteFileW(long_path(tmp).c_str());
+                os::remove_file(long_path(tmp));
                 d.already.push_back({ x.src, x.dst, x.unit });
                 if (top(x))
                     d.top_ok[x.unit] = true;
@@ -1461,11 +1124,11 @@ std::unique_ptr<Transfer> Transfer::resume(const std::wstring& journal, Control 
             // A file put there after the cut (or, where nothing was to be
             // replaced, not made by the job at all) is the user's: kept, and
             // this copy is not made.
-            const uint64_t dst_made = ticks(dst_seen.made);
+            const uint64_t dst_made = dst_seen.made;
             const bool     theirs   = dst_there && (x.replace ? d.cut && dst_made > d.cut + kSlack
                                                               : !made_at_job(dst_made, d.started, d.cut));
             if (theirs) {
-                ::DeleteFileW(long_path(tmp).c_str());
+                os::remove_file(long_path(tmp));
                 ++d.theirs;
                 dil::log_info("filo", "fastops: resume: %s was put there after the cut: kept", narrow(x.dst).c_str());
                 continue;
@@ -1473,7 +1136,7 @@ std::unique_ptr<Transfer> Transfer::resume(const std::wstring& journal, Control 
             if (x.size >= kRestartable && (x.replace ? exists(tmp) : dst_there))
                 x.resume = true;   // a big copy cut off mid-way: carried on where it stopped
             else {
-                ::DeleteFileW(long_path(tmp).c_str());
+                os::remove_file(long_path(tmp));
                 x.replace = x.replace || dst_there;   // a small partial copy from the cut: again
             }
         }
@@ -1485,19 +1148,18 @@ std::unique_ptr<Transfer> Transfer::resume(const std::wstring& journal, Control 
     for (const auto& r : records)
         text += line_of(r);
     const std::wstring tmp = journal + L".tmp";
-    const HANDLE       h   = ::CreateFileW(long_path(tmp).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    bool               ok  = h != INVALID_HANDLE_VALUE;
+    os::File           h;
+    bool               ok  = h.open_write(long_path(tmp));
     if (ok) {
-        DWORD put = 0;
-        ok = ::WriteFile(h, text.data(), (DWORD)text.size(), &put, nullptr) && put == text.size() && ::FlushFileBuffers(h);
-        ::CloseHandle(h);
+        ok = h.write(text.data(), (uint32_t)text.size()) && h.flush();
+        h.close();
     }
     if (ok)
-        ok = ::MoveFileExW(long_path(tmp).c_str(), long_path(journal).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        ok = os::replace_file(long_path(tmp), long_path(journal), true);
     if (ok)
         d.jr = Journal::open(journal, false);
     if (!d.jr)
-        ::DeleteFileW(long_path(tmp).c_str());   // (carried on unjournaled: a second cut starts it over)
+        os::remove_file(long_path(tmp));   // (carried on unjournaled: a second cut starts it over)
     return t;
 }
 
@@ -1522,21 +1184,21 @@ Outcome Transfer::run()
         const uint32_t u = i < p.dir_units.size() ? p.dir_units[i] : 0;
         if (u < d.unit_failed.size() && d.unit_failed[u])
             continue;
-        if (::CreateDirectoryW(long_path(p.dirs[i]).c_str(), nullptr)) {
+        if (os::make_dir(long_path(p.dirs[i]))) {
             d.made[i] = true;
             continue;
         }
-        DWORD e = ::GetLastError();
+        uint32_t e = os::last_error();
         // There already: a folder (a resumed job's, one merged) -- or a FILE
         // of that name, which CreateDirectoryW says the same of: each of the
         // unit's files then failed by itself into it, one by one.
-        if (e == ERROR_ALREADY_EXISTS) {
-            const DWORD a = attrs_of(p.dirs[i]);
-            if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
+        if (e == os::err::exists) {
+            const uint32_t a = attrs_of(p.dirs[i]);
+            if (a != os::kAttrNone && (a & os::kAttrDir))
                 continue;
-            e = ERROR_FILE_EXISTS;
+            e = os::err::file_exists;
         }
-        dil::log_info("filo", "fastops: folder %s not made (%lu)", narrow(p.dirs[i]).c_str(), e);
+        dil::log_info("filo", "fastops: folder %s not made (%lu)", narrow(p.dirs[i]).c_str(), (unsigned long)e);
         if (u < d.unit_failed.size())
             d.unit_failed[u] = true;
     }
@@ -1553,9 +1215,9 @@ Outcome Transfer::run()
 
     const std::vector<Task>& tasks = p.tasks;
     std::vector<char>        ok(tasks.size(), 0);
-    std::vector<HRESULT>     err(tasks.size(), S_OK);
+    std::vector<sys::Hr>     err(tasks.size(), sys::kOk);
     std::atomic<size_t>      next{ 0 };
-    std::atomic<long>        fatal{ S_OK };
+    std::atomic<long>        fatal{ sys::kOk };
     const int                n = std::max(1, std::min<int>(threads_for(p, d.units), (int)tasks.size()));
     // Renames among them (a move within a volume): a folder may be one.
     if (d.c.folders && std::any_of(tasks.begin(), tasks.end(), [](const Task& t) { return t.rename; }))
@@ -1565,21 +1227,21 @@ Outcome Transfer::run()
         pool.emplace_back([&] {
             while (true) {
                 run.wait_if_paused();
-                if (run.cancelled() || fatal.load() != S_OK)
+                if (run.cancelled() || fatal.load() != sys::kOk)
                     return;
                 const size_t k = next++;
                 if (k >= tasks.size())
                     return;
                 if (d.unit_failed[tasks[k].unit])
                     continue;
-                const HRESULT hr = run_task(tasks[k], run);
-                if (SUCCEEDED(hr)) {
+                const sys::Hr hr = run_task(tasks[k], run);
+                if (sys::ok(hr)) {
                     ok[k] = 1;
                     if (d.jr)
                         d.jr->done(d.index[k]);
                 } else {
                     err[k] = hr;
-                    long none = S_OK;
+                    long none = sys::kOk;
                     if (job_wide(hr) && fatal.compare_exchange_strong(none, hr))
                         dil::log_info("filo", "fastops: stopped at %s (0x%08lx)", narrow(tasks[k].src).c_str(), (unsigned long)hr);
                 }
@@ -1605,14 +1267,14 @@ Outcome Transfer::run()
     // only for those with an attribute to carry.)
     for (size_t i = 0; i < p.new_dirs.size(); ++i) {
         const auto& nd    = p.new_dirs[i];
-        const DWORD known = i < p.new_dir_attrs.size() ? p.new_dir_attrs[i] : INVALID_FILE_ATTRIBUTES;
-        const DWORD a     = known != INVALID_FILE_ATTRIBUTES ? known : attrs_of(nd.first);
-        if (a == INVALID_FILE_ATTRIBUTES || !(a & kDirAttrs))
+        const uint32_t known = i < p.new_dir_attrs.size() ? p.new_dir_attrs[i] : os::kAttrNone;
+        const uint32_t a     = known != os::kAttrNone ? known : attrs_of(nd.first);
+        if (a == os::kAttrNone || !(a & kDirAttrs))
             continue;
-        const DWORD cur = attrs_of(nd.second);
-        if (cur == INVALID_FILE_ATTRIBUTES)
+        const uint32_t cur = attrs_of(nd.second);
+        if (cur == os::kAttrNone)
             continue;
-        const DWORD want = (cur & kSettable & ~kDirAttrs) | (a & kDirAttrs);
+        const uint32_t want = (cur & kSettable & ~kDirAttrs) | (a & kDirAttrs);
         if (want != (cur & kSettable))
             set_own_attrs(nd.second, want);
     }
@@ -1621,7 +1283,7 @@ Outcome Transfer::run()
     out.gone      = p.gone;
     d.copied      = d.already;
     // (After a job-wide error nothing is handed on: it would fail again, item by item.)
-    const bool hand_on = !cancelled && out.fatal == S_OK;
+    const bool hand_on = !cancelled && out.fatal == sys::kOk;
     for (size_t k = 0; k < tasks.size(); ++k) {
         const Task& t   = tasks[k];
         const bool  top = t.dst == d.units[t.unit].dst;
@@ -1630,14 +1292,14 @@ Outcome Transfer::run()
                 d.top_ok[t.unit] = true;
             if (!t.rename)
                 d.copied.push_back({ t.src, t.dst, t.unit });
-        } else if (err[k] != S_OK && hand_on && !d.unit_failed[t.unit]) {
+        } else if (err[k] != sys::kOk && hand_on && !d.unit_failed[t.unit]) {
             dil::log_info("filo", "fastops: %s -> Windows' engine (0x%08lx)", narrow(t.src).c_str(), (unsigned long)err[k]);
             Left l;
             l.unit   = t.unit;
             l.src    = t.src;
             l.dst    = t.dst;
             l.whole  = top;
-            l.exists = !t.replace && (err[k] == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) || err[k] == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS));
+            l.exists = !t.replace && (err[k] == sys::hr_of(os::err::file_exists) || err[k] == sys::hr_of(os::err::exists));
             out.to_shell.push_back(std::move(l));
         }
     }
@@ -1715,7 +1377,7 @@ void Transfer::finish(std::vector<std::wstring>& bad, std::vector<std::wstring>&
         // only what it reached.
         for (size_t i = d.made.size(); i-- > 0;)
             if (d.made[i])
-                ::RemoveDirectoryW(long_path(d.plan.dirs[i]).c_str());
+                os::remove_dir(long_path(d.plan.dirs[i]));
     if (d.jr)
         d.jr->close(false);   // done, failed or cancelled by the user: nothing to carry on
     d.jr.reset();
@@ -1755,7 +1417,7 @@ std::vector<bool> Transfer::done() const
 
 void set_journal_dir(const std::wstring& dir)
 {
-    ::CreateDirectoryW(long_path(dir).c_str(), nullptr);
+    os::make_dir(long_path(dir));
     std::lock_guard<std::mutex> g(g_dir_m);
     g_dir = dir;
 }
@@ -1766,16 +1428,17 @@ std::vector<Interrupted> interrupted(const std::function<bool(unsigned long)>& a
     const std::wstring       dir = journal_dir();
     if (dir.empty())
         return out;
-    WIN32_FIND_DATAW fd{};
-    const HANDLE     h = ::FindFirstFileExW(long_path(join(dir, L"*.jrn")).c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
-    if (h == INVALID_HANDLE_VALUE)
-        return out;
+    // The journals: the files named "*.jrn" there (whatever the letters' case).
     std::vector<std::wstring> names;
-    do
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-            names.push_back(fd.cFileName);
-    while (::FindNextFileW(h, &fd));
-    ::FindClose(h);
+    bool                      opened = false;
+    os::list_dir(long_path(join(dir, L"*")), 0, [&](const os::DirItem& fd) {
+        const std::wstring name = fd.name;
+        if (!(fd.attrs & os::kAttrDir) && name.size() >= 4 && upper(name.substr(name.size() - 4)) == L".JRN")
+            names.push_back(name);
+        return true;
+    }, &opened);
+    if (!opened)
+        return out;
     std::sort(names.begin(), names.end());
     for (const std::wstring& name : names) {
         const unsigned long pid = pid_of(name);
@@ -1788,14 +1451,14 @@ std::vector<Interrupted> interrupted(const std::function<bool(unsigned long)>& a
         const bool planned = !records.empty() && records[0].size() >= 5 && records[0][0] == L"B" &&
                              std::any_of(records.begin(), records.end(), [](const std::vector<std::wstring>& r) { return r[0] == L"P"; });
         if (!planned) {
-            ::DeleteFileW(long_path(path).c_str());   // never got past planning: nothing was copied
+            os::remove_file(long_path(path));   // never got past planning: nothing was copied
             continue;
         }
         // Claimed: renamed to this process's number (another Filo starting now
         // finds it alive, or finds it gone).
         const size_t       dash    = name.find(L'-');
         const std::wstring claimed = join(dir, pid_text() + (dash == std::wstring::npos ? L"-" + name : name.substr(dash)));
-        if (claimed != path && !::MoveFileW(long_path(path).c_str(), long_path(claimed).c_str()))
+        if (claimed != path && !os::rename(long_path(path), long_path(claimed)))
             continue;
         Interrupted i;
         i.journal = claimed;
@@ -1835,7 +1498,7 @@ void forget(const std::wstring& journal)
                 continue;
             const std::wstring &src = r[5], &dst = r[6];
             if (r[2] == L"1")
-                ::DeleteFileW(long_path(part_name(dst, tag)).c_str());
+                os::remove_file(long_path(part_name(dst, tag)));
             // The half-written copy of a file it was at (an original still
             // there whose copy does not match: what the job made, not
             // finished). A file created there after the cut is the user's: kept.
@@ -1843,7 +1506,7 @@ void forget(const std::wstring& journal)
                 remove_file(dst);
         }
     }
-    ::DeleteFileW(long_path(journal).c_str());
+    os::remove_file(long_path(journal));
 }
 
 void set_speed_limit(uint64_t bytes_per_second)
@@ -1875,35 +1538,29 @@ bool walk_all(const std::wstring& root, std::vector<std::wstring>& files, std::v
             return true;
         const std::wstring d = stack.back();
         stack.pop_back();
-        WIN32_FIND_DATAW fd{};
-        const HANDLE h = ::FindFirstFileExW(long_path(join(d, L"*")).c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
-                                            FIND_FIRST_EX_LARGE_FETCH);
-        if (h == INVALID_HANDLE_VALUE) {
-            if (::GetLastError() != ERROR_FILE_NOT_FOUND)
-                return false;
-        } else {
-            do {
-                const wchar_t* n = fd.cFileName;
-                if (n[0] == L'.' && (n[1] == 0 || (n[1] == L'.' && n[2] == 0)))
-                    continue;
-                const std::wstring p = join(d, n);
-                // A link or junction to a folder: the link only. Other reparse
-                // points (OneDrive's and other cloud placeholders) are the
-                // folders themselves, walked: taken for links, they were never
-                // emptied, and the whole item went to Windows' engine.
-                const bool dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-                if (dir && surrogate(fd.dwFileAttributes, fd.dwReserved0))
-                    links.push_back(p);
-                else if (dir)
-                    stack.push_back(p);
-                else
-                    files.push_back(p);
-            } while (::FindNextFileW(h, &fd));
-            const DWORD e = ::GetLastError();
-            ::FindClose(h);
-            if (e != ERROR_NO_MORE_FILES)
-                return false;
-        }
+        bool           opened = false;
+        const uint32_t e      = os::list_dir(long_path(join(d, L"*")), 0, [&](const os::DirItem& fd) {
+            const wchar_t* n = fd.name;
+            if (n[0] == L'.' && (n[1] == 0 || (n[1] == L'.' && n[2] == 0)))
+                return true;
+            const std::wstring p = join(d, n);
+            // A link or junction to a folder: the link only. Other reparse
+            // points (OneDrive's and other cloud placeholders) are the
+            // folders themselves, walked: taken for links, they were never
+            // emptied, and the whole item went to Windows' engine.
+            const bool dir = (fd.attrs & os::kAttrDir) != 0;
+            if (dir && fd.link)
+                links.push_back(p);
+            else if (dir)
+                stack.push_back(p);
+            else
+                files.push_back(p);
+            return true;
+        }, &opened);
+        // (Nothing in it at all is an empty folder; anything else that stopped
+        // the listing, at its start or part way, is a folder not known whole.)
+        if (opened ? e != 0 : e != os::err::not_found)
+            return false;
         dirs.push_back(d);
     }
     return true;
@@ -1926,12 +1583,12 @@ void delete_permanent(const std::vector<std::wstring>& paths, const Control& c, 
         looking(c, seen, 1);
         // (A drive's or a share's root is never emptied here: Windows' engine
         // refuses it. Nothing sends one; this is the last place to stop it.)
-        const DWORD a = plain_path(p) && !is_root(p) ? attrs_of(p) : INVALID_FILE_ATTRIBUTES;
-        if (a == INVALID_FILE_ATTRIBUTES)
+        const uint32_t a = plain_path(p) && !is_root(p) ? attrs_of(p) : os::kAttrNone;
+        if (a == os::kAttrNone)
             give(p);   // not for this engine, or no longer there: Windows' engine says so
-        else if ((a & FILE_ATTRIBUTE_DIRECTORY) && is_link(p, a))
+        else if ((a & os::kAttrDir) && is_link(p, a))
             links.push_back(p);   // (a cloud placeholder folder is walked, as in walk_all)
-        else if (a & FILE_ATTRIBUTE_DIRECTORY) {
+        else if (a & os::kAttrDir) {
             std::vector<std::wstring> f, l, d;
             if (!walk_all(p, f, l, d, c, seen)) {
                 give(p);   // not all of it could be listed (no access somewhere): Windows' engine takes it whole
@@ -1993,12 +1650,12 @@ void delete_permanent(const std::vector<std::wstring>& paths, const Control& c, 
             pool.emplace_back([&] {
                 while (!(c.cancel && c.cancel->load())) {
                     while (c.paused && c.paused->load() && !(c.cancel && c.cancel->load()))
-                        ::Sleep(100);
+                        os::sleep_ms(100);
                     const size_t k = at++;
                     if (k >= items.size())
                         return;
                     if (!remove(items[k]))
-                        dil::log_info("filo", "fastops: delete: %s%s (%lu)", what, narrow(items[k]).c_str(), ::GetLastError());
+                        dil::log_info("filo", "fastops: delete: %s%s (%lu)", what, narrow(items[k]).c_str(), (unsigned long)os::last_error());
                     ++done;
                     report(named ? &items[k] : nullptr, false);
                 }
@@ -2047,7 +1704,7 @@ void delete_permanent(const std::vector<std::wstring>& paths, const Control& c, 
 
 bool remove_item(const std::wstring& path) { return delete_item(path); }
 
-bool set_item_attrs(const std::wstring& path, unsigned long attrs) { return set_own_attrs(path, (DWORD)attrs); }
+bool set_item_attrs(const std::wstring& path, unsigned long attrs) { return set_own_attrs(path, (uint32_t)attrs); }
 
 bool plain_path(const std::wstring& p)
 {

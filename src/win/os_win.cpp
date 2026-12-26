@@ -108,6 +108,38 @@ bool File::open_read(const PathStr& path, unsigned flags)
     return ok();
 }
 
+bool File::open_append(const PathStr& path, bool fresh)
+{
+    close();
+    h_ = ::CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, fresh ? CREATE_NEW : OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL, nullptr);
+    return ok();
+}
+
+bool File::open_write(const PathStr& path)
+{
+    close();
+    h_ = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    return ok();
+}
+
+bool File::size(int64_t& out) const
+{
+    LARGE_INTEGER size{};
+    if (!::GetFileSizeEx((HANDLE)h_, &size))
+        return false;
+    out = size.QuadPart;
+    return true;
+}
+
+bool File::write(const void* buf, uint32_t len)
+{
+    DWORD put = 0;
+    return ::WriteFile((HANDLE)h_, buf, len, &put, nullptr) && put == len;
+}
+
+bool File::flush() { return ::FlushFileBuffers((HANDLE)h_) != FALSE; }
+
 void File::close()
 {
     if (ok())
@@ -189,6 +221,7 @@ uint32_t list_dir(const PathStr& pattern, unsigned flags, const std::function<bo
         it.size       = (int64_t)(((uint64_t)f.nFileSizeHigh << 32) | f.nFileSizeLow);
         it.ctime      = ticks_of(f.ftCreationTime);
         it.mtime      = ticks_of(f.ftLastWriteTime);
+        it.link       = (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(f.dwReserved0);
         if (!each(it)) {
             ended = true;
             break;
@@ -199,10 +232,15 @@ uint32_t list_dir(const PathStr& pattern, unsigned flags, const std::function<bo
     return e == ERROR_NO_MORE_FILES ? 0 : e;
 }
 
-bool replace_file(const PathStr& from, const PathStr& to)
+bool replace_file(const PathStr& from, const PathStr& to, bool through)
 {
-    return ::MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING) != FALSE;
+    return ::MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | (through ? MOVEFILE_WRITE_THROUGH : 0)) != FALSE;
 }
+
+bool remove_file(const PathStr& path) { return ::DeleteFileW(path.c_str()) != FALSE; }
+bool make_dir(const PathStr& path) { return ::CreateDirectoryW(path.c_str(), nullptr) != FALSE; }
+bool remove_dir(const PathStr& path) { return ::RemoveDirectoryW(path.c_str()) != FALSE; }
+bool rename(const PathStr& from, const PathStr& to) { return ::MoveFileW(from.c_str(), to.c_str()) != FALSE; }
 
 bool copy_file(const PathStr& from, const PathStr& to, bool keep)
 {
