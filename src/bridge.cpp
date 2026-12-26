@@ -1,6 +1,7 @@
 // Between the windows and the folders -- see bridge.h.
 
 #include "src/bridge.h"
+#include "src/bridge_os.h"
 #include "src/bin.h"
 #include "src/barorder.h"
 #include "src/menuorder.h"
@@ -44,19 +45,6 @@
 #include "dil/runtime/dil_screen.h"
 #include "dil/runtime/dil_windows.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <dbt.h>
-#include <lm.h>   // NetShareEnum: a server's shares (\\server)
-#include <objbase.h>
-#include <shellapi.h>
-#include <shlobj.h>
-#include <shobjidl.h>
-
-#include "dil/support/dil_desktop_win32.h"
-
 #include <algorithm>
 #include <utility>
 #include <atomic>
@@ -91,17 +79,7 @@ const size_t kSortInline = 20000;
 // ("timing" lines; ms since the process was created).
 const bool g_trace_timing = os::env_set(L"FILO_TRACE_TIMING");
 
-double since_process_ms()
-{
-    static const int64_t created = [] {
-        FILETIME c{}, e{}, k{}, u{};
-        ::GetProcessTimes(::GetCurrentProcess(), &c, &e, &k, &u);
-        return (int64_t)(((uint64_t)c.dwHighDateTime << 32) | c.dwLowDateTime);
-    }();
-    FILETIME now{};
-    ::GetSystemTimePreciseAsFileTime(&now);
-    return (double)((int64_t)(((uint64_t)now.dwHighDateTime << 32) | now.dwLowDateTime) - created) / 10000.0;
-}
+using sys::since_process_ms;
 
 void tmark(const char* what)
 {
@@ -467,36 +445,21 @@ int                                            g_next_pane = 1;
 dil::VecModel<ui::DriveRow>                    g_drives;
 dil::VecModel<ui::FileRow>                     g_no_rows;
 ui::PaneState                                  g_no_state;
-HWND                                           g_ipc = nullptr;
-HANDLE                                         g_one = nullptr;   // the mutex that says a Filo is running
 int                                            g_front = 0;   // the pane of the window used last
 // The last window was closed with "finish in the background": Filo stays, with
 // the progress window, until its jobs are done (close_pane(), jobs' on_idle).
 bool                                           g_background = false;
-HANDLE                                         g_device_notify = nullptr;   // drives coming and going (ipc_proc)
-HANDLE                                         g_wpd_notify    = nullptr;   // phones and cameras coming and going
 // "Calculate folder sizes on this storage" walks running: storage root
 // (mtp::path_of) -> its cancel (set when the device goes or Filo ends).
 std::unordered_map<std::wstring, std::shared_ptr<std::atomic<bool>>> g_storage_walks;
-// A hidden top-level window for what the system only broadcasts: a card or a
-// disc put into a reader that was already there (DBT_DEVTYP_VOLUME with
-// DBTF_MEDIA) reaches top-level windows, not the message-only g_ipc, nor
-// through a device-interface registration (the device did not come or go).
-HWND                                           g_media_window = nullptr;
 dil::TimerHandle                               g_drives_soon;
-// The Recycle Bin changed (the shell says so, SHChangeNotifyRegister): the
+// The Recycle Bin changed (the system says so, bin_changed()): the
 // windows showing it read it again -- a place has no watch of its own.
-const UINT                                     kBinChanged = WM_APP + 0x31;
-ULONG                                          g_bin_notify = 0;
 dil::TimerHandle                               g_bin_soon;
 // What Filo cut to the clipboard (folded paths), while the clipboard still
 // holds it (its sequence number is g_cut_serial): those rows are drawn dimmed.
 std::unordered_set<std::wstring>               g_cut;
 uint32_t                                       g_cut_serial = 0;
-
-std::wstring         g_ipc_class = L"FiloIpcWindow";
-const wchar_t*       kIpcClass   = L"FiloIpcWindow";
-const ULONG_PTR      kIpcOpen  = 0x46584F50;   // 'FXOP': open a window on the path sent
 
 // The list shows what a walk of the subfolders found, not the folder.
 // (A phone's folder too: its walk goes through Filo's engine, which keeps it.)
@@ -521,46 +484,7 @@ bool markable(const std::wstring& dir)
 // The marks file came in (marks::load_async): the windows' rows read again.
 void marks_loaded();
 
-// A server's shares as a listing of folders (Explorer's \\server): the disk
-// shares only, not the special ones (C$, ADMIN$, IPC$). out.error: why not.
-void enumerate_shares(const std::wstring& server, Listing& out)
-{
-    out     = Listing();
-    out.dir = server;
-    NET_API_STATUS st = NERR_Success;
-    DWORD          resume = 0;
-    do {
-        SHARE_INFO_1* info = nullptr;
-        DWORD         got = 0, total = 0;
-        st = ::NetShareEnum(const_cast<wchar_t*>(server.c_str()), 1, (LPBYTE*)&info, MAX_PREFERRED_LENGTH, &got,
-                            &total, &resume);
-        if (st == NERR_Success || st == ERROR_MORE_DATA)
-            for (DWORD i = 0; i < got; ++i) {
-                const SHARE_INFO_1& s = info[i];
-                if ((s.shi1_type & 0xFF) != STYPE_DISKTREE || (s.shi1_type & STYPE_SPECIAL) || !s.shi1_netname)
-                    continue;
-                const size_t n = wcslen(s.shi1_netname);
-                if (n == 0 || n > 0xFFFF)
-                    continue;
-                Entry e{};
-                e.name  = (uint32_t)out.names.size();
-                e.len   = (uint16_t)n;
-                e.ext   = (uint16_t)n;
-                // A share whose name ends in '$' is a hidden one (not "special":
-                // that is only C$, ADMIN$, IPC$ and their like): Explorer leaves
-                // it out. It was listed with the rest; now it is hidden as a
-                // hidden folder is -- shown, dimmed, with "Show hidden items".
-                e.attrs = FILE_ATTRIBUTE_DIRECTORY | (s.shi1_netname[n - 1] == L'$' ? FILE_ATTRIBUTE_HIDDEN : 0u);
-                out.names.insert(out.names.end(), s.shi1_netname, s.shi1_netname + n);
-                out.entries.push_back(e);
-                ++out.dirs;
-            }
-        if (info)
-            ::NetApiBufferFree(info);
-    } while (st == ERROR_MORE_DATA);
-    if (st != NERR_Success)
-        out.error = (uint32_t)st;
-}
+using sys::enumerate_shares;
 
 // Whether new items can be made in `path` and items pasted or dropped into it:
 // a folder of a disk or of a device's storage -- not This PC, the drive tiles,
@@ -1084,26 +1008,7 @@ const TypeName& type_entry(const wchar_t* ext, int len, bool dir)
         if (it != g_types.end())
             return it->second;
     }
-    // The shell wants an apartment on the asking thread (a sorting worker has
-    // none). Let go again when the thread ends: each sort's worker entered one
-    // and never left it.
-    struct Apartment
-    {
-        HRESULT hr = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        ~Apartment()
-        {
-            if (SUCCEEDED(hr))
-                ::CoUninitialize();
-        }
-    };
-    static thread_local Apartment com;
-    (void)com;
-    SHFILEINFOW        info{};
-    std::wstring       name;
-    const std::wstring probe = dir ? std::wstring(L"folder") : L"x" + key;
-    if (::SHGetFileInfoW(probe.c_str(), dir ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL, &info, sizeof info,
-                         SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES))
-        name = info.szTypeName;
+    std::wstring name = sys::type_name(key, dir);
     if (name.empty())
         name = dir ? L"File folder" : L"File";
     std::lock_guard<std::mutex> lock(g_types_m);
@@ -3493,7 +3398,7 @@ void resync(Pane& p)
             if (fresh->error && fresh->entries.empty()) {
                 // The folder is not there any more: the window leaves it (as
                 // its watch ending would have it).
-                if (fresh->error == ERROR_FILE_NOT_FOUND || fresh->error == ERROR_PATH_NOT_FOUND) {
+                if (fresh->error == os::err::not_found || fresh->error == os::err::path_not_found) {
                     watch_failed(*q);
                     return;
                 }
@@ -3515,17 +3420,17 @@ void resync(Pane& p)
 // What a device's folder is to the user, by its error (src/mtp.h's codes).
 std::string device_error(const std::wstring& path, uint32_t code)
 {
-    if (code == ERROR_NOT_READY) {
+    if (code == os::err::not_ready) {
         mtp::Device d;
         if (mtp::device_of(path, d) && !d.note.empty())
             return narrow(d.note);
         return "The device shows no storage now (is it locked?)";
     }
-    if (code == ERROR_DEVICE_NOT_CONNECTED)
+    if (code == os::err::unplugged)
         return "The device is not connected";
-    if (code == ERROR_PATH_NOT_FOUND)
+    if (code == os::err::path_not_found)
         return "This folder is no longer on the device";
-    if (code == ERROR_GEN_FAILURE)
+    if (code == os::err::failure)
         return "The device did not answer";
     return error_text(code);
 }
@@ -3600,7 +3505,7 @@ void resync_device(Pane& p, bool fresh)
             if (now->error) {
                 // Gone (deleted on the phone): up to the nearest folder still
                 // there; the device gone or locked: the list says why.
-                if (now->error == ERROR_PATH_NOT_FOUND) {
+                if (now->error == os::err::path_not_found) {
                     std::wstring up = up_of(q->path);
                     navigate(*q, up, false);
                     return;
@@ -3767,19 +3672,19 @@ void watch_failed(Pane& p, const std::wstring& moved_to)
     const uint32_t     gen  = p.watch_gen;
     const std::wstring path = p.path;
     std::thread([id, gen, path, moved_to] {
-        const DWORD  attrs = os::attrs(long_path(path));
-        const bool   there = attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY);
+        const uint32_t attrs = os::attrs(long_path(path));
+        const bool     there = attrs != os::kAttrNone && (attrs & os::kAttrDir);
         std::wstring up, follow;
         if (!there && !moved_to.empty() && !bin::in_bin(moved_to)) {
-            const DWORD a = os::attrs(long_path(moved_to));
-            if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
+            const uint32_t a = os::attrs(long_path(moved_to));
+            if (a != os::kAttrNone && (a & os::kAttrDir))
                 follow = moved_to;
         }
         if (!there && follow.empty()) {
             up = parent_of(path);
             while (!up.empty()) {
-                const DWORD a = os::attrs(long_path(up));
-                if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
+                const uint32_t a = os::attrs(long_path(up));
+                if (a != os::kAttrNone && (a & os::kAttrDir))
                     break;
                 up = parent_of(up);
             }
@@ -4560,7 +4465,7 @@ void size_these(Pane& p, const std::vector<std::wstring>& names, bool fresh = fa
         if (at == kNone)
             continue;
         Entry& e = p.listing->entries[at];
-        if (!Listing::is_dir(e) || (e.attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+        if (!Listing::is_dir(e) || (e.attrs & os::kAttrLink))
             continue;
         Pane::SizeWalk& w = p.size_walks[folded(name)];
         w.walking         = true;
@@ -4623,7 +4528,7 @@ void size_all(Pane& p, bool fresh)
     Changes                   ch;
     for (size_t i = 0; i < l.entries.size(); ++i) {
         Entry& e = l.entries[i];
-        if ((e.flags & kGone) || !Listing::is_dir(e) || (e.attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+        if ((e.flags & kGone) || !Listing::is_dir(e) || (e.attrs & os::kAttrLink))
             continue;
         const std::wstring name(l.name(e), e.len);
         if (p.size_walks[folded(name)].walking)
@@ -5416,7 +5321,7 @@ void read(Pane& p)
         // reordered as the kept sizes arrive.
         if (sized) {
             for (Entry& e : listing->entries) {
-                if (!Listing::is_dir(e) || (e.attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+                if (!Listing::is_dir(e) || (e.attrs & os::kAttrLink))
                     continue;
                 int64_t bytes = 0, age = 0;
                 bool    partial = false;
@@ -5735,40 +5640,7 @@ void navigate(Pane& p, const std::wstring& asked, bool remember)
 
 // ---- opening a file ------------------------------------------------------------
 
-// The shell may take its time (a slow handler, a sleeping disk): never on the
-// frame thread.
-void shell_open(const std::wstring& file, const std::wstring& dir)
-{
-    // What the shell shows of its own ("Windows can't open this type of file",
-    // "How do you want to open this file?", a missing target's box) is the
-    // Filo window's in front, when one is: given no window it came up unowned
-    // -- its own taskbar button, behind Filo, or nowhere near the window
-    // that opened the file. (Found here, on the frame thread: by the time the
-    // worker runs another program may be in front.)
-    HWND owner = ::GetForegroundWindow();
-    {
-        DWORD pid = 0;
-        if (owner)
-            ::GetWindowThreadProcessId(owner, &pid);
-        if (pid != os::pid())
-            owner = nullptr;
-    }
-    std::thread([file, dir, owner] {
-        const HRESULT      co    = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        const std::wstring start = startable_dir(dir);   // (past MAX_PATH: refused as the program's folder)
-        SHELLEXECUTEINFOW  info{};
-        info.cbSize      = sizeof info;
-        info.fMask       = SEE_MASK_NOASYNC;   // this thread ends right after: the call must finish first
-        info.hwnd        = owner;
-        info.lpVerb      = nullptr;   // the default verb
-        info.lpFile      = file.c_str();
-        info.lpDirectory = start.empty() ? nullptr : start.c_str();   // (none: Windows picks)
-        info.nShow       = SW_SHOWNORMAL;
-        ::ShellExecuteExW(&info);
-        if (SUCCEEDED(co))
-            ::CoUninitialize();
-    }).detach();
-}
+using sys::shell_open;
 
 // ---- drives --------------------------------------------------------------------
 
@@ -5971,23 +5843,17 @@ void refresh_drives()
             size_t                    left = 0;
         };
         auto ask = std::make_shared<Ask>();
-        std::vector<std::wstring> roots;
-        {
-            wchar_t     all[512];
-            const DWORD n = ::GetLogicalDriveStringsW(511, all);
-            for (const wchar_t* d = all; n > 0 && n < 512 && *d; d += wcslen(d) + 1)
-                roots.emplace_back(d);
-        }
-        auto kind_name = [](UINT type) {
-            return type == DRIVE_REMOVABLE ? L"Removable Disk"
-                 : type == DRIVE_REMOTE    ? L"Network Drive"
-                 : type == DRIVE_CDROM     ? L"CD Drive"
-                                           : L"Local Disk";
+        const std::vector<std::wstring> roots = sys::roots();
+        auto kind_name = [](uint32_t type) {
+            return type == os::kDriveRemovable ? L"Removable Disk"
+                 : type == os::kDriveRemote    ? L"Network Drive"
+                 : type == os::kDriveDisc      ? L"CD Drive"
+                                               : L"Local Disk";
         };
-        std::vector<UINT> types;
+        std::vector<uint32_t> types;
         for (const std::wstring& d : roots) {
-            const UINT type = ::GetDriveTypeW(d.c_str());
-            if (type == DRIVE_NO_ROOT_DIR)
+            const uint32_t type = os::drive_type(d);
+            if (type == os::kDriveNone)
                 continue;
             ui::DriveRow r;
             r.root  = narrow(d);
@@ -6018,28 +5884,23 @@ void refresh_drives()
             if (asking[i])
                 continue;
             const std::wstring d    = widen(ask->rows[i].root);
-            const UINT         type = types[i];
+            const uint32_t     type = types[i];
             std::thread([ask, i, d, type, icons_on, format, kind_name] {
-                wchar_t        label[MAX_PATH + 1] = L"";
-                // This thread's own: SetErrorMode() is the whole process's, which
-                // another thread may be setting and putting back meanwhile.
-                DWORD          old                 = 0;
-                ::SetThreadErrorMode(SEM_FAILCRITICALERRORS, &old);
-                const BOOL     has   = ::GetVolumeInformationW(d.c_str(), label, MAX_PATH, nullptr, nullptr, nullptr, nullptr, 0);
-                ULARGE_INTEGER avail{}, total{};
-                const BOOL     sized = ::GetDiskFreeSpaceExW(d.c_str(), &avail, &total, nullptr);
-                ::SetThreadErrorMode(old, nullptr);
-                const std::wstring name = has && label[0] ? std::wstring(label) : std::wstring(kind_name(type));
+                std::wstring   label;
+                bool           sized = false;
+                uint64_t       avail = 0, total = 0;
+                const bool     has   = sys::drive_facts(d, label, sized, avail, total);
+                const std::wstring name = has && !label.empty() ? label : std::wstring(kind_name(type));
                 ui::DriveRow r;
                 r.root  = narrow(d);
                 r.label = narrow(name) + " (" + narrow(d.data(), 2) + ")";
                 // (Its picture whether or not it says how full it is: a card
                 // reader or a disc drive with nothing in it had none.)
                 r.icon = icons_on ? icons::for_item(d) : std::string();
-                if (sized && total.QuadPart > 0) {
-                    r.free = format_size_as((int64_t)avail.QuadPart, format) + " free of " +
-                             format_size_as((int64_t)total.QuadPart, format);
-                    r.used = 1.0 - (double)avail.QuadPart / (double)total.QuadPart;
+                if (sized && total > 0) {
+                    r.free = format_size_as((int64_t)avail, format) + " free of " +
+                             format_size_as((int64_t)total, format);
+                    r.used = 1.0 - (double)avail / (double)total;
                 }
                 {
                     std::lock_guard<std::mutex> g(g_asking_m);
@@ -6252,8 +6113,8 @@ void push_settings()
     zip::configure(cfg::i("ops.zipLevel"), cfg::i("ops.zipLegacyNames") == 0);
     g_size_format = cfg::i("list.sizeFormat");
     g_show_ext    = cfg::b("list.showExtensions");
-    g_hide_mask   = (cfg::b("list.showHidden") ? 0u : (uint32_t)FILE_ATTRIBUTE_HIDDEN) |
-                  (cfg::b("list.showSystem") ? 0u : (uint32_t)FILE_ATTRIBUTE_SYSTEM);
+    g_hide_mask   = (cfg::b("list.showHidden") ? 0u : (uint32_t)os::kAttrHidden) |
+                  (cfg::b("list.showSystem") ? 0u : (uint32_t)os::kAttrSystem);
     g_plain_icons = cfg::i("list.icons") == 1;
     g_own_icons   = cfg::b("list.ownIcons");
     // (Read here at start, before the first window's watch; a change of it
@@ -6437,7 +6298,7 @@ void settings_changed(const std::string& key)
     }
 }
 
-std::wstring home_path();
+using sys::home_path;
 void         quit();
 
 // Start folder "by window number": the window's number is known only once it
@@ -6481,117 +6342,11 @@ std::wstring usable_start(std::wstring f)
         }
         if (remote)
             return f;
-        const DWORD attrs = os::attrs(long_path(f));
-        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY))
+        const uint32_t attrs = os::attrs(long_path(f));
+        if (attrs != os::kAttrNone && (attrs & os::kAttrDir))
             return f;
     }
     return home_path();
-}
-
-// ---- a drive asked to go ---------------------------------------------------------
-//
-// "Eject" and "Safely remove" ask every program with a handle on the volume to
-// let go (DBT_DEVICEQUERYREMOVE), and so does a volume about to be locked or
-// dismounted (chkdsk, format: GUID_IO_VOLUME_LOCK, ..._DISMOUNT) -- but only a
-// program that registered for that volume is told. Filo was not: its watches'
-// handles (a window's folder, the folder sizes' subtree, the tree's drive
-// root) stayed, and Windows said "this device is currently in use". Each local
-// drive's volume is registered here; asked to go, every watch on it lets go
-// (watch::hold_drive) until it has gone or stays after all. Frame thread.
-
-struct VolumeWatch
-{
-    HANDLE     vol = INVALID_HANDLE_VALUE;   // the volume itself, no access: what the notices are about
-    HDEVNOTIFY reg = nullptr;
-};
-std::unordered_map<wchar_t, VolumeWatch>      g_volumes;        // by letter ('E')
-std::unordered_map<wchar_t, watch::Hold>      g_volume_holds;   // asked to go: its watches let go
-std::unordered_map<wchar_t, dil::TimerHandle> g_volume_waits;
-// A drive asked to go that neither went nor said it stays within this long is
-// taken to have stayed (a notice lost): its watches go back.
-const int kVolumeWaitMs = 60000;
-
-// (ioevent.h's, written out: the header only declares them without INITGUID.)
-const GUID kVolumeLock           = { 0x50708874, 0xc9af, 0x11d1, { 0x8f, 0xef, 0x00, 0xa0, 0xc9, 0xa0, 0x6d, 0x32 } };
-const GUID kVolumeLockFailed     = { 0xae2eed10, 0x0ba8, 0x11d2, { 0x8f, 0xfb, 0x00, 0xa0, 0xc9, 0xa0, 0x6d, 0x32 } };
-const GUID kVolumeUnlock         = { 0x9a8c3d68, 0xd0cb, 0x11d1, { 0x8f, 0xef, 0x00, 0xa0, 0xc9, 0xa0, 0x6d, 0x32 } };
-const GUID kVolumeDismount       = { 0xd16a55e8, 0x1059, 0x11d2, { 0x8f, 0xfd, 0x00, 0xa0, 0xc9, 0xa0, 0x6d, 0x32 } };
-const GUID kVolumeDismountFailed = { 0xe3c5b178, 0x105d, 0x11d2, { 0x8f, 0xfd, 0x00, 0xa0, 0xc9, 0xa0, 0x6d, 0x32 } };
-const GUID kVolumeMount          = { 0xb5804878, 0x1a96, 0x11d2, { 0x8f, 0xfd, 0x00, 0xa0, 0xc9, 0xa0, 0x6d, 0x32 } };
-
-// The drive's volume no longer registered; its handle closed.
-void unwatch_volume(wchar_t d)
-{
-    const auto it = g_volumes.find(d);
-    if (it == g_volumes.end())
-        return;
-    if (it->second.reg)
-        ::UnregisterDeviceNotification(it->second.reg);
-    if (it->second.vol != INVALID_HANDLE_VALUE)
-        ::CloseHandle(it->second.vol);
-    g_volumes.erase(it);
-}
-
-// The drive's volume opened (no access: nothing is read) and registered.
-void watch_volume(wchar_t d)
-{
-    if (!g_ipc || g_volumes.count(d))
-        return;
-    const wchar_t device[] = { L'\\', L'\\', L'.', L'\\', d, L':', 0 };
-    VolumeWatch   v;
-    v.vol = ::CreateFileW(device, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (v.vol == INVALID_HANDLE_VALUE)
-        return;
-    DEV_BROADCAST_HANDLE want{};
-    want.dbch_size       = sizeof want;
-    want.dbch_devicetype = DBT_DEVTYP_HANDLE;
-    want.dbch_handle     = v.vol;
-    v.reg                = ::RegisterDeviceNotificationW(g_ipc, &want, DEVICE_NOTIFY_WINDOW_HANDLE);
-    if (!v.reg) {
-        ::CloseHandle(v.vol);
-        return;
-    }
-    g_volumes[d] = v;
-}
-
-// Every local drive there is now registered; one no longer there let go of.
-// (Not a share's drive nor a disc: nothing there is ejected through these.)
-void watch_volumes()
-{
-    const DWORD mask = ::GetLogicalDrives();
-    for (wchar_t d = L'A'; d <= L'Z'; ++d) {
-        if (g_volume_holds.count(d))
-            continue;   // asked to go: settled by its own notices (or the wait)
-        const wchar_t root[4] = { d, L':', L'\\', 0 };
-        const UINT    type    = (mask & (1u << (d - L'A'))) ? ::GetDriveTypeW(root) : DRIVE_NO_ROOT_DIR;
-        if (type == DRIVE_FIXED || type == DRIVE_REMOVABLE)
-            watch_volume(d);
-        else
-            unwatch_volume(d);
-    }
-}
-
-// Its watches go back (they open their folders again, or end: the drive went).
-// `stays`: it is still there -- registered anew (its handle was closed), and
-// the tree's folders on it, which ended, are watched again.
-void rewatch_windows(wchar_t d);
-
-void volume_settled(wchar_t d, bool stays)
-{
-    const auto w = g_volume_waits.find(d);
-    if (w != g_volume_waits.end()) {
-        w->second.cancel();
-        g_volume_waits.erase(w);
-    }
-    const bool held = g_volume_holds.erase(d) > 0;   // (the Hold released as it goes)
-    unwatch_volume(d);
-    if (stays) {
-        watch_volume(d);
-        if (held) {
-            tree::watch_again();
-            rewatch_windows(d);
-        }
-    }
 }
 
 // The windows on drive `d` whose watch ended while it was asked to go (one
@@ -6615,188 +6370,67 @@ void rewatch_windows(wchar_t d)
     }
 }
 
-void volume_wait_arm(wchar_t d);
+// ---- what the system says (src/bridge_os.h's Events) -------------------------------
 
-// A drive asked to go said nothing more for kVolumeWaitMs. Gone: settled so.
-// Still there: its volume is opened and registered again and its watches go
-// back -- unless it cannot be opened yet (locked: a chkdsk or a format that
-// takes longer than the wait). Then the registration made before stays (its
-// "unlocked" and "mounted" notices still come through it) and so does the
-// hold; looked at again after another wait. It was unregistered first and the
-// open then failed: the drive stayed unregistered, and Eject said "in use"
-// again until some device came or went.
-void volume_wait_over(wchar_t d)
+// Something was put on the clipboard.
+void clipboard_changed()
 {
-    if (!g_volume_holds.count(d))
-        return;   // settled by its own notice meanwhile
-    if (!(::GetLogicalDrives() & (1u << (d - L'A')))) {
-        volume_settled(d, false);
-        return;
-    }
-    const wchar_t device[] = { L'\\', L'\\', L'.', L'\\', d, L':', 0 };
-    VolumeWatch   v;
-    v.vol = ::CreateFileW(device, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (v.vol == INVALID_HANDLE_VALUE) {
-        volume_wait_arm(d);
-        return;
-    }
-    ::CloseHandle(v.vol);   // (it opens: volume_settled() registers it anew)
-    volume_settled(d, true);
-}
-
-void volume_wait_arm(wchar_t d)
-{
-    auto& wait = g_volume_waits[d];
-    wait.cancel();
-    // (Posted: what it calls lets go of this very timer.)
-    wait = dil::after(kVolumeWaitMs, [d] { dil::post([d] { volume_wait_over(d); }); });
-}
-
-// The drive is asked to go: Filo's handles on it are closed before this
-// returns -- the system goes on once every program has answered.
-void volume_leaving(wchar_t d)
-{
-    const auto it = g_volumes.find(d);
-    if (it != g_volumes.end() && it->second.vol != INVALID_HANDLE_VALUE) {
-        ::CloseHandle(it->second.vol);   // (still registered: what comes of it is told)
-        it->second.vol = INVALID_HANDLE_VALUE;
-    }
-    if (!g_volume_holds.count(d))
-        g_volume_holds[d] = watch::hold_drive(d);
-    volume_wait_arm(d);
-}
-
-// A notice about a registered volume (WM_DEVICECHANGE, DBT_DEVTYP_HANDLE).
-void volume_notice(WPARAM what, const DEV_BROADCAST_HANDLE* b)
-{
-    wchar_t d = 0;
-    for (const auto& v : g_volumes)
-        if (v.second.reg == b->dbch_hdevnotify)
-            d = v.first;
-    if (!d)
-        return;
-    // 1 asked to go, 2 stays, 3 gone.
-    int how = 0;
-    if (what == DBT_DEVICEQUERYREMOVE)
-        how = 1;
-    else if (what == DBT_DEVICEQUERYREMOVEFAILED)
-        how = 2;
-    else if (what == DBT_DEVICEREMOVEPENDING || what == DBT_DEVICEREMOVECOMPLETE)
-        how = 3;
-    else if (what == DBT_CUSTOMEVENT) {
-        const GUID& g = b->dbch_eventguid;
-        if (::IsEqualGUID(g, kVolumeLock) || ::IsEqualGUID(g, kVolumeDismount))
-            how = 1;
-        else if (::IsEqualGUID(g, kVolumeLockFailed) || ::IsEqualGUID(g, kVolumeUnlock) ||
-                 ::IsEqualGUID(g, kVolumeDismountFailed) || ::IsEqualGUID(g, kVolumeMount))
-            how = 2;
-    }
-    if (how == 1)
-        volume_leaving(d);   // at once: answered when this returns
-    else if (how == 2 || how == 3) {
-        // (Only one that was asked to go: a mount or an unlock of a volume
-        // Filo never let go of is nothing to it.)
-        const bool stays = how == 2;
-        if (stays && !g_volume_holds.count(d))
-            return;
-        dil::post([d, stays] { volume_settled(d, stays); });
+    ui::Fx::set_canPaste(ops::clip_has_files());
+    // Something else is on the clipboard now: nothing is cut any longer.
+    if (!g_cut.empty() && ops::clip_serial() != g_cut_serial) {
+        g_cut.clear();
+        cut_changed();
     }
 }
 
-// ---- one Filo for every window ------------------------------------------------
-
-LRESULT CALLBACK ipc_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
+// A volume came or went (a USB stick, a card, a disk image): the trees'
+// drives and the Storage section follow -- once, a moment later, since a
+// device says so several times over.
+void volumes_changed()
 {
-    // A registered volume asked to go, staying or gone (above).
-    if (msg == WM_DEVICECHANGE && lp &&
-        (wp == DBT_DEVICEQUERYREMOVE || wp == DBT_DEVICEQUERYREMOVEFAILED || wp == DBT_DEVICEREMOVEPENDING ||
-         wp == DBT_DEVICEREMOVECOMPLETE || wp == DBT_CUSTOMEVENT) &&
-        ((const DEV_BROADCAST_HDR*)lp)->dbch_devicetype == DBT_DEVTYP_HANDLE) {
-        volume_notice(wp, (const DEV_BROADCAST_HANDLE*)lp);
-        return TRUE;
-    }
-    if (msg == WM_CLIPBOARDUPDATE) {
-        ui::Fx::set_canPaste(ops::clip_has_files());
-        // Something else is on the clipboard now: nothing is cut any longer.
-        if (!g_cut.empty() && ops::clip_serial() != g_cut_serial) {
-            g_cut.clear();
-            cut_changed();
-        }
-        return 0;
-    }
-    // A volume came or went (a USB stick, a card, a disk image): the trees'
-    // drives and the Storage section follow -- once, a moment later, since a
-    // device says so several times over.
-    if (msg == WM_DEVICECHANGE && (wp == DBT_DEVICEARRIVAL || wp == DBT_DEVICEREMOVECOMPLETE)) {
-        // A phone or camera (GUID_DEVINTERFACE_WPD) too: the engine looks again
-        // (it gathers several notices into one look itself).
-        mtp::rescan();
-        dil::post([] {
-            g_drives_soon.cancel();
-            g_drives_soon = dil::after(700, [] {
-                // What was known of each letter's drive may be of another one now.
-                sizes::drives_changed();
-                disks::forget_all();
-                // (A letter's last answer may be another disk's now: not kept over the next placeholder.)
-                g_disk_answer.clear();
-                watch_volumes();   // a drive that came is registered for its "asked to go" notices
-                tree::drives_changed();
-                refresh_drives();
-            });
+    // A phone or camera (GUID_DEVINTERFACE_WPD) too: the engine looks again
+    // (it gathers several notices into one look itself).
+    mtp::rescan();
+    dil::post([] {
+        g_drives_soon.cancel();
+        g_drives_soon = dil::after(700, [] {
+            // What was known of each letter's drive may be of another one now.
+            sizes::drives_changed();
+            disks::forget_all();
+            // (A letter's last answer may be another disk's now: not kept over the next placeholder.)
+            g_disk_answer.clear();
+            sys::watch_volumes();   // a drive that came is registered for its "asked to go" notices
+            tree::drives_changed();
+            refresh_drives();
         });
-        return TRUE;
-    }
-    if (msg == kBinChanged) {
-        LONG             event = 0;
-        PIDLIST_ABSOLUTE* ids  = nullptr;
-        if (HANDLE lock = ::SHChangeNotification_Lock((HANDLE)wp, (DWORD)lp, &ids, &event))
-            ::SHChangeNotification_Unlock(lock);
-        // A delete of many items says so for each: read once, a moment later.
-        dil::post([] {
-            g_bin_soon.cancel();
-            g_bin_soon = dil::after(400, [] {
-                for (auto& it : g_panes) {
-                    Pane& p = *it.second;
-                    if (!p.closed && bin::is_top(p.path) && !p.st.loading)
-                        resync(p);
-                }
-            });
+    });
+}
+
+// What the Recycle Bin holds changed.
+void bin_changed()
+{
+    // A delete of many items says so for each: read once, a moment later.
+    dil::post([] {
+        g_bin_soon.cancel();
+        g_bin_soon = dil::after(400, [] {
+            for (auto& it : g_panes) {
+                Pane& p = *it.second;
+                if (!p.closed && bin::is_top(p.path) && !p.st.loading)
+                    resync(p);
+            }
         });
-        return 0;
-    }
-    if (msg == WM_COPYDATA) {
-        const COPYDATASTRUCT* cds = (const COPYDATASTRUCT*)lp;
-        if (cds && cds->dwData == kIpcOpen) {
-            const std::string path = cds->cbData > 1 && cds->lpData
-                                         ? std::string((const char*)cds->lpData, (size_t)cds->cbData - 1)
-                                         : std::string();
-            dil::post([path] { request_window(path); });
-            return TRUE;
-        }
-    }
-    return ::DefWindowProcW(w, msg, wp, lp);
+    });
+}
+
+// Another Filo was started: this one opens its window.
+void open_asked(const std::string& path)
+{
+    dil::post([path] { request_window(path); });
 }
 
 // The folder Filo was started in (leave_start_folder()): what a relative path
 // on the command line is taken from.
 std::wstring g_start_dir;
-
-// Filo's current folder is the system's from here on, as Explorer's is. It
-// stayed the folder Filo was started in (a terminal's, a shortcut's "Start
-// in") for as long as any window was open: that folder could not be deleted,
-// no folder above it renamed or moved -- by anything, Filo's own F2 too -- and
-// its drive not ejected.
-void leave_start_folder()
-{
-    std::vector<wchar_t> buf(32768, L'\0');
-    const DWORD          n = ::GetCurrentDirectoryW((DWORD)buf.size(), buf.data());
-    if (n > 0 && n < buf.size())
-        g_start_dir.assign(buf.data(), n);
-    wchar_t     sys[MAX_PATH];
-    const UINT  k = ::GetSystemDirectoryW(sys, MAX_PATH);
-    if (k > 0 && k < MAX_PATH)
-        ::SetCurrentDirectoryW(sys);
-}
 
 // The folder named on the command line, absolute; empty for none.
 std::wstring argument_path()
@@ -6808,10 +6442,10 @@ std::wstring argument_path()
         std::wstring p = clean_path(widen(a), g_start_dir);
         if (shellfolder::is_shell(p) || is_server(p))
             return p;   // a place the shell shows: "::{20D04FE0-...}", "shell:..."; a server's shares
-        const DWORD  attrs = os::attrs(long_path(p));
-        if (attrs == INVALID_FILE_ATTRIBUTES)
+        const uint32_t attrs = os::attrs(long_path(p));
+        if (attrs == os::kAttrNone)
             continue;
-        if (attrs & FILE_ATTRIBUTE_DIRECTORY)
+        if (attrs & os::kAttrDir)
             return p;
         // A file: its folder, with it selected (new_pane() reads "folder|name").
         return parent_of(p) + L"|" + leaf_name(p);
@@ -6831,52 +6465,8 @@ void quit()
     devclip::shutdown();   // its streams cannot outlive Filo: off the clipboard
     mtp::shutdown();
     remove_folder_tree(device_temp_root());   // the device files copied to be opened (one still open stays: the next start)
-    if (g_device_notify)
-        ::UnregisterDeviceNotification(g_device_notify);
-    g_device_notify = nullptr;
-    if (g_wpd_notify)
-        ::UnregisterDeviceNotification(g_wpd_notify);
-    g_wpd_notify = nullptr;
-    for (auto& w : g_volume_waits)
-        w.second.cancel();
-    g_volume_waits.clear();
-    g_volume_holds.clear();
-    while (!g_volumes.empty())
-        unwatch_volume(g_volumes.begin()->first);
-    if (g_media_window)
-        ::DestroyWindow(g_media_window);
-    g_media_window = nullptr;
-    if (g_bin_notify)
-        ::SHChangeNotifyDeregister(g_bin_notify);
-    g_bin_notify = 0;
-    ops::set_clip_window(nullptr);   // (what it put on the clipboard stays there)
-    if (g_ipc)
-        ::DestroyWindow(g_ipc);
-    g_ipc = nullptr;
-    if (g_one) {
-        ::ReleaseMutex(g_one);   // (owned since start(): a Filo started now is the instance at once)
-        ::CloseHandle(g_one);
-    }
-    g_one = nullptr;
+    sys::stop_listening();
     dil::app_window::quit();
-}
-
-// The user's own folder, as the system knows it (the variable can be changed
-// or missing in what started Filo; it was read into MAX_PATH): the variable
-// only when the system does not say.
-std::wstring home_path()
-{
-    PWSTR known = nullptr;
-    if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_Profile, KF_FLAG_DEFAULT, nullptr, &known)) && known) {
-        const std::wstring out = known;
-        ::CoTaskMemFree(known);
-        if (!out.empty())
-            return out;
-    }
-    ::CoTaskMemFree(known);
-    std::vector<wchar_t> buf(32768, L'\0');
-    const DWORD          n = ::GetEnvironmentVariableW(L"USERPROFILE", buf.data(), (DWORD)buf.size());
-    return n > 0 && n < buf.size() ? std::wstring(buf.data(), n) : std::wstring(L"C:\\");
 }
 
 } // namespace
@@ -6986,13 +6576,13 @@ const ui::FileRow& RowModel::row(int i) const
         case 4: cell = format_time(e.ctime); break;
         case 5: cell = !dir && e.ext + 1 < e.len ? narrow(l.name(e) + e.ext + 1, e.len - e.ext - 1) : std::string(); break;
         case 6:
-            if (e.attrs & FILE_ATTRIBUTE_READONLY) cell += 'R';
-            if (e.attrs & FILE_ATTRIBUTE_HIDDEN) cell += 'H';
-            if (e.attrs & FILE_ATTRIBUTE_SYSTEM) cell += 'S';
-            if (e.attrs & FILE_ATTRIBUTE_ARCHIVE) cell += 'A';
-            if (e.attrs & FILE_ATTRIBUTE_REPARSE_POINT) cell += 'L';
-            if (e.attrs & FILE_ATTRIBUTE_COMPRESSED) cell += 'C';
-            if (e.attrs & FILE_ATTRIBUTE_ENCRYPTED) cell += 'E';
+            if (e.attrs & os::kAttrReadOnly) cell += 'R';
+            if (e.attrs & os::kAttrHidden) cell += 'H';
+            if (e.attrs & os::kAttrSystem) cell += 'S';
+            if (e.attrs & os::kAttrArchive) cell += 'A';
+            if (e.attrs & os::kAttrLink) cell += 'L';
+            if (e.attrs & os::kAttrCompressed) cell += 'C';
+            if (e.attrs & os::kAttrEncrypted) cell += 'E';
             break;
         case 7:
         case 8:
@@ -7035,7 +6625,7 @@ const ui::FileRow& RowModel::row(int i) const
     else
         r.icon = icons::for_type(l.name(e) + e.ext, e.len - e.ext, dir);
     // Dimmed: hidden or system -- or cut, waiting to be pasted.
-    r.hidden   = (e.attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) != 0 ||
+    r.hidden   = (e.attrs & (os::kAttrHidden | os::kAttrSystem)) != 0 ||
                  (!g_cut.empty() && cut_has(entry_path(*pane, l, pane->order[(size_t)i])));
     r.picked   = pane->view != 0 && (size_t)i < pane->picked.size() && pane->picked[(size_t)i] != 0;
     // With its date and size: written over, it is another picture.
@@ -7050,7 +6640,7 @@ const ui::FileRow& RowModel::row(int i) const
 bool start()
 {
     tmark("start: entered");
-    leave_start_folder();   // (before argument_path(), which reads what it kept)
+    g_start_dir = sys::leave_start_folder();   // (before argument_path(), which reads what it kept)
     listing_init();
     set_type_names(&type_name_wide);
     hashes::on_done(&hash_done);
@@ -7059,68 +6649,22 @@ bool start()
     g_no_state.dropTree = -1;
     // --instance=<name>: a Filo of its own beside the one in use.
     for (const std::string& a : dil::platform::arguments())
-        if (a.compare(0, 11, "--instance=") == 0 && a.size() > 11) {
-            g_ipc_class += L"-" + widen(a.substr(11));
-            kIpcClass = g_ipc_class.c_str();
-        }
-    // The Filo that is the instance owns the mutex for as long as it lives: a
-    // second one can tell "still coming up" (owned: waited for) from "gone"
-    // (not owned, or left owned by a thread that ended). It waited 3 s for
-    // the first one's message window and then carried on as an instance of
-    // its own -- a first Filo slow to start (a cold disk, a scanner) made two,
-    // both writing the same settings and session.
-    g_one = ::CreateMutexW(nullptr, TRUE, (L"Local\\Filo-dil-one-instance-" + g_ipc_class).c_str());
-    if (os::last_error() == ERROR_ALREADY_EXISTS) {
-        // Another Filo is up (or coming up): it opens the window.
-        HWND first = nullptr;
-        for (int i = 0; i < 600 && !first; ++i) {   // (half a minute at most: one that is stuck)
-            first = ::FindWindowExW(HWND_MESSAGE, nullptr, kIpcClass, nullptr);
-            if (first)
-                break;
-            const DWORD w = g_one ? ::WaitForSingleObject(g_one, 50) : WAIT_FAILED;
-            if (w == WAIT_OBJECT_0 || w == WAIT_ABANDONED)
-                break;   // it ended before it had a window: this one is the instance (and owns the mutex now)
-            if (w == WAIT_FAILED)
-                os::sleep_ms(50);
-        }
-        if (first) {
-            DWORD pid = 0;
-            ::GetWindowThreadProcessId(first, &pid);
-            ::AllowSetForegroundWindow(pid);
-            const std::string path = narrow(argument_path());
-            COPYDATASTRUCT    cds{};
-            cds.dwData = kIpcOpen;
-            cds.cbData = (DWORD)path.size() + 1;
-            cds.lpData = (PVOID)path.c_str();
-            // Not for ever: a Filo that is stuck held every later start in a
-            // process nobody could see.
-            DWORD_PTR answer = 0;
-            ::SendMessageTimeoutW(first, WM_COPYDATA, 0, (LPARAM)&cds, SMTO_ABORTIFHUNG, 5000, &answer);
-            return false;
-        }
-        // The other ended (or never got a window): this one is the instance.
-    }
-    WNDCLASSW wc{};
-    wc.lpfnWndProc   = &ipc_proc;
-    wc.hInstance     = ::GetModuleHandleW(nullptr);
-    wc.lpszClassName = kIpcClass;
-    ::RegisterClassW(&wc);
-    g_ipc = ::CreateWindowExW(0, kIpcClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
-    ops::set_clip_window(g_ipc);   // what Filo puts on the clipboard is this window's
-    // Volumes coming and going, said to this window (a message-only window
-    // hears no broadcast: it has to ask). GUID_DEVINTERFACE_VOLUME, written out.
+        if (a.compare(0, 11, "--instance=") == 0 && a.size() > 11)
+            sys::name_instance(widen(a.substr(11)));
+    // Another Filo is up (or coming up): it opens the window, and this one ends.
+    if (!sys::be_the_instance([] { return narrow(argument_path()); }))
+        return false;
+    // What the system says from here on: a second Filo's path, the clipboard,
+    // volumes and devices coming and going, the bin, a drive asked to go.
     {
-        DEV_BROADCAST_DEVICEINTERFACE_W want{};
-        want.dbcc_size       = sizeof want;
-        want.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
-        want.dbcc_classguid  = { 0x53F5630D, 0xB6BF, 0x11D0, { 0x94, 0xF2, 0x00, 0xA0, 0xC9, 0x1E, 0xFB, 0x8B } };
-        g_device_notify      = ::RegisterDeviceNotificationW(g_ipc, &want, DEVICE_NOTIFY_WINDOW_HANDLE);
-        // GUID_DEVINTERFACE_WPD: phones, cameras, players (src/mtp.h).
-        want.dbcc_classguid  = { 0x6AC27878, 0xA6FA, 0x4155, { 0xBA, 0x85, 0xF9, 0x8F, 0x49, 0x1D, 0x4F, 0x33 } };
-        g_wpd_notify         = ::RegisterDeviceNotificationW(g_ipc, &want, DEVICE_NOTIFY_WINDOW_HANDLE);
+        sys::Events e;
+        e.open      = &open_asked;
+        e.clipboard = &clipboard_changed;
+        e.devices   = &volumes_changed;
+        e.bin       = &bin_changed;
+        e.rewatch   = &rewatch_windows;
+        sys::listen(e);
     }
-    // ...and each local drive's own notices: asked to go (Eject), locked, dismounted.
-    watch_volumes();
     // A device's item set aside by a copy over it that broke off (unplugged,
     // Filo killed): put back when its folder is next listed, and said in the
     // windows on that folder (else the one in front).
@@ -7190,39 +6734,8 @@ bool start()
         w->cv.wait(lock, [&] { return w->done; });
         return w->ok;
     });
-    // ...and media in a reader that stays: broadcast, so heard by a top-level
-    // window (never shown; WS_EX_TOOLWINDOW keeps it off the taskbar and Alt+Tab).
-    {
-        WNDCLASSW mc{};
-        mc.lpfnWndProc = [](HWND w, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
-            if (msg == WM_DEVICECHANGE)
-                return ipc_proc(w, msg, wp, lp);
-            return ::DefWindowProcW(w, msg, wp, lp);
-        };
-        mc.hInstance     = wc.hInstance;
-        mc.lpszClassName = L"FiloMediaWatch";
-        ::RegisterClassW(&mc);
-        g_media_window = ::CreateWindowExW(WS_EX_TOOLWINDOW, mc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
-                                           mc.hInstance, nullptr);
-    }
-    // The Recycle Bin's changes, from anything that goes through the shell
-    // (Explorer, Filo's own engine, another program's delete to the bin).
-    {
-        // (The known folder's id list: SHGetSpecialFolderLocation and the
-        // CSIDLs are kept only for compatibility.)
-        PIDLIST_ABSOLUTE bin = nullptr;
-        if (SUCCEEDED(::SHGetKnownFolderIDList(FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, nullptr, &bin)) && bin) {
-            SHChangeNotifyEntry entry{ bin, TRUE };
-            const LONG events = SHCNE_CREATE | SHCNE_DELETE | SHCNE_MKDIR | SHCNE_RMDIR | SHCNE_RENAMEITEM |
-                                SHCNE_RENAMEFOLDER | SHCNE_UPDATEDIR | SHCNE_UPDATEITEM | SHCNE_UPDATEIMAGE;
-            g_bin_notify = ::SHChangeNotifyRegister(g_ipc, SHCNRF_ShellLevel | SHCNRF_InterruptLevel | SHCNRF_NewDelivery,
-                                                    events, kBinChanged, 1, &entry);
-            if (!g_bin_notify)   // a virtual folder may take the shell's own notices only
-                g_bin_notify = ::SHChangeNotifyRegister(g_ipc, SHCNRF_ShellLevel | SHCNRF_NewDelivery, events,
-                                                        kBinChanged, 1, &entry);
-            ::CoTaskMemFree(bin);
-        }
-    }
+    // ...and media in a reader that stays, and the Recycle Bin's changes.
+    sys::listen_broadcasts();
     // No job running any more: the drives are as full as they are now. (Read
     // when the list became empty: a failed job's row, listed until dismissed,
     // kept every later job's change of free space from showing.)
@@ -7263,7 +6776,7 @@ bool start()
     cfg::on_change(&settings_changed);
 
     // Whether there are files to paste, kept up to date by the system.
-    ::AddClipboardFormatListener(g_ipc);
+    sys::listen_clipboard();
     ui::Fx::set_canPaste(ops::clip_has_files());
 
     // Every window is a Window of its own: the app's window is never shown.
@@ -7433,23 +6946,18 @@ void* pane_hwnd(int pane);
 
 int front_slot(bool closing)
 {
-    // Each window's HWND, then the desktop's windows from the top down: the
-    // first of them is the one used last (activating a window puts it on top).
-    std::vector<std::pair<HWND, const Pane*>> mine;
+    // Each window's own, then which of them the desktop has on top: the
+    // one used last (activating a window puts it on top).
+    std::vector<void*>       mine;
+    std::vector<const Pane*> whose;
     for (const auto& it : g_panes)
         if (closing || !it.second->closed)
-            if (const HWND h = (HWND)pane_hwnd(it.first))
-                mine.emplace_back(h, it.second.get());
-    const Pane* iconic = nullptr;
-    for (HWND h = ::GetTopWindow(nullptr); h; h = ::GetWindow(h, GW_HWNDNEXT))
-        for (const auto& m : mine)
-            if (m.first == h) {
-                if (!::IsIconic(h))
-                    return m.second->slot;
-                if (!iconic)
-                    iconic = m.second;
+            if (void* const h = pane_hwnd(it.first)) {
+                mine.push_back(h);
+                whose.push_back(it.second.get());
             }
-    return iconic ? iconic->slot : -1;
+    const int at = sys::last_used(mine);
+    return at >= 0 ? whose[(size_t)at]->slot : -1;
 }
 
 // The windows a saved session asked for, until new_pane() makes each: by a
@@ -7885,7 +7393,7 @@ void go(int pane, const std::string& path)
     const uint32_t gen = p->nav_gen;
     std::thread([pane, gen, to, path, device_alt] {
         // A device's name typed that the folder does not hold: that device.
-        if (!device_alt.empty() && os::attrs(long_path(to)) == INVALID_FILE_ATTRIBUTES) {
+        if (!device_alt.empty() && os::attrs(long_path(to)) == os::kAttrNone) {
             dil::post([pane, gen, device_alt] {
                 Pane* q = find(pane);
                 if (!q || q->closed || q->nav_gen != gen)
@@ -7901,8 +7409,8 @@ void go(int pane, const std::string& path)
         // "\\server": no folder of its own -- asked for its shares instead
         // (it has none to give when the name is wrong or it is not there).
         const bool   server = is_server(dest);
-        DWORD        attrs  = FILE_ATTRIBUTE_DIRECTORY;
-        DWORD        error  = 0;
+        uint32_t     attrs  = os::kAttrDir;
+        uint32_t     error  = 0;
         std::shared_ptr<Listing> shares;   // a server's: what the window's read then shows
         if (server) {
             shares = std::make_shared<Listing>();
@@ -7910,19 +7418,19 @@ void go(int pane, const std::string& path)
             error = shares->error;
         } else {
             attrs = os::attrs(long_path(dest));
-            error = attrs == INVALID_FILE_ATTRIBUTES ? os::last_error() : 0;
+            error = attrs == os::kAttrNone ? os::last_error() : 0;
         }
         // Not there at all (mistyped): the window stays where it is. Anything
         // else that keeps it from being read (no access, a drive not ready)
         // is gone to, and the list says why.
-        const bool missing = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND || error == ERROR_INVALID_NAME ||
-                             error == ERROR_BAD_NETPATH || error == ERROR_BAD_NET_NAME || error == ERROR_INVALID_DRIVE ||
-                             error == ERROR_BAD_PATHNAME;
+        const bool missing = error == os::err::not_found || error == os::err::path_not_found || error == os::err::bad_name ||
+                             error == os::err::bad_net_path || error == os::err::bad_net_name || error == os::err::bad_drive ||
+                             error == os::err::bad_path;
         std::wstring file;   // a file's path: its name, selected in its folder
         if (!missing && !server) {
             dest = real_case(dest);
             // A file's path shows its folder, the file selected.
-            if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+            if (attrs != os::kAttrNone && !(attrs & os::kAttrDir)) {
                 const size_t cut = dest.find_last_of(L'\\');
                 if (cut != std::wstring::npos)
                     file = dest.substr(cut + 1);
@@ -8752,37 +8260,7 @@ bool is_link(const std::wstring& path)
     return path.size() > 4 && os::same_text(path.c_str() + path.size() - 4, 4, L".lnk", 4);
 }
 
-// What a shortcut points to ("" when it cannot be read, or points to no file
-// or folder: a printer, a control panel page). On a thread with an apartment.
-std::wstring link_target(const std::wstring& file)
-{
-    std::wstring out;
-    IShellLinkW* link = nullptr;
-    if (SUCCEEDED(::CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) && link) {
-        IPersistFile* stored = nullptr;
-        if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&stored))) && stored) {
-            wchar_t buf[2048] = {};
-            if (SUCCEEDED(stored->Load(file.c_str(), STGM_READ)) &&
-                link->GetPath(buf, (int)(sizeof buf / sizeof *buf), nullptr, 0) == S_OK) {
-                out = buf;
-                // Its target moved or renamed since (the folder a shortcut on
-                // the desktop points to was renamed): found again as the
-                // shell finds it (link tracking, then a short search), with no
-                // box and the shortcut left unwritten; a second at most. It
-                // went to the shell, which opened the found folder in Explorer.
-                if (os::attrs(long_path(out)) == INVALID_FILE_ATTRIBUTES &&
-                    SUCCEEDED(link->Resolve(nullptr, SLR_NO_UI | SLR_NOUPDATE | (1000u << 16)))) {
-                    wchar_t again[2048] = {};
-                    if (link->GetPath(again, (int)(sizeof again / sizeof *again), nullptr, 0) == S_OK)
-                        out = again;
-                }
-            }
-            stored->Release();
-        }
-        link->Release();
-    }
-    return out;
-}
+using sys::link_target;
 
 // Where a device's files are copied to be opened: a folder of this Filo's own
 // under %TEMP%, removed when Filo ends (and, left by one that was killed, at
@@ -8806,8 +8284,8 @@ bool remove_folder_tree(const std::wstring& dir)
     auto remove_it = [](const std::wstring& path) {
         if (fastops::remove_item(path))
             return true;
-        const DWORD e = os::last_error();
-        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+        const uint32_t e = os::last_error();
+        return e == os::err::not_found || e == os::err::path_not_found;
     };
     // The folders to empty, then each removed deepest first once emptied.
     std::vector<std::wstring> to_walk{ dir }, folders;
@@ -8844,7 +8322,7 @@ void clean_device_temps()
         // Whether `pid` is a Filo still running: jobs::filo_alive (this
         // program's own name too, so a renamed portable Filo; one that cannot
         // be looked into counts as running -- its folder is not touched).
-        auto filo_alive = [](DWORD pid) { return jobs::filo_alive(pid); };
+        auto filo_alive = [](uint32_t pid) { return jobs::filo_alive(pid); };
         // Filo's own folders. (The prefix's length is measured, not written
         // out: the pid is read from right after it.)
         for (const wchar_t* prefix : { L"Filo-mtp-" }) {
@@ -8855,7 +8333,7 @@ void clean_device_temps()
                 // Only "<prefix><digits>": anything else of that start is not Filo's.
                 const wchar_t* digits = f.name + prefix_n;
                 wchar_t*       end    = nullptr;
-                const DWORD    pid    = (DWORD)wcstoul(digits, &end, 10);
+                const uint32_t    pid    = (uint32_t)wcstoul(digits, &end, 10);
                 if (!pid || end == digits || *end != 0 || pid == os::pid())
                     return true;
                 if (!filo_alive(pid))
@@ -8879,12 +8357,12 @@ void clean_device_temps()
 struct ClipCopy
 {
     std::wstring folder;
-    ULONGLONG    off_since = 0;       // when it was first seen off the clipboard; 0 while on it
+    uint64_t     off_since = 0;       // when it was first seen off the clipboard; 0 while on it
     bool         removing  = false;   // a worker is at it
 };
 std::vector<ClipCopy> g_clip_copies;  // (frame thread)
 bool                  g_clip_look_set = false;
-const ULONGLONG       kClipGraceMs    = 10 * 60 * 1000;
+const uint64_t        kClipGraceMs    = 10 * 60 * 1000;
 const int             kClipLookMs     = 60 * 1000;
 
 void prune_clip_copies()
@@ -8892,7 +8370,7 @@ void prune_clip_copies()
     if (g_clip_copies.empty())
         return;
     const std::wstring on  = devclip::clipboard_folder();
-    const ULONGLONG    now = os::ticks_ms();
+    const uint64_t     now = os::ticks_ms();
     for (ClipCopy& c : g_clip_copies) {
         if (c.removing)
             continue;
@@ -9003,8 +8481,8 @@ void open_device_file(Pane& p, const std::wstring& file)
             const auto it = g_opened.find(key);
             if (it != g_opened.end()) {
                 const OpenedCopy& c   = it->second;
-                const DWORD       a   = os::attrs(long_path(c.target));
-                if (known && a != INVALID_FILE_ATTRIBUTES && c.size == info.size && c.mtime == info.mtime && info.mtime != 0) {
+                const uint32_t    a   = os::attrs(long_path(c.target));
+                if (known && a != os::kAttrNone && c.size == info.size && c.mtime == info.mtime && info.mtime != 0) {
                     it->second.used = ++g_open_tick;
                     g_opening.erase(key);
                     shell_open(c.target, c.dir);
@@ -9032,7 +8510,7 @@ void copy_and_open(int pane, const std::wstring& file, const mtp::Info& info)
     std::wstring       key   = file;
     fold(key);
     os::make_dir(long_path(device_temp_root()));
-    if (!os::make_dir(long_path(dir)) && os::last_error() != ERROR_ALREADY_EXISTS) {
+    if (!os::make_dir(long_path(dir)) && os::last_error() != os::err::exists) {
         g_opening.erase(key);
         note(pane, "Could not make a folder to open it from", 5000);
         return;
@@ -9097,12 +8575,9 @@ void open_file(Pane& p, const std::wstring& file, bool new_window)
     const int          id  = p.id;
     const uint32_t     gen = p.nav_gen;
     std::thread([id, gen, file, dir, new_window] {
-        const HRESULT      co     = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         const std::wstring target = link_target(file);
-        if (SUCCEEDED(co))
-            ::CoUninitialize();
-        const DWORD attrs  = target.empty() ? INVALID_FILE_ATTRIBUTES : os::attrs(long_path(target));
-        const bool  folder = attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY);
+        const uint32_t attrs  = target.empty() ? os::kAttrNone : os::attrs(long_path(target));
+        const bool     folder = attrs != os::kAttrNone && (attrs & os::kAttrDir);
         dil::post([id, gen, file, dir, target, folder, new_window] {
             if (!folder) {
                 shell_open(file, dir);
@@ -9870,7 +9345,7 @@ void prune_found(const std::vector<std::wstring>& gone)
         std::thread([id, gen, found, maybe, paths] {
             auto out = std::make_shared<std::vector<uint32_t>>();
             for (size_t k = 0; k < maybe.size(); ++k)
-                if (os::attrs(long_path(paths[k])) == INVALID_FILE_ATTRIBUTES)
+                if (os::attrs(long_path(paths[k])) == os::kAttrNone)
                     out->push_back(maybe[k]);
             if (out->empty())
                 return;
@@ -10173,7 +9648,7 @@ void restore(int pane, const std::vector<int>& rows)
         std::thread([pane, dest, items] {
             std::vector<std::wstring> made;   // deepest first
             for (std::wstring f = dest; !f.empty(); f = parent_of(f)) {
-                if (os::attrs(long_path(f)) != INVALID_FILE_ATTRIBUTES)
+                if (os::attrs(long_path(f)) != os::kAttrNone)
                     break;
                 made.push_back(f);
                 if (is_root(f))
@@ -10350,8 +9825,8 @@ void pin_folders(const std::vector<std::wstring>& paths)
     std::thread([paths] {
         std::vector<std::wstring> dirs;
         for (const std::wstring& f : paths) {
-            const DWORD a = os::attrs(long_path(f));
-            if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
+            const uint32_t a = os::attrs(long_path(f));
+            if (a != os::kAttrNone && (a & os::kAttrDir))
                 dirs.push_back(f);
         }
         if (dirs.empty())
@@ -10758,16 +10233,13 @@ void shell_menu(int pane, const std::vector<int>& rows)
     shell::context_menu(paths_of(*p, rows), p->path, shift_down(), [] { reread_unwatched(); }, no_menu(pane));
 }
 
-// The pane's own window (an HWND), null when it has none (any more).
+// The pane's own window (the system's), null when it has none (any more).
 void* pane_hwnd(int pane)
 {
     const Pane* p = find(pane);
     if (!p || !p->window)
         return nullptr;
-    for (const dil::desktop::win32::NativeWin* nw : dil::desktop::win32::native_windows())
-        if (nw && !nw->dead && nw->hwnd && nw->w && (const void*)nw->w == p->window)
-            return nw->hwnd;
-    return nullptr;
+    return sys::native_window(p->window);
 }
 
 // The system's menu under Filo's own, opened by the keys: `x`, `y` are where
@@ -10780,17 +10252,17 @@ void shell_menu_at(int pane, const std::vector<int>& rows, double x, double y)
         return;
     // The pane's own window (the one in front may be another program's: the
     // keys can come by other ways than the keyboard).
-    POINT at{ (LONG)x, (LONG)y };
-    const HWND w = (HWND)pane_hwnd(pane);
-    if (!w || !::ClientToScreen(w, &at)) {
+    int         sx = 0, sy = 0;
+    void* const w  = pane_hwnd(pane);
+    if (!w || !sys::to_screen(w, x, y, sx, sy)) {
         shell_menu(pane, rows);
         return;
     }
-    shell::context_menu_at(paths_of(*p, rows), p->path, shift_down(), at.x, at.y, [] { reread_unwatched(); },
+    shell::context_menu_at(paths_of(*p, rows), p->path, shift_down(), sx, sy, [] { reread_unwatched(); },
                            no_menu(pane));
 }
-bool shift_down() { return (::GetKeyState(VK_SHIFT) & 0x8000) != 0; }
-bool ctrl_down() { return (::GetKeyState(VK_CONTROL) & 0x8000) != 0; }
+bool shift_down() { return sys::shift_down(); }
+bool ctrl_down() { return sys::ctrl_down(); }
 
 int command_of(const std::string& picked)
 {
@@ -11436,35 +10908,9 @@ void extract(int pane, int row, int how)
         // on the frame thread): it was whatever window was in front when the
         // worker got there -- another program's, switched to in that moment,
         // was disabled for as long as the picker stayed up.
-        const HWND owner = (HWND)pane_hwnd(pane);
+        void* const owner = pane_hwnd(pane);
         std::thread([pane, zip_path, dir, owner] {
-            const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-            std::wstring  picked;
-            IFileOpenDialog* d = nullptr;
-            if (SUCCEEDED(::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d))) && d) {
-                DWORD opts = 0;
-                d->GetOptions(&opts);
-                d->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-                d->SetTitle(L"Extract to");
-                IShellItem* start = nullptr;
-                if (SUCCEEDED(::SHCreateItemFromParsingName(dir.c_str(), nullptr, IID_PPV_ARGS(&start))) && start) {
-                    d->SetFolder(start);
-                    start->Release();
-                }
-                if (SUCCEEDED(d->Show(owner))) {
-                    IShellItem* item = nullptr;
-                    if (SUCCEEDED(d->GetResult(&item)) && item) {
-                        PWSTR raw = nullptr;
-                        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &raw)) && raw)
-                            picked = raw;
-                        ::CoTaskMemFree(raw);
-                        item->Release();
-                    }
-                }
-                d->Release();
-            }
-            if (SUCCEEDED(co))
-                ::CoUninitialize();
+            const std::wstring picked = sys::pick_folder(owner, L"Extract to", dir);
             if (!picked.empty())
                 dil::post([pane, zip_path, picked] { extract_to(pane, zip_path, picked, true, false); });
         }).detach();
