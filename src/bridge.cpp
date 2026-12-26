@@ -89,7 +89,7 @@ const size_t kSortInline = 20000;
 
 // FILO_TRACE_TIMING=1: how long starting and reading folders take, in the log
 // ("timing" lines; ms since the process was created).
-const bool g_trace_timing = ::GetEnvironmentVariableW(L"FILO_TRACE_TIMING", nullptr, 0) > 0;
+const bool g_trace_timing = os::env_set(L"FILO_TRACE_TIMING");
 
 double since_process_ms()
 {
@@ -1045,23 +1045,17 @@ std::string format_time(int64_t ticks)
 {
     if (ticks <= 0)
         return std::string();
-    FILETIME ft;
-    ft.dwLowDateTime  = (DWORD)(ticks & 0xFFFFFFFF);
-    ft.dwHighDateTime = (DWORD)(ticks >> 32);
     // (As it was on that date: utc_to_local, the zone's rules for that year.)
-    SYSTEMTIME local;
-    if (!utc_to_local(ft, local))
+    os::DateTime local;
+    if (!os::utc_to_local(ticks, local))
         return std::string();
     if (g_date_format == 1) {
-        wchar_t d[64], t[64];
-        const int nd = ::GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &local, nullptr, d, 64, nullptr);
-        const int nt = ::GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &local, nullptr, t, 64);
-        if (nd > 1 && nt > 1)
-            return narrow(d, nd - 1) + " " + narrow(t, nt - 1);
+        std::string said;
+        if (os::short_date_time(local, said))
+            return said;
     }
     char b[32];
-    std::snprintf(b, sizeof b, "%04d-%02d-%02d %02d:%02d", local.wYear, local.wMonth, local.wDay, local.wHour,
-                  local.wMinute);
+    std::snprintf(b, sizeof b, "%04d-%02d-%02d %02d:%02d", local.year, local.month, local.day, local.hour, local.minute);
     return b;
 }
 
@@ -1125,18 +1119,8 @@ const std::string& type_name(const wchar_t* ext, int len, bool dir) { return typ
 
 std::string error_text(uint32_t code)
 {
-    // (Of the length the message has: into a fixed 512 letters a longer one
-    // failed, and only its number was said.)
-    wchar_t* buf = nullptr;
-    DWORD    n   = ::FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
-                                        FORMAT_MESSAGE_IGNORE_INSERTS,
-                                    nullptr, code, 0, reinterpret_cast<wchar_t*>(&buf), 0, nullptr);
-    while (buf && n > 0 && (buf[n - 1] == L'\r' || buf[n - 1] == L'\n' || buf[n - 1] == L' '))
-        --n;
-    std::string text = buf && n ? narrow(buf, (int)n) : "Error " + std::to_string(code);
-    if (buf)
-        ::LocalFree(buf);
-    return text;
+    const std::wstring words = os::error_words(code);
+    return words.empty() ? "Error " + std::to_string(code) : narrow(words);
 }
 
 // ---- paths ---------------------------------------------------------------------
@@ -1196,17 +1180,8 @@ std::wstring clean_path(const std::wstring& in, const std::wstring& base = std::
     s.erase(0, lead);
     if (s.empty() || shellfolder::is_shell(s))
         return s;
-    if (s.find(L'%') != std::wstring::npos) {
-        // (Asked for the size it needs first: one longer than a fixed 4,096
-        // was left as typed, %VARS% and all.)
-        const DWORD need = ::ExpandEnvironmentStringsW(s.c_str(), nullptr, 0);
-        if (need > 1) {
-            std::wstring buf(need, L'\0');
-            const DWORD n = ::ExpandEnvironmentStringsW(s.c_str(), &buf[0], need);
-            if (n > 0 && n <= need)
-                s.assign(buf.data(), n - 1);
-        }
-    }
+    if (s.find(L'%') != std::wstring::npos)
+        os::expand_env(s);
     // "\\?\C:\x", "\\?\UNC\server\share": the plain path (long_path puts the
     // prefix back where the disk is asked) -- kept, it was cut into the crumbs
     // "\\?", "C:", "x" and taken for a share's root.
@@ -1234,16 +1209,11 @@ std::wstring clean_path(const std::wstring& in, const std::wstring& base = std::
             s = root + s;
         }
     }
-    // (The size it needs asked first: a 32,768-letter buffer was made and
-    // zeroed for every path cleaned.)
-    const DWORD need = ::GetFullPathNameW(s.c_str(), 0, nullptr, nullptr);
-    if (need > 1) {
-        std::wstring full(need, L'\0');
-        const DWORD  n = ::GetFullPathNameW(s.c_str(), need, &full[0], nullptr);
-        if (n > 0 && n < need) {
-            full.resize(n);
+    // (Left as it is when the system cannot say.)
+    {
+        std::wstring full = os::full_path(s);
+        if (!full.empty())
             s = std::move(full);
-        }
     }
     while (s.size() > 1 && s.back() == L'\\' && !is_root(s))
         s.pop_back();
@@ -2015,7 +1985,7 @@ void compute_order(const Pane& p, std::vector<uint32_t>& out, int& full, int& to
 
 // FILO_TRACE_VIEW=1: the scroll the window reports and the order folder
 // sizes finish in, in the log.
-bool g_trace_view = ::GetEnvironmentVariableW(L"FILO_TRACE_VIEW", nullptr, 0) > 0;
+bool g_trace_view = os::env_set(L"FILO_TRACE_VIEW");
 
 void steer_sizes_soon(Pane& p);
 
@@ -5403,9 +5373,9 @@ void read(Pane& p)
     std::thread([id, gen, dir, spec, cancel, sized, fresh, pre] {
         const auto t0      = std::chrono::steady_clock::now();
         // FILO_TEST_SLOW_READ=<ms>: every read starts that much later, as with a drive waking up.
-        static const DWORD s_slow = [] {
-            wchar_t v[16] = {};
-            return ::GetEnvironmentVariableW(L"FILO_TEST_SLOW_READ", v, 16) ? (DWORD)_wtoi(v) : 0u;
+        static const uint32_t s_slow = [] {
+            const std::wstring v = os::env(L"FILO_TEST_SLOW_READ");
+            return v.empty() ? 0u : (uint32_t)_wtoi(v.c_str());
         }();
         if (s_slow)
             os::sleep_ms(s_slow);
@@ -5624,8 +5594,8 @@ void load_view(Pane& p)
     const int how = cfg::i("view.thumbnails");
     p.thumbs_ok   = how == 0;
     if (how == 1 && p.path.size() >= 3 && p.path[1] == L':') {
-        const UINT kind = ::GetDriveTypeW(p.path.substr(0, 3).c_str());
-        p.thumbs_ok     = kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE || kind == DRIVE_RAMDISK;
+        const uint32_t kind = os::drive_type(p.path.substr(0, 3));
+        p.thumbs_ok         = kind == os::kDriveFixed || kind == os::kDriveRemovable || kind == os::kDriveRam;
     }
     // A device's: the pictures it keeps itself, by their own setting.
     if (mtp::is_mtp(p.path))
@@ -6507,7 +6477,7 @@ std::wstring usable_start(std::wstring f)
         bool remote = f.compare(0, 2, L"\\\\") == 0;
         if (!remote && f.size() >= 2 && f[1] == L':') {
             const wchar_t root[4] = { f[0], L':', L'\\', 0 };
-            remote                = ::GetDriveTypeW(root) == DRIVE_REMOTE;
+            remote                = os::drive_type(root) == os::kDriveRemote;
         }
         if (remote)
             return f;
@@ -9084,7 +9054,7 @@ void copy_and_open(int pane, const std::wstring& file, const mtp::Info& info)
             std::thread([dir] { remove_folder_tree(dir); }).detach();
             return;
         }
-        ::SetFileAttributesW(long_path(target).c_str(), FILE_ATTRIBUTE_READONLY);
+        os::set_attrs(long_path(target), os::kAttrReadOnly);
         const auto had = g_opened.find(key);
         if (had != g_opened.end() && had->second.dir != dir) {
             const std::wstring old = had->second.dir;
@@ -10359,7 +10329,7 @@ void drag_on(int pane, int zone, int row)
     if (p->drop_pin)
         tree_row = row;
     // FILO_TRACE_DRAG=1: what the window says is under a drag, in the log.
-    static const bool trace = ::GetEnvironmentVariableW(L"FILO_TRACE_DRAG", nullptr, 0) > 0;
+    static const bool trace = os::env_set(L"FILO_TRACE_DRAG");
     if (trace)
         dil::log_info("filo", "drag on: zone %d row %d at %.0f,%.0f -> %ls", zone, row, p->st.dragX, p->st.dragY, to.c_str());
     p->drop_to     = to;
@@ -10603,7 +10573,7 @@ void copy_hashes(int pane, const std::vector<int>& rows, bool names)
     // Read for a while (a large file, a network share): what the user copied
     // meanwhile is not written over -- the hashes are kept, and Copy hash
     // again copies them at once.
-    const DWORD seq   = ::GetClipboardSequenceNumber();
+    const uint32_t seq = os::clip_serial();
     auto        async = std::make_shared<bool>(false);
     // Those kept are taken at once; the rest read (whatever their size).
     auto ctl = hashes::many(std::move(jobs), algo, [id, algo, names, count, shown_names, seq, async](std::vector<std::string> digests) {
@@ -10612,7 +10582,7 @@ void copy_hashes(int pane, const std::vector<int>& rows, bool names)
             q->hash_copy_tick.cancel();
             q->st.hashCopying = false;
         }
-        if (*async && ::GetClipboardSequenceNumber() != seq) {
+        if (*async && os::clip_serial() != seq) {
             note(id, "The hashes are worked out, but something else was copied meanwhile: Copy hash again to copy them", 6000);
             if (Pane* q = find(id))
                 hash_soon(*q);

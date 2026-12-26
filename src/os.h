@@ -290,8 +290,33 @@ bool append_file(const PathStr& path, const std::string& text);
 
 // What the system says of an error number, in its own words and the user's
 // language, with nothing after its last letter or stop ("error 1234" when it
-// has no words for it).
+// has no words for it). error_words(): the same, "" when it has none.
 PathStr error_text(uint32_t code);
+PathStr error_words(uint32_t code);
+
+// A variable of the environment this program was started in: whether it is
+// there with anything in it, and what it holds ("" for none).
+bool    env_set(const Char* name);
+PathStr env(const Char* name);
+// The variables written in `s` as the system writes them ("%TEMP%\x") put in;
+// `s` is left as it is when the system cannot.
+void expand_env(PathStr& s);
+
+// What kind of drive a root ("E:\") is (GetDriveType's numbers).
+const uint32_t kDriveUnknown   = 0;
+const uint32_t kDriveNone      = 1;   // no such root
+const uint32_t kDriveRemovable = 2;
+const uint32_t kDriveFixed     = 3;
+const uint32_t kDriveRemote    = 4;   // a share's letter
+const uint32_t kDriveDisc      = 5;
+const uint32_t kDriveRam       = 6;
+uint32_t drive_type(const PathStr& root);
+
+// A number that moves whenever anything is put on the clipboard.
+uint32_t clip_serial();
+
+// An item's attributes set by its path (a link is followed: its target's).
+bool set_attrs(const PathStr& path, uint32_t attrs);
 
 // A name written before names were Unicode (a zip entry's without its UTF-8
 // mark): read by this computer's own old code page (`system_page`, as its
@@ -316,6 +341,9 @@ DateTime local_now();
 // zone's rules for that year, and back. False when it cannot be turned.
 bool utc_to_local(int64_t ticks, DateTime& local);
 bool local_to_utc(const DateTime& local, int64_t& ticks);
+// A local moment as the user's settings write a short date and a time without
+// seconds, a space between ("26/12/2026 14:05"). False when the system cannot.
+bool short_date_time(const DateTime& local, std::string& out);
 
 // `s` in upper / lower case, as the system folds its own names (no locale).
 void upper(PathStr& s);

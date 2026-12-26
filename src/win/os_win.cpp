@@ -373,6 +373,79 @@ PathStr error_text(uint32_t code)
     return out;
 }
 
+// (Of the length the message has: into a fixed 512 letters a longer one
+// failed, and only its number was said.)
+PathStr error_words(uint32_t code)
+{
+    wchar_t* buf = nullptr;
+    DWORD    n   = ::FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                                    nullptr, code, 0, reinterpret_cast<wchar_t*>(&buf), 0, nullptr);
+    while (buf && n > 0 && (buf[n - 1] == L'\r' || buf[n - 1] == L'\n' || buf[n - 1] == L' '))
+        --n;
+    std::wstring text = buf && n ? std::wstring(buf, n) : std::wstring();
+    if (buf)
+        ::LocalFree(buf);
+    return text;
+}
+
+bool env_set(const Char* name) { return ::GetEnvironmentVariableW(name, nullptr, 0) > 0; }
+
+PathStr env(const Char* name)
+{
+    const DWORD need = ::GetEnvironmentVariableW(name, nullptr, 0);
+    if (need <= 1)
+        return std::wstring();
+    std::wstring out(need, L'\0');
+    const DWORD  n = ::GetEnvironmentVariableW(name, &out[0], need);
+    out.resize(n < need ? n : 0);
+    return out;
+}
+
+// (Asked for the size it needs first: one longer than a fixed 4,096 was left
+// as typed, %VARS% and all.)
+void expand_env(PathStr& s)
+{
+    const DWORD need = ::ExpandEnvironmentStringsW(s.c_str(), nullptr, 0);
+    if (need > 1) {
+        std::wstring buf(need, L'\0');
+        const DWORD  n = ::ExpandEnvironmentStringsW(s.c_str(), &buf[0], need);
+        if (n > 0 && n <= need)
+            s.assign(buf.data(), n - 1);
+    }
+}
+
+static_assert(kDriveUnknown == DRIVE_UNKNOWN && kDriveNone == DRIVE_NO_ROOT_DIR && kDriveRemovable == DRIVE_REMOVABLE &&
+              kDriveFixed == DRIVE_FIXED && kDriveRemote == DRIVE_REMOTE && kDriveDisc == DRIVE_CDROM && kDriveRam == DRIVE_RAMDISK,
+              "os.h: the drive kinds");
+
+uint32_t drive_type(const PathStr& root) { return ::GetDriveTypeW(root.c_str()); }
+
+uint32_t clip_serial() { return ::GetClipboardSequenceNumber(); }
+
+bool set_attrs(const PathStr& path, uint32_t attrs) { return ::SetFileAttributesW(path.c_str(), attrs) != FALSE; }
+
+bool short_date_time(const DateTime& local, std::string& out)
+{
+    SYSTEMTIME t{};
+    t.wYear = (WORD)local.year, t.wMonth = (WORD)local.month, t.wDay = (WORD)local.day;
+    t.wHour = (WORD)local.hour, t.wMinute = (WORD)local.minute, t.wSecond = (WORD)local.second;
+    t.wMilliseconds = (WORD)local.ms, t.wDayOfWeek = (WORD)local.weekday;
+    wchar_t   d[64], h[64];
+    const int nd = ::GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &t, nullptr, d, 64, nullptr);
+    const int nt = ::GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &t, nullptr, h, 64);
+    if (nd <= 1 || nt <= 1)
+        return false;
+    auto utf8 = [](const wchar_t* s, int n) {
+        const int   m = ::WideCharToMultiByte(CP_UTF8, 0, s, n, nullptr, 0, nullptr, nullptr);
+        std::string o((size_t)(m > 0 ? m : 0), '\0');
+        if (m > 0)
+            ::WideCharToMultiByte(CP_UTF8, 0, s, n, &o[0], m, nullptr, nullptr);
+        return o;
+    };
+    out = utf8(d, nd - 1) + " " + utf8(h, nt - 1);
+    return true;
+}
+
 PathStr dos_text(const char* s, bool system_page)
 {
     const UINT codepage = system_page ? CP_OEMCP : 437;
