@@ -7,6 +7,8 @@
 // redo list.
 #pragma once
 
+#include "src/os.h"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -38,8 +40,8 @@ struct Meta
 
 struct Pair
 {
-    std::wstring         from;
-    std::wstring         to;
+    fx::PathStr          from;
+    fx::PathStr          to;
     std::vector<uint8_t> pidl;
     Meta                 before, after;   // Props: the item's, before and after the change
 };
@@ -51,7 +53,7 @@ struct Step
     std::vector<Pair> pairs;
     bool              is_folder = false;
     // Extract, to do it again.
-    std::wstring zip, dest;
+    fx::PathStr  zip, dest;
     bool         strip_top = false, staged = false;
 };
 
@@ -78,7 +80,7 @@ void undo_answer(int pane, bool yes);
 // and the rest stays on the undo list where the step stood, for Ctrl+Z to try
 // again (the whole step went back, and an item gone for good failed every
 // later Ctrl+Z; or the whole step counted as undone, and what was not was lost).
-void undone(int id, bool ok, const std::vector<std::wstring>& done = {}, const std::vector<std::wstring>& gone = {});
+void undone(int id, bool ok, const std::vector<fx::PathStr>& done = {}, const std::vector<fx::PathStr>& gone = {});
 
 // "Copy of 3 items": what a step is, for "Undo ..." and the status bar.
 std::string label(const Step& s);

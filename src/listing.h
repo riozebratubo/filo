@@ -7,6 +7,8 @@
 // without touching the records.
 #pragma once
 
+#include "src/os.h"
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -39,9 +41,9 @@ const uint32_t kPartial = 8;  // ...and some folder under it could not be read: 
 
 struct Listing
 {
-    std::wstring         dir;       // the folder, without a trailing separator (but "C:\")
+    fx::PathStr          dir;       // the folder, without a trailing separator (but "C:\")
     std::vector<Entry>   entries;
-    std::vector<wchar_t> names;     // every name, one after the other, not terminated
+    std::vector<fx::Char> names;    // every name, one after the other, not terminated
     int                  dirs  = 0;
     int                  files = 0;
     int64_t              bytes = 0; // the files' sizes added up
@@ -50,22 +52,22 @@ struct Listing
     // Only for what a walk of the subfolders found (src/walk.h): the folder
     // each entry is in, relative to `dir` ("" for `dir` itself).
     std::vector<uint32_t>     in;      // for each entry, which of `under`
-    std::vector<std::wstring> under;
+    std::vector<fx::PathStr>  under;
 
     // Only for a place read through the shell (src/shellfolder.h): what each
     // entry is opened by. Its name is then the one the shell shows.
-    std::vector<std::wstring> paths;
+    std::vector<fx::PathStr> paths;
     // Beside `paths`: the shell's own type text for each ("Local Disk"), and
     // where a Recycle Bin entry was deleted from ("" elsewhere).
-    std::vector<std::wstring> kinds;
-    std::vector<std::wstring> origins;
+    std::vector<fx::PathStr> kinds;
+    std::vector<fx::PathStr> origins;
     // Beside the entries (src/hashes.h): each file's content hash in the
     // algorithm the Hash column shows, as raw bytes; "" not worked out yet,
     // "-" none to be had (too large for the column, or unreadable). Shorter
     // than `entries` when the last ones have none.
     std::vector<std::string> hashes;
 
-    const wchar_t* name(const Entry& e) const { return names.data() + e.name; }
+    const fx::Char* name(const Entry& e) const { return names.data() + e.name; }
     static bool    is_dir(const Entry& e) { return (e.attrs & 0x10u) != 0; }   // FILE_ATTRIBUTE_DIRECTORY
 };
 
@@ -93,13 +95,13 @@ void listing_init();
 // start), with the count of entries it was told about before: what is new is
 // [from, out.entries.size()). False when the folder could not be opened or the
 // read was cancelled; out.error says which (0: cancelled).
-bool enumerate(const std::wstring& dir, Listing& out, const std::atomic<bool>& cancel,
+bool enumerate(const fx::PathStr& dir, Listing& out, const std::atomic<bool>& cancel,
                const std::function<void(const Listing&, size_t from)>& progress = nullptr, int progress_ms = 100);
 
 // One entry as visit_dir() reads it. `name` is valid only during the call.
 struct DirEntry
 {
-    const wchar_t* name;
+    const fx::Char* name;
     int            len;
     int            ext;     // where the extension's dot is; len when it has none (a folder has none)
     uint32_t       attrs;   // FILE_ATTRIBUTE_*
@@ -112,7 +114,7 @@ struct DirEntry
 // without a Listing of copied names and records for every folder of a drive.
 // 0, or the error that stopped it (an empty drive's root is none). `cancel`
 // is looked at between buffers.
-uint32_t visit_dir(const std::wstring& dir, const std::atomic<bool>& cancel, const std::function<void(const DirEntry&)>& each);
+uint32_t visit_dir(const fx::PathStr& dir, const std::atomic<bool>& cancel, const std::function<void(const DirEntry&)>& each);
 
 // The entries' indexes in the order `spec` asks for (those gone left out).
 void sort_order(const Listing& l, const SortSpec& spec, std::vector<uint32_t>& order);
@@ -124,48 +126,48 @@ bool sort_less(const Listing& l, const SortSpec& spec, uint32_t a, uint32_t b);
 // folder), which sorting by Type orders by, as the Type column shows it. Set
 // once by whoever knows it (src/bridge.cpp); safe to call from any thread, and
 // what it returns stays valid. Without one, Type sorts by extension.
-using TypeNameFn = const std::wstring& (*)(const wchar_t* ext, int len, bool dir);
+using TypeNameFn = const fx::PathStr& (*)(const fx::Char* ext, int len, bool dir);
 void set_type_names(TypeNameFn fn);
 // The type name entry `e` of `l` is sorted by: the shell's own text in a place
 // it shows (Listing::kinds), else by its extension.
-const std::wstring* type_of(const Listing& l, uint32_t index);
+const fx::PathStr* type_of(const Listing& l, uint32_t index);
 
 // Where entry `index` goes among `order` (sorted by `spec`): the first place
 // whose entry comes after it.
 size_t sort_place(const Listing& l, const SortSpec& spec, const std::vector<uint32_t>& order, uint32_t index);
 
 // A name's hash as names are compared (without case).
-uint64_t name_hash(const wchar_t* name, int len);
+uint64_t name_hash(const fx::Char* name, int len);
 
 // The same name, as names are compared.
-bool same_name(const wchar_t* a, int na, const wchar_t* b, int nb);
+bool same_name(const fx::Char* a, int na, const fx::Char* b, int nb);
 
 // Names as Explorer orders them: digits by their value, letters without case.
 // <0, 0, >0.
-int compare_natural(const wchar_t* a, int na, const wchar_t* b, int nb);
+int compare_natural(const fx::Char* a, int na, const fx::Char* b, int nb);
 
 // `s` in upper case, as names are compared.
-void fold(std::wstring& s);
+void fold(fx::PathStr& s);
 
 // A name Windows keeps for a device -- CON, PRN, AUX, NUL, COM1-9, LPT1-9
 // (also with the superscript digits), CONIN$, CONOUT$ -- alone or before an
 // extension ("con.txt"), trailing spaces aside. Written through a "\\?\" path
 // it is made anyway, as a file Explorer and most programs can neither open nor
 // delete. (One test for batch rename, zip extract and a plain rename.)
-bool device_name(const std::wstring& name);
+bool device_name(const fx::PathStr& name);
 
 // Why `name` cannot be an item's name on a disk ("" when it can): a letter
 // Windows refuses (\ / : * ? " < > | or a control character), more than 255
 // characters, or a device's name -- that last one not with `disk` false (a
 // phone's own storage takes "con.txt"). Said as "Not renamed: ...".
-std::string bad_name_why(const std::wstring& name, bool disk = true);
+std::string bad_name_why(const fx::PathStr& name, bool disk = true);
 
 // `s` as searches compare it: upper case, and accents dropped ("AÇÃO" -> "ACAO").
 // What match() takes as its needle.
-void fold_search(std::wstring& s);
+void fold_search(fx::PathStr& s);
 
 // Whether a needle has * or ?: a pattern over the whole name.
-bool is_pattern(const wchar_t* needle, int n);
+bool is_pattern(const fx::Char* needle, int n);
 
 // How well `name` matches `needle` (folded by fold_search): 0 for no match;
 // higher for better -- the whole name, its start, a word's start, earlier,
@@ -173,7 +175,7 @@ bool is_pattern(const wchar_t* needle, int n);
 // at word starts. Only scores of the same kind of match (both held as written,
 // or both letters in order) are compared. `hits` gets the letters of the best
 // way it matches.
-int match_score(const wchar_t* name, int len, const wchar_t* needle, int n, bool partial,
+int match_score(const fx::Char* name, int len, const fx::Char* needle, int n, bool partial,
                 std::vector<int>* hits = nullptr);
 
 // How `name` matches `needle` (folded by fold_search, so without case and
@@ -182,11 +184,11 @@ int match_score(const wchar_t* name, int len, const wchar_t* needle, int n, bool
 // 0 otherwise. A needle with * or ? is a pattern over the whole name ("*.mp3",
 // "IMG_20??*"): 2 or 0, `partial` unused. `hits`, when given, gets the index in
 // the name of each letter matched.
-int match(const wchar_t* name, int len, const wchar_t* needle, int n, bool partial, int* at = nullptr,
+int match(const fx::Char* name, int len, const fx::Char* needle, int n, bool partial, int* at = nullptr,
           std::vector<int>* hits = nullptr);
 
 // `path` as the wide API takes one of any length: "\\?\C:\..." or "\\?\UNC\...".
-std::wstring long_path(const std::wstring& path);
+fx::PathStr long_path(const fx::PathStr& path);
 
 // `dir` as a folder a program can be started in (ShellExecuteEx's
 // lpDirectory, a menu verb's). One past MAX_PATH -- a folder deep in a
@@ -195,16 +197,16 @@ std::wstring long_path(const std::wstring& path);
 // never started): its 8.3 form, where the volume keeps those; else "" (none
 // given: Windows' own choice -- the program still gets whole paths). It may
 // ask the disk: not on the frame thread.
-std::wstring startable_dir(const std::wstring& dir);
+fx::PathStr startable_dir(const fx::PathStr& dir);
 
 // `dir` made, with every folder above it that is not there yet; true when it
 // is a folder at the end. Through long_path(): SHCreateDirectoryEx, used where
 // this is now, refuses a path past 248 characters.
-bool make_folders(const std::wstring& dir);
+bool make_folders(const fx::PathStr& dir);
 
-std::wstring widen(const std::string& s);
-std::string  narrow(const wchar_t* s, int n);
-inline std::string narrow(const std::wstring& s) { return narrow(s.data(), (int)s.size()); }
+fx::PathStr  widen(const std::string& s);
+std::string  narrow(const fx::Char* s, int n);
+inline std::string narrow(const fx::PathStr& s) { return narrow(s.data(), (int)s.size()); }
 
 // `s` as a menu item is to show it: a menu item (as a button) takes '&' for
 // the mark of its access key ("&Open" shows "Open"), so a name with one --
@@ -233,7 +235,7 @@ inline std::string menu_safe(const std::string& s)
 // which such a program allows. False when neither could be done; `error`
 // gets the system's error. `flush` false: not forced to the disk first (a file
 // that guards against a kill, not a power cut, written often).
-bool save_file(const std::wstring& path, const std::string& text, unsigned long* error = nullptr, bool flush = true);
+bool save_file(const fx::PathStr& path, const std::string& text, unsigned long* error = nullptr, bool flush = true);
 
 // Local time as it was on that date, by the time zone's rules for that year
 // (a zone whose summer time changed or ended -- Brazil's in 2019 -- shows an
@@ -244,12 +246,12 @@ bool utc_to_local(const ::_FILETIME& utc, ::_SYSTEMTIME& local);
 bool local_to_utc(const ::_SYSTEMTIME& local, ::_FILETIME& utc);
 
 // The user's temporary folder, with its last '\' ("C:\Users\x\AppData\Local\Temp\").
-std::wstring temp_folder();
+fx::PathStr temp_folder();
 
 // A new file of its own in the temporary folder ("<prefix><pid>-<n>-<t>.tmp"),
 // opened for reading and writing and gone when its handle is closed (made and
 // opened in one step: nothing is left behind if Filo is killed). The HANDLE,
 // or INVALID_HANDLE_VALUE with `error` set.
-void* open_temp_file(const wchar_t* prefix, unsigned long* error = nullptr);
+void* open_temp_file(const fx::Char* prefix, unsigned long* error = nullptr);
 
 } // namespace fx

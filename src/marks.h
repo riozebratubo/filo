@@ -40,24 +40,24 @@ bool has(const Listing& l, uint32_t index);
 // The same for every entry of `l` (1 marked), for a sort by Mark. Any thread.
 void fill(const Listing& l, std::vector<uint8_t>& out);
 // How many names are marked in folder `dir` (some may be gone from it).
-size_t count(const std::wstring& dir);
+size_t count(const fx::PathStr& dir);
 // The names marked in `dir`, as they were marked.
-std::vector<std::wstring> names(const std::wstring& dir);
+std::vector<fx::PathStr> names(const fx::PathStr& dir);
 
 // ---- edits (frame thread; saved a moment later) -----------------------------
 
 // `names` of folder `dir` marked (`on`) or not. Returns those that changed.
-std::vector<std::wstring> set(const std::wstring& dir, const std::vector<std::wstring>& names, bool on);
+std::vector<fx::PathStr> set(const fx::PathStr& dir, const std::vector<fx::PathStr>& names, bool on);
 // Every mark of `dir` gone; returns the names that were marked.
-std::vector<std::wstring> clear(const std::wstring& dir);
+std::vector<fx::PathStr> clear(const fx::PathStr& dir);
 // The marks of `dir` whose names `present` does not know are let go (the
 // folder was read whole: they were deleted or moved by another program).
 // True when any went.
-bool prune(const std::wstring& dir, const std::function<bool(const wchar_t*, int)>& present);
+bool prune(const fx::PathStr& dir, const std::function<bool(const fx::Char*, int)>& present);
 // Items renamed or moved by Filo (each from -> to, whole paths): a marked
 // item keeps its mark where it went, and the marks inside a folder that went
 // go with it. The folders whose marks changed (as given, not folded) into `touched`.
-bool moved(const std::vector<std::pair<std::wstring, std::wstring>>& pairs, std::vector<std::wstring>* touched = nullptr);
+bool moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs, std::vector<fx::PathStr>* touched = nullptr);
 
 // Moved by every change: what a cache of marks is checked against.
 uint64_t generation();

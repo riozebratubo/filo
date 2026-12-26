@@ -6,6 +6,8 @@
 // paste work between the two.
 #pragma once
 
+#include "src/os.h"
+
 #include <functional>
 #include <string>
 #include <vector>
@@ -17,19 +19,19 @@ namespace ops {
 using Done = std::function<void(bool ok)>;
 
 // A name that is free in `dir`: "New folder", then "New folder (2)"...
-std::wstring free_name(const std::wstring& dir, const std::wstring& stem, const std::wstring& ext);
+fx::PathStr free_name(const fx::PathStr& dir, const fx::PathStr& stem, const fx::PathStr& ext);
 
 // A new item called `name` in `dir` (a redo's): refused, with a note, when
 // something has that name now. `made` (frame thread): its path -- on a phone,
 // the one the device gave it.
-using MadeDone = std::function<void(bool ok, const std::wstring& made)>;
-void new_item(const std::wstring& dir, const std::wstring& name, bool folder, MadeDone done);
+using MadeDone = std::function<void(bool ok, const fx::PathStr& made)>;
+void new_item(const fx::PathStr& dir, const fx::PathStr& name, bool folder, MadeDone done);
 // "New folder", "New folder (2)"...: the first free name of `stem` + `ext`, looked
 // for and made on a worker, one new item at a time; `done` (frame thread) has
 // the name it got.
-void new_free_item(const std::wstring& dir, const std::wstring& stem, const std::wstring& ext, bool folder,
-                   std::function<void(bool ok, const std::wstring& name)> done);
-void rename(const std::wstring& path, const std::wstring& new_name, Done done);
+void new_free_item(const fx::PathStr& dir, const fx::PathStr& stem, const fx::PathStr& ext, bool folder,
+                   std::function<void(bool ok, const fx::PathStr& name)> done);
+void rename(const fx::PathStr& path, const fx::PathStr& new_name, Done done);
 
 // Many renames at once (batch rename, and undoing one): each `from` full path
 // takes the last part of its `to` (a rename never moves: `to`'s folder is
@@ -40,13 +42,13 @@ void rename(const std::wstring& path, const std::wstring& new_name, Done done);
 // What could not be renamed is put back. `done` gets the pairs that were
 // renamed, each as (its path before, its path after the whole batch), so
 // they can be given back to this function to undo or redo it.
-using ManyDone = std::function<void(const std::vector<std::pair<std::wstring, std::wstring>>& renamed, bool all)>;
-void rename_many(std::vector<std::pair<std::wstring, std::wstring>> pairs, ManyDone done);
+using ManyDone = std::function<void(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& renamed, bool all)>;
+void rename_many(std::vector<std::pair<fx::PathStr, fx::PathStr>> pairs, ManyDone done);
 
 // Files on the clipboard, as Explorer's copy (or cut) leaves them. False when
 // they could not be put there (another program held the clipboard throughout).
-bool clip_set(const std::vector<std::wstring>& paths, bool cut);
-bool clip_get(std::vector<std::wstring>& paths, bool& cut);
+bool clip_set(const std::vector<fx::PathStr>& paths, bool cut);
+bool clip_get(std::vector<fx::PathStr>& paths, bool& cut);
 bool clip_has_files();
 void clip_clear();
 // The clipboard's sequence number: different once anything is put on it.

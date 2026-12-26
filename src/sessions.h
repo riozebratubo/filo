@@ -18,6 +18,8 @@
 // deletes them. Frame thread only.
 #pragma once
 
+#include "src/os.h"
+
 #include "globals.dil.h"
 #include "src/session.h"
 
@@ -75,7 +77,7 @@ void manage();
 // What the bridge tells: a window opened, moved, sized or went to another
 // folder; a window closed (`others`: windows are still open); the last one closed.
 void windows_changed();
-void window_closed(int slot, const std::wstring& path, const session::Geo& g, bool minimized, bool others);
+void window_closed(int slot, const fx::PathStr& path, const session::Geo& g, bool minimized, bool others);
 void end();
 
 // The Manage window's rows.

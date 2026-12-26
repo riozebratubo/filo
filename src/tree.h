@@ -4,6 +4,8 @@
 // subfolders are read (on a worker) only when it is opened. One tree a pane.
 #pragma once
 
+#include "src/os.h"
+
 #include "globals.dil.h"
 
 #include "dil/runtime/dil_model.h"
@@ -42,7 +44,7 @@ void watch_again();
 // tree's Devices section follows.
 void devices_changed();
 // What a device folder holds changed: trees that have it open read it again.
-void folder_changed(const std::wstring& folder);
+void folder_changed(const fx::PathStr& folder);
 // F5 in the pane's window: its tree's opened folders are read again.
 void refresh(int pane);
 
@@ -60,7 +62,7 @@ int  pin_drop(int pane, int from_row, int over_row, int& line_row, bool& below);
 // Whether a row is the heading of the section called `title` ("Pinned").
 bool is_heading(int pane, int row, const std::string& title);
 // The pane went to `path`: the tree opens down to it and marks it.
-void reveal(int pane, const std::wstring& path);
+void reveal(int pane, const fx::PathStr& path);
 
 // The rows open now, each "<section>\t<path>" (UTF-8), top to bottom: what a
 // window place keeps when its window closes (session::Geo::tree_open).

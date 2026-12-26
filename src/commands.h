@@ -11,6 +11,8 @@
 // the selection.
 #pragma once
 
+#include "src/os.h"
+
 #include "globals.dil.h"
 
 #include "dil/runtime/dil_model.h"
@@ -50,8 +52,8 @@ void flush();                                        // a save still waiting, wr
 
 // What the window shows `paths` (and which of them are folders) as its
 // selection in `folder`. True when the command ran, or asked to be confirmed.
-bool run(int pane, int index, const std::vector<std::wstring>& paths, const std::vector<bool>& folders,
-         const std::wstring& folder);
+bool run(int pane, int index, const std::vector<fx::PathStr>& paths, const std::vector<bool>& folders,
+         const fx::PathStr& folder);
 // The command whose hotkey this is, -1 for none.
 int  by_key(int key, int modifiers);
 // The run that waits for its "many files" warning to be answered in window

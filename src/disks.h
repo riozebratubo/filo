@@ -7,6 +7,8 @@
 // What cannot be told is its volume's own name. Answers are kept per volume.
 #pragma once
 
+#include "src/os.h"
+
 #include <string>
 #include <vector>
 
@@ -15,14 +17,14 @@ namespace disks {
 
 // The keys of the disks under `path` ("disk:0", "net:server", "vol:..."); empty
 // for a place the shell shows (not a file-system path).
-std::vector<std::wstring> keys_of(const std::wstring& path);
+std::vector<fx::PathStr> keys_of(const fx::PathStr& path);
 
 // Volumes came or went: every path's disks are asked again (a stick in a
 // letter another stick had is another disk).
 void forget_all();
 
 // Whether two file-system paths are on one volume (a move between them is a rename).
-bool same_volume(const std::wstring& a, const std::wstring& b);
+bool same_volume(const fx::PathStr& a, const fx::PathStr& b);
 
 } // namespace disks
 } // namespace fx

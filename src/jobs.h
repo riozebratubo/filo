@@ -21,6 +21,8 @@
 // Everything here is called on the frame thread.
 #pragma once
 
+#include "src/os.h"
+
 #include "globals.dil.h"
 #include "src/journal.h"
 
@@ -69,9 +71,9 @@ struct PropsChange
 
 struct Item
 {
-    std::wstring         src;        // the item; for Restore, its old path (for the title)
-    std::wstring         dest_dir;   // Copy / Move / Restore: where it goes
-    std::wstring         name;       // ...and its name there; empty: its own
+    fx::PathStr          src;        // the item; for Restore, its old path (for the title)
+    fx::PathStr          dest_dir;   // Copy / Move / Restore: where it goes
+    fx::PathStr          name;       // ...and its name there; empty: its own
     std::vector<uint8_t> pidl;       // Restore: the item in the Recycle Bin
 };
 
@@ -85,8 +87,8 @@ struct Request
     // into, whether the archive's one top folder is left out (its contents
     // go straight in), and whether it goes through a hidden folder beside
     // the rest first (Extract here / to...: what clashes is then asked).
-    std::wstring zip;
-    std::wstring dest;
+    fx::PathStr zip;
+    fx::PathStr  dest;
     bool         strip_top = false;
     bool         staged    = false;
 
@@ -104,7 +106,7 @@ struct Request
 
     // Copy / Move: a job of Filo's own engine cut off when a Filo was killed,
     // carried on by its journal (src/fastops.h); its items are its units.
-    std::wstring resume;
+    fx::PathStr resume;
 
     // Called on the frame thread when it ended: `ok` nothing failed or was cancelled.
     std::function<void(bool ok)> done;
@@ -180,19 +182,19 @@ void shutdown();
 // not yet finished will make there, and the paths in `taken` (upper case,
 // added to). `is_folder`: no extension is split off ("v1.2 (2)", not "v1 (2).2").
 // Asks the disk (a trip each name on a share): off the frame thread.
-std::wstring free_name(const std::wstring& dir, const std::wstring& name, std::unordered_set<std::wstring>* taken = nullptr,
+fx::PathStr free_name(const fx::PathStr& dir, const fx::PathStr& name, std::unordered_set<fx::PathStr>* taken = nullptr,
                        bool is_folder = false);
 
 // free_name() and hold_name() in one step, off the frame thread: the free
 // path in `dir`, held already (two asks at once never get the same one). Let
 // go right before submit(), as hold_name()'s.
-std::wstring take_free_path(const std::wstring& dir, const std::wstring& name, bool is_folder);
+fx::PathStr take_free_path(const fx::PathStr& dir, const fx::PathStr& name, bool is_folder);
 
 // A path free_name() does not hand out while it is held: a job's output
 // chosen before the job is submitted (its zip read first), so a second ask
 // meanwhile does not pick the same one. Let go right before submit(), which
 // holds it itself for as long as the job runs.
-void hold_name(const std::wstring& path, bool on);
+void hold_name(const fx::PathStr& path, bool on);
 
 } // namespace jobs
 } // namespace fx

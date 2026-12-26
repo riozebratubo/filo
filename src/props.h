@@ -10,6 +10,8 @@
 // items differ on shows partly checked, and stays as each has it unless set.
 #pragma once
 
+#include "src/os.h"
+
 #include <string>
 #include <vector>
 
@@ -17,7 +19,7 @@ namespace fx {
 namespace props {
 
 // Reads the items (full paths) into the Props global and opens the window.
-void open(int pane, const std::vector<std::wstring>& paths);
+void open(int pane, const std::vector<fx::PathStr>& paths);
 
 // "2026-11-16 14:02:05" for now; whether a text is such a date.
 std::string now_text();

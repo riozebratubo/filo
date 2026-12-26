@@ -9,6 +9,8 @@
 // another program reading a stream waits on that thread, never on a window's.
 #pragma once
 
+#include "src/os.h"
+
 #include <functional>
 #include <string>
 #include <vector>
@@ -23,17 +25,17 @@ unsigned format();
 
 // A data object for `paths` (device items), as a reference the calling
 // thread may use (and must Release). Null when it could not be made.
-IDataObject* make(const std::vector<std::wstring>& paths, bool cut);
+IDataObject* make(const std::vector<fx::PathStr>& paths, bool cut);
 
 // `paths` on the clipboard, copied or cut. False when the clipboard could not
 // be had (another program holding it): it keeps what it had.
-bool to_clipboard(const std::vector<std::wstring>& paths, bool cut);
+bool to_clipboard(const std::vector<fx::PathStr>& paths, bool cut);
 
 // The device paths a data object carries (Filo's own format); false for none.
-bool paths_of(IDataObject* d, std::vector<std::wstring>& out, bool* cut = nullptr);
+bool paths_of(IDataObject* d, std::vector<fx::PathStr>& out, bool* cut = nullptr);
 
 // The same from the clipboard.
-bool from_clipboard(std::vector<std::wstring>& out, bool& cut);
+bool from_clipboard(std::vector<fx::PathStr>& out, bool& cut);
 bool on_clipboard();
 
 // Filo ends: its object off the clipboard (another program could not read
@@ -46,16 +48,16 @@ void shutdown();
 // `render` does that copy (a job, with its progress and cancel) and says
 // into which folder; called on a thread of its own (any), it waits for the
 // copy -- the objects' thread meanwhile goes on serving Filo's windows.
-using Render = std::function<bool(const std::vector<std::wstring>& paths, std::wstring& folder)>;
+using Render = std::function<bool(const std::vector<fx::PathStr>& paths, fx::PathStr& folder)>;
 void set_renderer(Render render);
 
 // That copy, whole, of what the clipboard holds now: its items (a paste in
 // Filo copies those, not the device's again). False when there is none.
-bool copied_files(std::vector<std::wstring>& out);
+bool copied_files(std::vector<fx::PathStr>& out);
 
 // The folder of that copy, "" when the clipboard holds no copied item of
 // Filo's -- the copies of items no longer there may go.
-std::wstring clipboard_folder();
+fx::PathStr clipboard_folder();
 
 } // namespace devclip
 } // namespace fx

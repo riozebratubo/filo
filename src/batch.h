@@ -11,6 +11,8 @@
 // then the case. One undo step.
 #pragma once
 
+#include "src/os.h"
+
 #include "globals.dil.h"
 
 #include "dil/runtime/dil_model.h"
@@ -26,7 +28,7 @@ namespace batch {
 // the batch window (Batch.openSerial).
 // `modified` (FILETIME ticks) and `folders`: each item's, as the list that
 // selected them has it; left out, the disk is asked about each.
-void open(int pane, const std::vector<std::wstring>& paths, const std::vector<int64_t>& modified = {},
+void open(int pane, const std::vector<fx::PathStr>& paths, const std::vector<int64_t>& modified = {},
           const std::vector<bool>& folders = {});
 
 dil::Model<ui::BatchRow>* rows();

@@ -70,6 +70,8 @@
 // Everything here blocks: call it on a job's thread.
 #pragma once
 
+#include "src/os.h"
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -97,9 +99,9 @@ struct Control
     const std::atomic<bool>* cut_off = nullptr;
     // Bytes copied so far of the whole, and the item at (empty: the same).
     // From any copy thread, at most every 50 ms.
-    std::function<void(uint64_t done, uint64_t total, const std::wstring& item)> bytes;
+    std::function<void(uint64_t done, uint64_t total, const fx::PathStr& item)> bytes;
     // A count instead of bytes (the delete, the full check): `what` it is at.
-    std::function<void(uint64_t done, uint64_t total, const std::wstring& what)> count;
+    std::function<void(uint64_t done, uint64_t total, const fx::PathStr& what)> count;
     // While what is to be done is listed (before any copy or delete): the
     // items found so far. From the job's thread, every 500 or so.
     std::function<void(size_t found)> looking;
@@ -116,7 +118,7 @@ struct Control
 // onto one of the same name item by item: those are units of their own).
 struct Unit
 {
-    std::wstring src, dst;
+    fx::PathStr  src, dst;
     bool         replace = false;
 };
 
@@ -124,7 +126,7 @@ struct Unit
 struct Left
 {
     size_t       unit = 0;
-    std::wstring src, dst;
+    fx::PathStr  src, dst;
     bool         whole  = false;   // the unit itself (a link inside, or the unit is this file)
     bool         exists = false;   // a file found at dst meanwhile: not to be replaced unasked
 };
@@ -147,10 +149,10 @@ class Transfer
 {
 public:
     // `title`: the job's, kept in the journal for its row at the next start.
-    Transfer(std::vector<Unit> units, bool move, Verify verify, const std::wstring& title, Control c);
+    Transfer(std::vector<Unit> units, bool move, Verify verify, const fx::PathStr& title, Control c);
     // A cut-off one carried on: its plan and answers from the journal.
     // Null when the journal cannot be read (it is removed then).
-    static std::unique_ptr<Transfer> resume(const std::wstring& journal, Control c);
+    static std::unique_ptr<Transfer> resume(const fx::PathStr& journal, Control c);
     ~Transfer();
 
     const std::vector<Unit>& units() const;
@@ -165,7 +167,7 @@ public:
     // `bad`: originals whose copy did not check out (kept). `kept`: a move's
     // originals whose copy checked out but that could not be deleted (in use,
     // no access): for Windows' engine to try, then sweep_originals().
-    void finish(std::vector<std::wstring>& bad, std::vector<std::wstring>& kept);
+    void finish(std::vector<fx::PathStr>& bad, std::vector<fx::PathStr>& kept);
     // A move's original folders taken away again where empty now.
     void sweep_originals();
     // Per unit, once finished: it went, for its undo pair. A copy: it is at its
@@ -183,22 +185,22 @@ private:
 // A job cut off when a Filo was killed or crashed.
 struct Interrupted
 {
-    std::wstring      journal;   // claimed by this process (renamed to its number)
-    std::wstring      title;
+    fx::PathStr       journal;   // claimed by this process (renamed to its number)
+    fx::PathStr       title;
     bool              move = false;
     size_t            files = 0, done = 0;   // planned / recorded finished
     std::vector<Unit> units;
 };
 
 // Where journals live (once, at start). Without it nothing is journaled.
-void set_journal_dir(const std::wstring& dir);
+void set_journal_dir(const fx::PathStr& dir);
 // The cut-off jobs of Filos no longer running (`alive(pid)` says). Each is
 // claimed for this process, so two Filos starting together do not both offer
 // it. Journals that never got past planning are removed.
 std::vector<Interrupted> interrupted(const std::function<bool(unsigned long)>& alive);
 // A cut-off job given up: what it copied whole stays; its part files and the
 // half-written copy of each file it was at go, and so does its journal.
-void forget(const std::wstring& journal);
+void forget(const fx::PathStr& journal);
 
 // Every copy of Filo's engine together, bytes per second; 0 none.
 void set_speed_limit(uint64_t bytes_per_second);
@@ -206,24 +208,24 @@ void set_speed_limit(uint64_t bytes_per_second);
 // Deletes `paths` for good. What is still there afterwards -- and what was not
 // for this engine (no longer there, in the Recycle Bin's folder) -- is in
 // `left`, for Windows' engine. Stops at a cancel (the rest stays).
-void delete_permanent(const std::vector<std::wstring>& paths, const Control& c, std::vector<std::wstring>& left);
+void delete_permanent(const std::vector<fx::PathStr>& paths, const Control& c, std::vector<fx::PathStr>& left);
 
 // A file, an empty folder, or a link (the link itself) deleted through a
 // handle of its own: read-only ignored (Windows 10 1809+) or taken off the
 // item's own handle and put back when it stays -- never by path, which went to
 // a link's target. False with GetLastError() saying why (ERROR_DIR_NOT_EMPTY
 // for a folder with something in it).
-bool remove_item(const std::wstring& path);
+bool remove_item(const fx::PathStr& path);
 
 // An item's own attributes set to `attrs` (FILE_ATTRIBUTE_*: those
 // SetFileAttributesW takes, the cloud pin's two among them; none left is
 // "normal"), through a handle opened on the item itself -- a link is the
 // link, never its target. False with GetLastError() saying why.
-bool set_item_attrs(const std::wstring& path, unsigned long attrs);
+bool set_item_attrs(const fx::PathStr& path, unsigned long attrs);
 
 // A plain disk or share path (C:\..., \\server\share\...), not a place only
 // the shell shows, a phone, or an item in the Recycle Bin's folder.
-bool plain_path(const std::wstring& path);
+bool plain_path(const fx::PathStr& path);
 
 } // namespace fastops
 } // namespace fx

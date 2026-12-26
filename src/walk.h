@@ -18,9 +18,9 @@ namespace fx {
 struct Found
 {
     std::vector<Entry>        entries;   // names in `names`, as a Listing's
-    std::vector<wchar_t>      names;
+    std::vector<fx::Char>     names;
     std::vector<uint32_t>     dir_of;    // for each entry, which of `dirs` it is in
-    std::vector<std::wstring> dirs;      // folders under the root, relative to it: "", "src", "src\ui"
+    std::vector<fx::PathStr>  dirs;      // folders under the root, relative to it: "", "src", "src\ui"
     std::vector<uint8_t>      kind;      // for each entry, 2: holds the needle as written, 1: its letters in order
 };
 
@@ -31,7 +31,7 @@ struct Found
 // with any of `skip_attrs` (hidden, system) is as if it were not there.
 // `hide_ext`: extensions are not shown, so a file's name is matched without
 // its own (a pattern still sees the whole name).
-void walk(const std::wstring& root, const std::wstring& needle, bool partial,
+void walk(const fx::PathStr& root, const fx::PathStr& needle, bool partial,
           std::shared_ptr<std::atomic<bool>> cancel, std::function<void(std::shared_ptr<Found>)> on_chunk,
           std::function<void()> on_done, int threads = 4, uint32_t skip_attrs = 0, bool hide_ext = false);
 

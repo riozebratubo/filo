@@ -9,6 +9,8 @@
 // shows its folders' sizes at once.
 #pragma once
 
+#include "src/os.h"
+
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -24,27 +26,27 @@ namespace sizes {
 // Whether sizes are added up for the folders of `dir`: the settings
 // (sizes.calculate, and sizes.ssd / sizes.hdd / sizes.network by the kind of
 // drive it is on). Frame thread; each drive is asked about once.
-bool wanted(const std::wstring& dir);
+bool wanted(const fx::PathStr& dir);
 
 // A size kept from an earlier walk; `age_ms` how long ago it was added up;
 // `partial`: some folder under it could not be read (no access), so it is at
 // least that much.
-bool cached(const std::wstring& path, int64_t& bytes, int64_t& age_ms, bool* partial = nullptr);
+bool cached(const fx::PathStr& path, int64_t& bytes, int64_t& age_ms, bool* partial = nullptr);
 // A folder is no longer as it was added up (something under it changed): its
 // size and those of the folders holding it are let go.
-void forget(const std::wstring& path);
+void forget(const fx::PathStr& path);
 // ...and those kept for everything under it too: an entry came, went or was
 // renamed there (a folder renamed back would find its old inside's sizes).
-void forget_tree(const std::wstring& path);
+void forget_tree(const fx::PathStr& path);
 
 // The kind of drive `dir` is on: 1 SSD (or RAM disk), 2 hard disk (or a CD),
 // 3 network, 0 not known. Frame thread (as wanted()).
-int drive_kind(const std::wstring& dir);
+int drive_kind(const fx::PathStr& dir);
 
 // How many folders to read at once under `dir`: `asked` (the settings), but one
 // on a hard disk -- its head goes back and forth between the folders read at
 // once, and several are slower than one. Frame thread (as wanted()).
-int threads_for(const std::wstring& dir, int asked);
+int threads_for(const fx::PathStr& dir, int asked);
 
 // Drives came or went: the kind of each (SSD, hard disk, network) is asked again.
 // Frame thread.
@@ -71,7 +73,7 @@ public:
 // kept at that time or later is not walked again, its kept size is taken --
 // for a folder watched since then, under which every change let go of what was
 // kept (forget / forget_tree). max(): everything is walked.
-std::shared_ptr<Walk> walk(std::vector<std::wstring> roots, std::vector<uint32_t> rank,
+std::shared_ptr<Walk> walk(std::vector<fx::PathStr> roots, std::vector<uint32_t> rank,
                            std::shared_ptr<std::atomic<bool>> cancel, int threads,
                            std::function<void(size_t index, int64_t bytes, bool partial)> done,
                            std::function<void()> all_done,

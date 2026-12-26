@@ -19,6 +19,8 @@
 // from then on.
 #pragma once
 
+#include "src/os.h"
+
 #include <string>
 #include <vector>
 
@@ -33,7 +35,7 @@ void install();
 // `missing` then says how many of them the shell no longer finds (none is
 // dragged without them).
 // `has_folder`: one of them is a folder (the tree's Pinned heading takes those).
-bool start_drag(const std::vector<std::wstring>& paths, const std::wstring& folder, size_t* missing = nullptr,
+bool start_drag(const std::vector<fx::PathStr>& paths, const fx::PathStr& folder, size_t* missing = nullptr,
                 bool has_folder = false);
 
 } // namespace dnd

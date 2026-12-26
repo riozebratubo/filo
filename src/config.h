@@ -6,6 +6,8 @@
 // and saved; the file edited by hand while Filo runs is read again.
 #pragma once
 
+#include "src/os.h"
+
 #include "globals.dil.h"
 
 #include "dil/runtime/dil_model.h"
@@ -46,7 +48,7 @@ void flush();
 void on_change(std::function<void(const std::string& key)> fn);
 
 // Where settings.json and session.json are (worked out on first use).
-std::wstring folder();
+fx::PathStr folder();
 
 // The settings window's list: the settings of the category picked, or with
 // something typed in its search box, every one whose text holds it.

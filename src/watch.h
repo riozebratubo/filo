@@ -21,16 +21,16 @@ struct Batch
     // The names in the folder itself that changed, as they are now: in
     // `present` (a Listing: its entries, with their real names), or in `gone`.
     Listing                   present;
-    std::vector<std::wstring> gone;
+    std::vector<fx::PathStr>  gone;
     // With a subtree watch: the folders of the folder under which something
     // changed (their names; each once).
-    std::vector<std::wstring> deep;
+    std::vector<fx::PathStr> deep;
     // With a subtree watch: where under the folder's folders something changed,
     // as a relative path of three folders at most ("a\b\c" for a change in
     // "a\b\c\d\e.txt"): the folder sizes kept that deep (src/sizes.h) are no
     // longer right. `close_moved`: an entry came, went or was renamed there
     // (what was kept under its name is not right either).
-    std::vector<std::wstring> close;
+    std::vector<fx::PathStr>  close;
     std::vector<uint8_t>      close_moved;
     // With `paths` asked for (a subfolder search is shown): everything under
     // the folder's folders that changed, by its path relative to the folder
@@ -40,9 +40,9 @@ struct Batch
     // one was never reported). `deep_overflow`: too many to say; the search
     // has to be run again.
     Listing                   deep_present;
-    std::vector<std::wstring> deep_dirs;
-    std::vector<std::wstring> deep_gone;
-    std::vector<std::wstring> deep_added;   // relative paths of folders that came
+    std::vector<fx::PathStr>  deep_dirs;
+    std::vector<fx::PathStr> deep_gone;
+    std::vector<fx::PathStr> deep_added;    // relative paths of folders that came
     // The hidden and system attributes of the folders above each entry of
     // `deep_present` (under the watched folder), and of each `deep_added`
     // folder with its own: the subfolder search's walk does not go into a
@@ -52,7 +52,7 @@ struct Batch
     std::vector<uint32_t>     deep_added_under;
     // The folder's own names that came (made, moved or renamed in), as
     // reported: a folder among them has its inside searched too.
-    std::vector<std::wstring> added;
+    std::vector<fx::PathStr>  added;
     bool                      deep_overflow = false;
     // Changes were lost (the system's buffer ran over): the folder has to be
     // read again and compared.
@@ -72,7 +72,7 @@ struct Batch
     // ...because the folder itself was renamed or moved (within its volume):
     // where it is now, spelt as the watch was given it ("Z:\new", not the
     // share's UNC path). "" when not known.
-    std::wstring moved_to;
+    fx::PathStr moved_to;
 };
 
 using Sink = std::function<void(std::shared_ptr<Batch>)>;   // called on the watch's thread
@@ -111,7 +111,7 @@ using Handle = std::shared_ptr<Watch>;
 // Such a watch ends (Batch.failed, moved_to) when its folder is renamed, moved
 // or removed, as one with a handle does; when its drive is asked to go
 // (hold_drive) it ends too, and is started again by its window.
-Handle start(const std::wstring& dir, bool subtree, Sink sink, bool paths = false, bool folders_only = false, int mode = 0);
+Handle start(const fx::PathStr& dir, bool subtree, Sink sink, bool paths = false, bool folders_only = false, int mode = 0);
 
 // Stops it; the sink is not called after this returns... except a call
 // already running. Harmless on null.
@@ -149,15 +149,15 @@ public:
     // A hold was taken (and not yet released): moved() means something.
     bool active() const { return s_ != nullptr; }
     // `from` is at `to` now: what was under it is under `to`.
-    void moved(const std::wstring& from, const std::wstring& to);
+    void moved(const fx::PathStr& from, const fx::PathStr& to);
     void release();
 
 private:
-    friend Hold hold_off(const std::vector<std::wstring>& paths);
-    friend Hold hold_drive(wchar_t drive);
+    friend Hold hold_off(const std::vector<fx::PathStr>& paths);
+    friend Hold hold_drive(fx::Char drive);
     std::shared_ptr<HoldState> s_;
 };
-Hold hold_off(const std::vector<std::wstring>& paths);
+Hold hold_off(const std::vector<fx::PathStr>& paths);
 
 // A whole drive ('E') is asked to go -- Eject, "Safely remove", a volume about
 // to be locked (chkdsk, format): every watch on it lets go, its root's too
@@ -170,7 +170,7 @@ Hold hold_off(const std::vector<std::wstring>& paths);
 // on the frame thread -- the system waits for the answer.
 // (By the letter a watch was started with: a folder reached through a link
 // from another drive is not seen to be on this one.)
-Hold hold_drive(wchar_t drive);
+Hold hold_drive(fx::Char drive);
 
 // A folder read for a while on a worker (a folder-size walk's visit_dir):
 // while it lasts, a hold_off() on a folder above it waits for it. Not ok()
@@ -179,14 +179,14 @@ Hold hold_drive(wchar_t drive);
 class Reading
 {
 public:
-    explicit Reading(const std::wstring& dir);
+    explicit Reading(const fx::PathStr& dir);
     ~Reading();
     Reading(const Reading&)            = delete;
     Reading& operator=(const Reading&) = delete;
     bool ok() const { return ok_; }
 
 private:
-    std::wstring dir_;   // trimmed
+    fx::PathStr  dir_;   // trimmed
     bool         ok_ = false;
 };
 

@@ -6,6 +6,8 @@
 // threads that hand their result back with dil::post().
 #pragma once
 
+#include "src/os.h"
+
 #include "globals.dil.h"
 #include "src/session.h"
 
@@ -49,7 +51,7 @@ std::vector<std::string> session_windows();
 // An open window, as a saved session keeps it.
 struct OpenPlace
 {
-    std::wstring path;
+    fx::PathStr path;
     session::Geo geo;
     int          slot      = 0;
     bool         minimized = false;
@@ -63,9 +65,9 @@ int front_slot(bool closing = false);
 // A window asked for showing `path` at the place `g` (a saved session's), not
 // where the settings would put it: minimised, or (`front`) made the active
 // window once the windows asked with it are up.
-void request_placed(const std::wstring& path, const session::Geo& g, bool minimized = false, bool front = false);
+void request_placed(const fx::PathStr& path, const session::Geo& g, bool minimized = false, bool front = false);
 // The same, not asked yet: the path new_pane() takes for it (the start's windows).
-std::string placed_request(const std::wstring& path, const session::Geo& g, bool minimized = false, bool front = false);
+std::string placed_request(const fx::PathStr& path, const session::Geo& g, bool minimized = false, bool front = false);
 // Its window opens minimised (a session's window that was).
 bool place_minimized(int pane);
 // The open windows' panes; one of them asked to close (Fx.closeRequested).
@@ -83,7 +85,7 @@ void destroy_pane(int pane);   // its window is gone: now its rows and tree go t
 dil::Model<ui::FileRow>*  rows(int pane);
 const ui::PaneState&      state(int pane);
 // The folder a window shows, as a path on disk; "" for a place the shell shows.
-std::wstring              folder_path(int pane);
+fx::PathStr               folder_path(int pane);
 // The attributes of what the list leaves out (hidden, system), as the settings have them now.
 uint32_t                  hide_attributes();
 dil::Model<ui::DriveRow>* drives();
@@ -214,7 +216,7 @@ void pick_block(int pane, int line0, int line1, int col0, int col1, int cols);
 void hold_remove(int pane, const std::vector<int>& rows);
 void remove_held(int pane, bool permanent);
 // Whether `path` was cut to the clipboard by Filo and is still there (drawn dimmed).
-bool is_cut(const std::wstring& path);
+bool is_cut(const fx::PathStr& path);
 std::string name_of_row(int pane, int row);
 // The name as the list shows it: without its extension when they are hidden
 // (what a rename is typed over; rename() puts the extension back).
@@ -255,7 +257,7 @@ void drag_at(int pane, float x, float y);
 void drag_on(int pane, int zone, int row);
 void drag_left(int pane);
 // The folder (or item that takes drops) a drop would go to now; "" for none.
-std::wstring drop_path(int pane);
+fx::PathStr drop_path(int pane);
 // Rows of the list dragged out of the window (the button that drags is held).
 bool start_drag(int pane, const std::vector<int>& rows);
 
@@ -299,20 +301,20 @@ void after_change();
 // one): a window showing it, or a folder under it, goes with it; Back and
 // Forward too. (Renamed or moved by another program: the window's watch sees
 // where its folder went, a moment later.)
-void item_renamed(const std::wstring& from, const std::wstring& to);
+void item_renamed(const fx::PathStr& from, const fx::PathStr& to);
 // The same for several (a batch rename, an undo of one), in the order given
 // (the deepest first): what is kept by path follows once for all of them.
-void items_renamed(const std::vector<std::pair<std::wstring, std::wstring>>& pairs);
+void items_renamed(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs);
 // Folders renamed or moved (each from -> to): the pins, Recent, the last
 // folders, each folder's view, columns and sort, and the windows' kept scroll
 // spots that are those folders or under them follow them. (item_renamed does
 // it; a Move job's end, and a window's folder moved by another program, too.)
-void paths_moved(const std::vector<std::pair<std::wstring, std::wstring>>& pairs);
+void paths_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs);
 // The cursor goes to `path` in the pane's window once its list has it (its name typed when `rename`).
-void focus_made(int pane, const std::wstring& path, bool rename);
+void focus_made(int pane, const fx::PathStr& path, bool rename);
 // Several items a job made (pasted, dropped, extracted): those in the pane's
 // folder are selected once its list has them, the first put in view.
-void select_made(int pane, const std::vector<std::wstring>& paths);
+void select_made(int pane, const std::vector<fx::PathStr>& paths);
 
 // Undo / redo (src/journal.h), asked from the pane's window.
 void undo(int pane);
@@ -385,16 +387,16 @@ int  pin_of_row(int pane, int row);
 // How many pinned folders there are (the tree menu's Move down: not on the last).
 int  pin_count();
 bool drop_pins(int pane);
-void pin_folders(const std::vector<std::wstring>& paths);
+void pin_folders(const std::vector<fx::PathStr>& paths);
 
 // Files dropped on a pane's window (src/dnd.cpp): copied or moved into the
 // folder `dest` as Filo's own job. False when it is not a folder Filo does
 // this for (the shell's drop target takes it then).
-bool drop_files(int pane, const std::vector<std::wstring>& paths, const std::wstring& dest, bool move);
+bool drop_files(int pane, const std::vector<fx::PathStr>& paths, const fx::PathStr& dest, bool move);
 
 // Whether `path` is `folder` itself or somewhere inside it (case aside; a
 // last backslash aside) -- a folder cannot be copied or moved there.
-bool path_within(const std::wstring& path, const std::wstring& folder);
+bool path_within(const fx::PathStr& path, const fx::PathStr& folder);
 
 } // namespace bridge
 } // namespace fx

@@ -16,6 +16,8 @@
 // Hex in lower case, as md5sum and sha256sum print it.
 #pragma once
 
+#include "src/os.h"
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -42,13 +44,13 @@ inline int algo_of(int field) { return field >= 7 && field <= 10 ? field - 7 : -
 std::string hex(const std::string& digest);
 
 // A digest kept for the file as it was (`size`, `mtime`), in `algo`.
-bool cached(const std::wstring& path, int64_t size, int64_t mtime, int algo, std::string& digest);
+bool cached(const fx::PathStr& path, int64_t size, int64_t mtime, int algo, std::string& digest);
 
 // ---- the column's worker ------------------------------------------------------------
 
 struct Job
 {
-    std::wstring path;
+    fx::PathStr  path;
     int64_t      size;
     int64_t      mtime;
 };
@@ -79,7 +81,7 @@ struct Many
 std::shared_ptr<Many> many(std::vector<Job> jobs, int algo, std::function<void(std::vector<std::string>)> done);
 
 // Set once by the bridge: a job's result, on the frame thread.
-using DoneFn = void (*)(int pane, uint32_t gen, int algo, const std::wstring& path, int64_t size, int64_t mtime,
+using DoneFn = void (*)(int pane, uint32_t gen, int algo, const fx::PathStr& path, int64_t size, int64_t mtime,
                         const std::string& digest);
 void on_done(DoneFn fn);
 // Set once by the bridge: the Hashes window kept new hashes (the columns
@@ -90,7 +92,7 @@ void on_kept(KeptFn fn);
 // ---- the Hashes window (ui/tools.dil HashesWindow, the Hash global) -------------------
 
 // The file the window shows: its texts, nothing worked out yet. Frame thread.
-void open(const std::wstring& path, int64_t size, int64_t mtime, const std::string& size_text,
+void open(const fx::PathStr& path, int64_t size, int64_t mtime, const std::string& size_text,
           const std::string& time_text);
 // All four, in one read, with progress; cancel() (or the window closed) stops it.
 void compute();

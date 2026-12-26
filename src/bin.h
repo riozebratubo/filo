@@ -9,6 +9,8 @@
 // items (the shell's), so the record goes with it.
 #pragma once
 
+#include "src/os.h"
+
 #include <functional>
 #include <string>
 #include <vector>
@@ -19,19 +21,19 @@ namespace bin {
 // Whether `path` is the bin (the shell place) or anything inside a
 // volume's own "$RECYCLE.BIN" folder, right under its root (a deleted folder
 // opened from it). One of that name deeper down is a plain folder.
-bool in_bin(const std::wstring& path);
+bool in_bin(const fx::PathStr& path);
 
 // Whether `path` is the bin itself, the place its entries are listed in.
-bool is_top(const std::wstring& path);
+bool is_top(const fx::PathStr& path);
 
 // For a path inside a deleted folder ("X:\$RECYCLE.BIN\<sid>\$Rxxx\sub\a.txt"):
 // the bin entry it belongs to ("X:\$RECYCLE.BIN\<sid>\$Rxxx"); "" for one
 // that is not inside one (or is the entry itself).
-std::wstring entry_of(const std::wstring& path);
+fx::PathStr entry_of(const fx::PathStr& path);
 
 // Where a bin entry ("...\$Rxxx") was deleted from, whole: "D:\work\src",
 // read from its $I record; "" when the record cannot be read.
-std::wstring original_of(const std::wstring& entry);
+fx::PathStr original_of(const fx::PathStr& entry);
 
 // Each on a thread of its own; `done(ok)` is called on the frame thread.
 // Entries are named as the bin lists them ("...\$Rxxx").
@@ -40,15 +42,15 @@ std::wstring original_of(const std::wstring& entry);
 // not move a folder while one is open. The restore waits (3 s at most) until
 // nothing has it open, then runs once: it is never tried again, since a try
 // that asked about a clash and was answered Skip would only ask again.
-void restore(const std::vector<std::wstring>& entries, std::function<void(bool)> done,
-             const std::wstring& wait_free = std::wstring());
-void purge(const std::vector<std::wstring>& entries, std::function<void(bool)> done);
+void restore(const std::vector<fx::PathStr>& entries, std::function<void(bool)> done,
+             const fx::PathStr& wait_free = fx::PathStr());
+void purge(const std::vector<fx::PathStr>& entries, std::function<void(bool)> done);
 void empty(std::function<void(bool)> done);
 
 // The record ("$Ixxx") of each bin item ("...\$Rxxx") that is no longer in
 // the bin is deleted: an item taken out by the copy engine (an undone delete)
 // leaves it behind. One whose item is still there is left alone.
-void drop_orphans(const std::vector<std::wstring>& entries);
+void drop_orphans(const std::vector<fx::PathStr>& entries);
 
 } // namespace bin
 } // namespace fx

@@ -5,6 +5,8 @@
 // comes into view, on DIL's picture worker.
 #pragma once
 
+#include "src/os.h"
+
 #include <cstdint>
 #include <string>
 
@@ -15,20 +17,20 @@ namespace icons {
 void start();
 
 // The picture's source for a kind of file: by extension (".png"; "" for none), or a folder.
-std::string for_type(const wchar_t* ext, int len, bool folder);
+std::string for_type(const fx::Char* ext, int len, bool folder);
 
 // ...and for one item, by its path (a file's, or a shell item's parsing name).
-std::string for_item(const std::wstring& path);
+std::string for_item(const fx::PathStr& path);
 
 // The picture for the Icons view: the item's thumbnail as Windows makes it (a
 // picture, a video frame, a document's first page), or with `thumbnail` false,
 // or where it has none, its icon -- at whatever size the Image asks for.
 // `stamp`: something that changes when the file does (its date and size), so a
 // picture written over shows its new thumbnail, not the one kept for its path.
-std::string for_thumb(const std::wstring& path, bool thumbnail, uint64_t stamp);
+std::string for_thumb(const fx::PathStr& path, bool thumbnail, uint64_t stamp);
 
 // Whether files of this extension each have an icon of their own (.exe, .lnk, .ico...).
-bool own_icon(const wchar_t* ext, int len);
+bool own_icon(const fx::Char* ext, int len);
 
 // Whether a folder (FILE_ATTRIBUTE_* `attrs`) may have a look of its own: one
 // with a desktop.ini is read-only or system (Downloads, Music, one given an icon).
