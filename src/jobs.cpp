@@ -111,7 +111,7 @@ void reserve(const fx::PathStr& path, bool on)
 const fx::Char kStagePrefix[] = FX_T(".filo-extract-");
 bool stage_name(const fx::PathStr& name)
 {
-    return name.compare(0, wcslen(kStagePrefix), kStagePrefix) == 0;
+    return name.compare(0, fx::tlen(kStagePrefix), kStagePrefix) == 0;
 }
 
 // Each with the process that made it: a Filo of another --instance, still
@@ -143,7 +143,7 @@ std::vector<Pending> g_pending_dirs;
 
 bool process_alive(uint32_t pid) { return filo_alive(pid); }
 
-fx::PathStr pending_file() { return cfg::folder() + FX_T("\\pending.json"); }
+fx::PathStr pending_file() { return cfg::folder() + FX_SEP FX_T("pending.json"); }
 
 // The same in the long form, for the calls that open it (a portable Filo's
 // settings folder can be past MAX_PATH). save_file() takes the plain one.
@@ -152,7 +152,7 @@ fx::PathStr pending_file_long() { return long_path(pending_file()); }
 // An entry as one, whatever Filo wrote it.
 fx::PathStr pending_key(const Pending& p)
 {
-    return upper(p.dir) + FX_T("|") + std::to_wstring(p.pid) + (p.parts ? (p.deep ? FX_T("|pd") : FX_T("|p")) : FX_T("|s"));
+    return upper(p.dir) + FX_T("|") + fx::to_text(p.pid) + (p.parts ? (p.deep ? FX_T("|pd") : FX_T("|p")) : FX_T("|s"));
 }
 
 // Other processes' entries this Filo let go of (cleaned after a Filo that was
@@ -276,7 +276,7 @@ void pending_parts(const std::vector<PartRoot>& dirs, bool on)
 bool part_file_name(const fx::PathStr& name)
 {
     static const fx::Char kTail[] = FX_T(".filo-part");
-    const size_t         tail    = wcslen(kTail);
+    const size_t         tail    = fx::tlen(kTail);
     return (name.size() > tail + 1 && name[0] == FX_T('~') && name.compare(name.size() - tail, tail, kTail) == 0) ||
            name.compare(0, 11, FX_T("~filo-part-")) == 0;
 }
@@ -292,7 +292,7 @@ std::unordered_set<fx::PathStr>  g_live_parts;
 fx::PathStr live_key(const fx::PathStr& path)
 {
     fx::PathStr k = path;
-    os::upper(k);
+    os::name_key(k);
     return k;
 }
 
@@ -393,7 +393,7 @@ namespace impl {
 
 fx::PathStr upper(fx::PathStr s)
 {
-    os::upper(s);
+    os::name_key(s);
     return s;
 }
 
@@ -405,20 +405,22 @@ bool same(const fx::PathStr& a, const fx::PathStr& b) { return os::same_text(a, 
 fx::PathStr leaf_of(const fx::PathStr& p)
 {
     fx::PathStr s = p;
-    while (s.size() > 3 && s.back() == FX_T('\\'))
+    while (s.size() > fx::kRootLen && s.back() == fx::kSep)
         s.pop_back();
-    const size_t cut = s.find_last_of(FX_T('\\'));
+    const size_t cut = s.find_last_of(fx::kSep);
     return cut == fx::PathStr::npos ? s : s.substr(cut + 1);
 }
 
 fx::PathStr parent_of(const fx::PathStr& p)
 {
     fx::PathStr s = p;
-    while (s.size() > 3 && s.back() == FX_T('\\'))
+    while (s.size() > fx::kRootLen && s.back() == fx::kSep)
         s.pop_back();
-    const size_t cut = s.find_last_of(FX_T('\\'));
+    const size_t cut = s.find_last_of(fx::kSep);
     if (cut == fx::PathStr::npos)
         return fx::PathStr();
+    if (cut == 0 && !fx::kDrivePaths)
+        return s.substr(0, 1);   // "/a" -> "/"
     return cut == 2 && s[1] == FX_T(':') ? s.substr(0, 3) : s.substr(0, cut);
 }
 
@@ -427,9 +429,9 @@ namespace impl {
 
 fx::PathStr join(const fx::PathStr& dir, const fx::PathStr& name)
 {
-    if (dir.empty() || dir.back() == FX_T('\\'))
+    if (dir.empty() || dir.back() == fx::kSep)
         return dir + name;
-    return dir + FX_T('\\') + name;
+    return dir + fx::kSep + name;
 }
 
 } // namespace impl
@@ -478,7 +480,7 @@ namespace impl {
 // "1 item was no longer there", "3 items were no longer there".
 fx::PathStr gone_text(size_t n)
 {
-    return n == 1 ? fx::PathStr(FX_T("1 item was no longer there")) : std::to_wstring(n) + FX_T(" items were no longer there");
+    return n == 1 ? fx::PathStr(FX_T("1 item was no longer there")) : fx::to_text(n) + FX_T(" items were no longer there");
 }
 
 } // namespace impl
@@ -487,7 +489,7 @@ namespace {
 // "1 folder could not be read", "3 folders could not be read" (Job.unread).
 fx::PathStr unread_text(size_t n)
 {
-    return n == 1 ? fx::PathStr(FX_T("1 folder could not be read")) : std::to_wstring(n) + FX_T(" folders could not be read");
+    return n == 1 ? fx::PathStr(FX_T("1 folder could not be read")) : fx::to_text(n) + FX_T(" folders could not be read");
 }
 
 // A device's folder by its shown name (a storage's root is not "00010001").
@@ -697,7 +699,7 @@ private:
     static fx::PathStr key(const fx::PathStr& dir)
     {
         fx::PathStr k = upper(dir);
-        while (k.size() > 3 && k.back() == FX_T('\\'))
+        while (k.size() > fx::kRootLen && k.back() == fx::kSep)
             k.pop_back();
         return k;
     }
@@ -725,7 +727,7 @@ fx::PathStr pick_free(const fx::PathStr& dir, const fx::PathStr& name, std::unor
     const fx::PathStr stem = dot == fx::PathStr::npos || dot == 0 ? name : name.substr(0, dot);
     const fx::PathStr ext  = dot == fx::PathStr::npos || dot == 0 ? fx::PathStr() : name.substr(dot);
     for (int n = 1; n < 100000; ++n) {
-        const fx::PathStr cand = n == 1 ? name : stem + FX_T(" (") + std::to_wstring(n) + FX_T(")") + ext;
+        const fx::PathStr cand = n == 1 ? name : stem + FX_T(" (") + fx::to_text(n) + FX_T(")") + ext;
         const fx::PathStr path = join(dir, cand);
         if (taken && taken->count(upper(path)))
             continue;   // handed out earlier in this job
@@ -820,7 +822,7 @@ fastops::Control fast_control(Job& j)
     };
     // Listing first (the card says "Looking at what is there"): how far it got.
     c.looking = [&j](size_t found) {
-        set_item(j, found == 1 ? fx::PathStr(FX_T("1 item found")) : std::to_wstring(found) + FX_T(" items found"));
+        set_item(j, found == 1 ? fx::PathStr(FX_T("1 item found")) : fx::to_text(found) + FX_T(" items found"));
     };
     return c;
 }
@@ -917,10 +919,10 @@ bool run_fast(Job& j, Kind kind, fastops::Transfer& t, uint32_t flags, std::vect
     if (o.fatal)
         say(error_text((long)o.fatal) + FX_T(": stopped there, the rest was not done"));
     if (o.theirs)
-        say((o.theirs == 1 ? fx::PathStr(FX_T("1 file")) : std::to_wstring(o.theirs) + FX_T(" files")) +
+        say((o.theirs == 1 ? fx::PathStr(FX_T("1 file")) : fx::to_text(o.theirs) + FX_T(" files")) +
             FX_T(" put where the copies go after the copy was cut off ") + (o.theirs == 1 ? FX_T("was") : FX_T("were")) + FX_T(" kept, and not copied over"));
     if (stayed)
-        say((stayed == 1 ? fx::PathStr(FX_T("1 original")) : std::to_wstring(stayed) + FX_T(" originals")) +
+        say((stayed == 1 ? fx::PathStr(FX_T("1 original")) : fx::to_text(stayed) + FX_T(" originals")) +
             FX_T(" could not be deleted (in use or no access): ") + (stayed == 1 ? FX_T("its copy is made") : FX_T("their copies are made")));
     if (!bad.empty()) {
         fx::PathStr names;
@@ -928,7 +930,7 @@ bool run_fast(Job& j, Kind kind, fastops::Transfer& t, uint32_t flags, std::vect
             names += (i ? FX_T(", ") : FX_T("")) + leaf_of(bad[i]);
         if (bad.size() > 3)
             names += FX_T("...");
-        fx::PathStr said = (bad.size() == 1 ? fx::PathStr(FX_T("1 copy does")) : std::to_wstring(bad.size()) + FX_T(" copies do")) +
+        fx::PathStr said = (bad.size() == 1 ? fx::PathStr(FX_T("1 copy does")) : fx::to_text(bad.size()) + FX_T(" copies do")) +
                             FX_T(" not match the original (") + names + FX_T(")");
         if (kind == Kind::Move)
             said += bad.size() == 1 ? FX_T("; the original was kept") : FX_T("; their originals were kept");
@@ -1473,7 +1475,7 @@ fx::PathStr free_name_any(const fx::PathStr& dir, const fx::PathStr& name, std::
     const fx::PathStr stem = dot == fx::PathStr::npos || dot == 0 ? name : name.substr(0, dot);
     const fx::PathStr ext  = dot == fx::PathStr::npos || dot == 0 ? fx::PathStr() : name.substr(dot);
     for (int n = 1; n < 100000; ++n) {
-        const fx::PathStr  cand = n == 1 ? name : stem + FX_T(" (") + std::to_wstring(n) + FX_T(")") + ext;
+        const fx::PathStr  cand = n == 1 ? name : stem + FX_T(" (") + fx::to_text(n) + FX_T(")") + ext;
         Seen               s;
         if (dirs.find(dir, cand, s) || reserved(join(dir, cand)))
             continue;
@@ -1679,10 +1681,10 @@ std::vector<PartRoot> part_roots(const std::vector<Leaf>& leaves)
     const fx::Char kLowest = 1;
     auto key_of = [kLowest](const fx::PathStr& dir) {
         fx::PathStr k = upper(dir);
-        while (!k.empty() && k.back() == FX_T('\\'))
+        while (!k.empty() && k.back() == fx::kSep)
             k.pop_back();
         for (fx::Char& c : k)
-            if (c == FX_T('\\'))
+            if (c == fx::kSep)
                 c = kLowest;
         return k;
     };
@@ -1775,7 +1777,7 @@ fx::PathStr part_name(const fx::PathStr& name)
         return FX_T("~") + name + FX_T(".filo-part");
     static std::atomic<unsigned> s_n{ 0 };
     fx::Char buf[48];
-    swprintf(buf, 48, FX_T("~filo-part-%lx-%x"), (unsigned long)os::pid(), ++s_n);
+    FX_SPRINTF(buf, 48, FX_T("~filo-part-%lx-%x"), (unsigned long)os::pid(), ++s_n);
     return buf;
 }
 
@@ -2148,13 +2150,13 @@ bool transfer_any(const std::shared_ptr<Job>& jp, Kind kind, std::vector<Leaf> l
              (left.first_unread.empty() ? fx::PathStr() : FX_T(" (the first: ") + left.first_unread + FX_T(")")));
     if (left.stuck)
         also(left.stuck == 1 ? fx::PathStr(FX_T("1 item was copied but could not be taken away from where it was"))
-                             : std::to_wstring(left.stuck) + FX_T(" items were copied but could not be taken away from where they were"));
+                             : fx::to_text(left.stuck) + FX_T(" items were copied but could not be taken away from where they were"));
     if (left.kept)
         also(left.kept == 1 ? fx::PathStr(FX_T("1 folder was kept where it was: something came into it while it was moved"))
-                            : std::to_wstring(left.kept) + FX_T(" folders were kept where they were: something came into them while they were moved"));
+                            : fx::to_text(left.kept) + FX_T(" folders were kept where they were: something came into them while they were moved"));
     if (left.links)
         also(left.links == 1 ? fx::PathStr(FX_T("1 linked folder (junction or symbolic link) was left out"))
-                             : std::to_wstring(left.links) + FX_T(" linked folders (junctions or symbolic links) were left out"));
+                             : fx::to_text(left.links) + FX_T(" linked folders (junctions or symbolic links) were left out"));
     if (ok && !said.empty()) {
         ok      = false;
         j.error = said + FX_T("; the rest was done");
@@ -2264,6 +2266,9 @@ journal::Meta read_meta(const fx::PathStr& path)
     m.modified = (uint64_t)a.mtime;
     m.accessed = (uint64_t)a.atime;
     m.attrs    = a.attrs;
+    m.mode     = a.mode;
+    m.uid      = a.uid;
+    m.gid      = a.gid;
     return m;
 }
 
@@ -2364,6 +2369,9 @@ bool run_props(Job& j, std::vector<journal::Pair>& pairs)
             want.created  = own(c.created_from, c.created);
             want.modified = own(c.modified_from, c.modified);
             want.accessed = own(c.accessed_from, c.accessed);
+            want.mode     = (p.before.mode & ~c.mode_off) | c.mode_on;
+            want.uid      = c.set_owner ? c.uid : p.before.uid;
+            want.gid      = c.set_group ? c.gid : p.before.gid;
             ok = apply_meta(paths[i], want, c.set_created, c.set_modified, c.set_accessed, c.attrs_on, c.attrs_off,
                             c.compress, c.encrypt, c.pin, why);
         }
@@ -2379,7 +2387,7 @@ bool run_props(Job& j, std::vector<journal::Pair>& pairs)
     }
     j.work_done = paths.size();
     if (failed > 1)
-        j.error += FX_T(" (and ") + std::to_wstring(failed - 1) + FX_T(" more)");
+        j.error += FX_T(" (and ") + fx::to_text(failed - 1) + FX_T(" more)");
     // Folders whose inside could not be listed ("Also apply to everything inside").
     if (j.unread > 0 && !j.cancelled)
         j.error = j.error.empty() ? unread_text(j.unread) + FX_T(": what is inside was not changed; the rest was done")
@@ -2415,6 +2423,7 @@ void run(std::shared_ptr<Job> jp)
 {
     Job&          j  = *jp;
     const bool    co = sys::thread_begin();
+    sys::thread_job(j);
     const Request& r = j.req;
     std::vector<journal::Pair> pairs;
     bool ok = false;
@@ -2603,12 +2612,12 @@ void run(std::shared_ptr<Job> jp)
                 // (Left out, or -- one that grew while it was read -- in it cut
                 // at its listed size: each line says which.)
                 j.error = (skipped.size() == 1 ? fx::PathStr(FX_T("1 item is not in the archive whole:"))
-                                               : std::to_wstring(skipped.size()) + FX_T(" items are not in the archive whole:"));
+                                               : fx::to_text(skipped.size()) + FX_T(" items are not in the archive whole:"));
                 const size_t most = 500;
                 for (size_t i = 0; i < skipped.size() && i < most; ++i)
                     j.error += FX_T("\r\n") + skipped[i];
                 if (skipped.size() > most)
-                    j.error += FX_T("\r\n(and ") + std::to_wstring(skipped.size() - most) + FX_T(" more)");
+                    j.error += FX_T("\r\n(and ") + fx::to_text(skipped.size() - most) + FX_T(" more)");
             }
         }
         j.step.what = journal::What::Compress;
@@ -2660,8 +2669,8 @@ void run(std::shared_ptr<Job> jp)
             bool         have = false;
             uint32_t        why  = 0;
             for (int n = 0; n < 100 && !have; ++n) {
-                stage = join(r.dest, kStagePrefix + std::to_wstring(os::pid()) + FX_T("-") + std::to_wstring(j.id) +
-                                         (n ? FX_T("-") + std::to_wstring(n) : fx::PathStr()));
+                stage = join(r.dest, kStagePrefix + fx::to_text(os::pid()) + FX_T("-") + fx::to_text(j.id) +
+                                         (n ? FX_T("-") + fx::to_text(n) : fx::PathStr()));
                 if (os::attrs(long_path(stage)) != os::kAttrNone)
                     continue;
                 pending(stage, true);   // listed before it exists: a kill from here on is cleaned up at the next start
@@ -2688,7 +2697,7 @@ void run(std::shared_ptr<Job> jp)
                 // Said by where they would have gone, not by the hidden folder
                 // they were extracted into first.
                 auto where = [&](fx::PathStr& s) {
-                    if (s.size() > stage.size() && s[stage.size()] == FX_T('\\') &&
+                    if (s.size() > stage.size() && s[stage.size()] == fx::kSep &&
                         os::same_text(s.c_str(), (int)stage.size(), stage.c_str(), (int)stage.size()))
                         s = join(r.dest, s.substr(stage.size() + 1));   // ("D:\" keeps one '\')
                 };
@@ -2725,12 +2734,12 @@ void run(std::shared_ptr<Job> jp)
         if (ok && !skipped.empty()) {
             ok      = false;
             j.error = skipped.size() == 1 ? fx::PathStr(FX_T("1 item could not be extracted and was left out:"))
-                                          : std::to_wstring(skipped.size()) + FX_T(" items could not be extracted and were left out:");
+                                          : fx::to_text(skipped.size()) + FX_T(" items could not be extracted and were left out:");
             const size_t most = 500;
             for (size_t i = 0; i < skipped.size() && i < most; ++i)
                 j.error += FX_T("\r\n") + skipped[i];
             if (skipped.size() > most)
-                j.error += FX_T("\r\n(and ") + std::to_wstring(skipped.size() - most) + FX_T(" more)");
+                j.error += FX_T("\r\n(and ") + fx::to_text(skipped.size() - most) + FX_T(" more)");
         }
         for (const fx::PathStr& m : made) {
             journal::Pair p;
@@ -3696,7 +3705,7 @@ void clean_leftovers()
 {
     // Filo's own engine's journals (src/fastops.h), beside settings.json; the
     // cut-off ones read on a worker (a big copy's plan is a big file).
-    fastops::set_journal_dir(cfg::folder() + FX_T("\\jobs"));
+    fastops::set_journal_dir(cfg::folder() + FX_SEP FX_T("jobs"));
     std::thread([] {
         std::vector<fastops::Interrupted> found = fastops::interrupted([](unsigned long pid) { return filo_alive(pid); });
         if (!found.empty())

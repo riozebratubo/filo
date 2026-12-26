@@ -17,9 +17,13 @@ native {
 #include "src/palette.h"
 #include "src/props.h"
 #include "src/sessions.h"
+#ifdef _WIN32
 #include "dil/support/dil_desktop_win32.h"
+#endif
 #include <cmath>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include "src/tree.h"
 }
 
@@ -278,6 +282,17 @@ global Props
     readonly property bool   cloud: false     // a cloud file among them: kept on this device or not
     readonly property int    pinned: 0
     readonly property bool   anyFolder: false
+    // Where Caps.permissions: the mode's bits every item has, those they
+    // differ on, and the owner and group ("" when they differ).
+    readonly property int    modeOn: 0
+    readonly property int    modeMixed: 0
+    readonly property string owner: ""
+    readonly property string group: ""
+    function bitState(on: int, mixed: int, bit: int) -> int reads() native { return fx::props::bit_state(on, mixed, bit); }
+    // Said right before apply(): the bits to switch on and off, the owner and group as written.
+    function access(modeOn: int, modeOff: int, owner: string, group: string) native {
+        fx::props::access(modeOn, modeOff, owner, group);
+    }
 
     function now() -> string native { return fx::props::now_text(); }
     function validDate(text: string) -> bool reads() native { return fx::props::valid_date(text); }
@@ -361,6 +376,18 @@ global Ops
     readonly property bool   askOwn: false
     readonly property int    askNewer: 0     // 1 the one coming is newer, -1 older, 0 the same
     readonly property int    askLeft: 0      // this one and those after it in the job
+
+    // A change on the disk that did not work, asked by the failure window
+    // (where Filo's own engine does it all: Linux and macOS).
+    readonly property bool   failing: false
+    readonly property int    failSerial: 0
+    readonly property string failTitle: ""   // the job's, or "Rename"
+    readonly property string failText: ""    // "Could not copy "a.txt" to /etc"
+    readonly property string failWhy: ""     // "Permission denied"
+    readonly property bool   failElevate: false  // it can be tried as the administrator
+    readonly property bool   failSkip: false     // there are others to go on with
+    // 0 again, 1 again as the administrator, 2 skip, 3 skip all that fail, -1 cancel.
+    function failAnswer(choice: int) native { fx::jobs::fail_answer(choice); }
 
     // 0 replace, 1 skip, 2 keep both, 3 replace if newer, -1 cancel the job.
     function answer(choice: int, all: bool) native { fx::jobs::answer(choice, all); }
@@ -668,6 +695,7 @@ global Caps
     readonly property bool cloudPin: true          // "always keep on this device"
     readonly property bool attributes: true        // Read-only / Hidden / System / Archive
     readonly property bool permissions: false      // mode bits, owner and group
+    readonly property bool setCreated: true        // the date created can be set
     readonly property bool trash: true             // deleted items kept to be put back
     readonly property bool trashPerVolume: true
     readonly property bool devices: true           // phones and cameras

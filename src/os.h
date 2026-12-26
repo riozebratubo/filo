@@ -13,10 +13,18 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <cwctype>
 #include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
+#ifndef _WIN32
+#include <strings.h>
+#endif
 
 namespace fx {
 
@@ -25,13 +33,120 @@ using Char     = wchar_t;
 using PathStr  = std::wstring;
 using PathView = std::wstring_view;
 #define FX_T(s) L##s
+#define FX_SEP L"\\"   // kSep as a literal, to write beside another: FX_SEP FX_T("settings.json")
 const Char kSep = L'\\';
 #else
 using Char     = char;
 using PathStr  = std::string;
 using PathView = std::string_view;
 #define FX_T(s) s
+#define FX_SEP "/"
 const Char kSep = '/';
+#endif
+
+// ---- the C library's text calls, by the path's own character ---------------------
+// A path's text measured, compared, read as a number and written, whichever
+// character it is held in: on Windows each is the wide call it names (wcslen,
+// wcscmp, _wtoi, std::to_wstring, swprintf...), elsewhere the plain one.
+#ifdef _WIN32
+#define FX_SPRINTF swprintf   // (buf, count, FX_T("format"), ...)
+inline size_t         tlen(const Char* s) { return wcslen(s); }
+inline int            tcmp(const Char* a, const Char* b) { return wcscmp(a, b); }
+inline int            tncmp(const Char* a, const Char* b, size_t n) { return wcsncmp(a, b, n); }
+inline int            ticmp(const Char* a, const Char* b) { return _wcsicmp(a, b); }   // case aside (ASCII's and the C locale's)
+inline int            tmemcmp(const Char* a, const Char* b, size_t n) { return std::wmemcmp(a, b, n); }
+inline const Char*    tchr(const Char* s, Char c) { return wcschr(s, c); }
+inline int            ttoi(const Char* s) { return _wtoi(s); }
+inline unsigned long  ttoul(const Char* s, Char** end, int base) { return wcstoul(s, end, base); }
+inline uint64_t       ttou64(const Char* s, Char** end, int base) { return _wcstoui64(s, end, base); }
+inline auto           tlower(Char c) { return towlower(c); }
+inline int64_t        stoi64(const char* s, char** end, int base) { return _strtoi64(s, end, base); }
+template <class N> inline PathStr to_text(N n) { return std::to_wstring(n); }
+#else
+#define FX_SPRINTF snprintf
+inline size_t         tlen(const Char* s) { return strlen(s); }
+inline int            tcmp(const Char* a, const Char* b) { return strcmp(a, b); }
+inline int            tncmp(const Char* a, const Char* b, size_t n) { return strncmp(a, b, n); }
+inline int            ticmp(const Char* a, const Char* b) { return strcasecmp(a, b); }
+inline int            tmemcmp(const Char* a, const Char* b, size_t n) { return memcmp(a, b, n); }
+inline const Char*    tchr(const Char* s, Char c) { return strchr(s, c); }
+inline int            ttoi(const Char* s) { return atoi(s); }
+inline unsigned long  ttoul(const Char* s, Char** end, int base) { return strtoul(s, end, base); }
+inline uint64_t       ttou64(const Char* s, Char** end, int base) { return strtoull(s, end, base); }
+inline int            tlower(Char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }   // a UTF-8 byte past ASCII is left as it is
+inline int64_t        stoi64(const char* s, char** end, int base) { return strtoll(s, end, base); }
+template <class N> inline PathStr to_text(N n) { return std::to_string(n); }
+#endif
+
+// ---- how a path is shaped, known when Filo is built ----------------------------
+// (What os::caps() says of driveLetters and networkShares while it runs.)
+#ifdef _WIN32
+const bool   kDrivePaths = true;   // "C:\x" and "\\server\share\x": a root is a drive or a share
+const size_t kRootLen    = 3;      // the shortest root: "C:\"
+#else
+const bool   kDrivePaths = false;  // one tree from "/"
+const size_t kRootLen    = 1;      // "/"
+#endif
+
+// ---- a name's letters, as they are ordered and searched ------------------------
+// Names are ordered and searched a UTF-16 unit at a time, through two tables of
+// 65,536 (src/listing.cpp). On Windows a name is held in those units; elsewhere
+// it is UTF-8 and is read into them where it is compared.
+//   Unit         what the tables hold and the comparing reads.
+//   kNamesFold   whether two names that differ only by case are one name (what
+//                Windows' volumes say; elsewhere a name is its own bytes).
+//   Units        a name as units, for the length of one comparison; back()
+//                turns the places it found (unit indexes) into the name's own.
+//   unit_at      the unit at s[i], i moved past it: for ordering alone (a
+//                letter past U+FFFF is one unit there, its first half's).
+//   map_units    every letter of `s` put through a table.
+#ifdef _WIN32
+using Unit            = wchar_t;
+const bool kNamesFold = true;
+struct Units
+{
+    const Unit* p;
+    int         n;
+    Units(const Char* s, int len) : p(s), n(len) {}
+    void back(int*, std::vector<int>*) const {}
+};
+inline Unit unit_at(const Char* s, int, int& i) { return s[i++]; }
+inline void map_units(PathStr& s, const Unit* table)
+{
+    for (Char& c : s)
+        c = table[(uint16_t)c];
+}
+#else
+using Unit            = char16_t;
+const bool kNamesFold = false;
+class Units
+{
+public:
+    const Unit* p;
+    int         n;
+    Units(const Char* s, int len);
+    ~Units();
+    Units(const Units&)            = delete;
+    Units& operator=(const Units&) = delete;
+    void back(int* at, std::vector<int>* hits) const;
+
+private:
+    const Char* s_;
+    int         len_;
+    Unit        small_[160];
+    Unit*       heap_ = nullptr;
+};
+Unit unit_past_ascii(const Char* s, int n, int& i);
+inline Unit unit_at(const Char* s, int n, int& i)
+{
+    const unsigned char c = (unsigned char)s[i];
+    if (c < 0x80) {
+        ++i;
+        return c;
+    }
+    return unit_past_ascii(s, n, i);
+}
+void map_units(PathStr& s, const Unit* table);
 #endif
 
 namespace os {
@@ -114,11 +229,14 @@ struct Caps
     bool cloudPin        = false;   // "always keep on this device" for a cloud folder's files
     bool attributes      = false;   // Read-only / Hidden / System / Archive
     bool permissions     = false;   // mode bits, owner and group
+    bool setCreated      = false;   // an item's date created can be set
     bool trash           = false;   // deleted items kept to be put back
     bool trashPerVolume  = false;   // ...each volume keeping its own
     bool devices         = false;   // phones and cameras (MTP)
     bool taskbarPerWindow = false;  // a job's progress on each window's own button
     bool caseSensitive   = false;   // names differing only by case are different items (the usual volume's rule)
+    bool textRender      = false;   // a choice of who draws the letters (DirectWrite, ClearType, GDI)
+    bool watchModes      = false;   // a choice of how a folder is followed (a handle, the drive's root, the change journal)
 };
 const Caps& caps();
 
@@ -150,7 +268,19 @@ struct Info
     uint32_t attrs = 0;
     int64_t  size  = 0;
     int64_t  ctime = 0, atime = 0, mtime = 0;
+    // Where caps().permissions: who may do what with it (the nine bits and
+    // the three above them, 07777), and whose it is. 0 elsewhere.
+    uint32_t mode = 0, uid = 0, gid = 0;
 };
+// Where caps().permissions: a user's and a group's name for its number (the
+// number written out when it has none), and the number for a name (or for a
+// number written out). False for a name nobody has.
+std::string user_name(uint32_t uid);
+std::string group_name(uint32_t gid);
+// ...and an item's mode set (what a link names: a link has none of its own).
+bool        set_mode(const PathStr& path, uint32_t mode);
+bool        user_id(const std::string& name, uint32_t& uid);
+bool        group_id(const std::string& name, uint32_t& gid);
 uint32_t attrs(const PathStr& path);
 bool     stat(const PathStr& path, Info& out);
 // The same of what a link names, the link followed (a path that is no link:
@@ -357,12 +487,20 @@ bool short_date_time(const DateTime& local, std::string& out);
 // `s` in upper / lower case, as the system folds its own names (no locale).
 void upper(PathStr& s);
 void lower(PathStr& s);
+// `s` as names are told apart, for a key to look a path up by: in upper case
+// (name_key) or lower (name_key_low: what session.json has always held) where
+// the system finds a name whatever its case, as it is where it does not.
+void name_key(PathStr& s);
+void name_key_low(PathStr& s);
 // One letter in upper case; whether it is a letter or a digit.
 Char upper_char(Char c);
 bool is_alnum(Char c);
 // The same text, case aside, compared by code unit as the system compares names.
 bool same_text(const PathStr& a, const PathStr& b);
 bool same_text(const Char* a, int na, const Char* b, int nb);
+// The same extension or word, case aside on every system (".ZIP" is a zip
+// where "A" and "a" are two files, too).
+bool same_ext(const Char* a, int na, const Char* b, int nb);
 
 // Milliseconds since the system started; this process's id; now, in FILETIME
 // ticks (UTC).

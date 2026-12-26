@@ -33,6 +33,12 @@ std::string date_text(int year, int month, int day, int hour, int minute, int se
 // attribute state is 0 off, 1 on, 2 leave each as it is. `*_from`: that
 // date is each item's own other date (0 created, 1 modified, 2 accessed) as
 // it is before the change, in place of the text; -1 the text.
+// Where os::caps().permissions, said right before apply(), which takes it:
+// the mode's bits to switch on and off (the rest stay as each item has
+// them), and the owner and group as written (a name or a number; "" or what
+// was shown: no change). bit_state(): 0 off, 1 on, 2 the items differ.
+void access(int mode_on, int mode_off, const std::string& owner, const std::string& group);
+int  bit_state(int on, int mixed, int bit);
 void apply(bool set_created, const std::string& created, bool set_modified, const std::string& modified, bool set_accessed,
            const std::string& accessed, int read_only, int hidden, int system, int archive, int not_indexed, int compressed,
            int encrypted, int pinned, bool recursive, int created_from, int modified_from, int accessed_from);

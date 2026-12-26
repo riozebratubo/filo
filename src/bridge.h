@@ -25,6 +25,10 @@ namespace bridge {
 // to open the window instead (this process should exit).
 bool start();
 
+// After Application::run(): the host's loop ended without Filo's own quit (the
+// system asked the program to go): what quit() ends is ended here.
+void ended();
+
 std::string start_path();
 // Says Fx.openRequested(path): the host window makes the window.
 void request_window(const std::string& path);

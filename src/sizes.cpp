@@ -45,7 +45,7 @@ fx::PathStr key_of(const fx::PathStr& path)
 {
     fx::PathStr k = path;
     fold(k);
-    while (k.size() > 3 && k.back() == FX_T('\\'))
+    while (k.size() > fx::kRootLen && k.back() == fx::kSep)
         k.pop_back();
     return k;
 }
@@ -112,7 +112,7 @@ void note_forgot(const fx::PathStr& key, bool tree)
     }
     const uint64_t now = ++g_epoch;
     if (tree)
-        g_forgot_under.push_back({ key + FX_T("\\"), now });
+        g_forgot_under.push_back({ key + FX_SEP, now });
     else
         g_forgot[key] = now;
 }
@@ -341,8 +341,8 @@ void worker(std::shared_ptr<Shared> sp)
             if (e.attrs & os::kAttrLink)
                 return;
             fx::PathStr sub = job.path;
-            if (sub.back() != FX_T('\\'))
-                sub += FX_T('\\');
+            if (sub.back() != fx::kSep)
+                sub += fx::kSep;
             sub.append(e.name, (size_t)e.len);
             int64_t kept_bytes = 0;
             bool    kept_short = false;
@@ -465,7 +465,7 @@ void forget_tree(const fx::PathStr& path)
 {
     {
         const fx::PathStr           key   = key_of(path);
-        const fx::PathStr           below = key + FX_T("\\");
+        const fx::PathStr           below = key + FX_SEP;
         std::lock_guard<std::mutex> lock(g_keep_m);
         for (auto it = g_keep.lower_bound(below); it != g_keep.end() && it->first.compare(0, below.size(), below) == 0;)
             it = g_keep.erase(it);
@@ -482,7 +482,7 @@ void forget(const fx::PathStr& path)
     for (;;) {
         g_keep.erase(k);
         note_forgot(k, false);
-        const size_t cut = k.find_last_of(FX_T('\\'));
+        const size_t cut = k.find_last_of(fx::kSep);
         if (cut == fx::PathStr::npos || cut < 2)
             break;
         k.erase(cut > 2 ? cut : 3);

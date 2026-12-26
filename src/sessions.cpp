@@ -68,7 +68,7 @@ dil::TimerHandle              g_auto;
 dil::VecModel<ui::SessionRow> g_rows;
 int                           g_open_serial = 0;
 
-fx::PathStr file() { return cfg::folder() + FX_T("\\sessions.json"); }
+fx::PathStr file() { return cfg::folder() + FX_SEP FX_T("sessions.json"); }
 
 bool enabled() { return cfg::b("sessions.enabled"); }
 bool auto_on() { return enabled() && cfg::b("sessions.autoSave"); }

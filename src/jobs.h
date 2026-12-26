@@ -66,6 +66,11 @@ struct PropsChange
     int      created_from = -1, modified_from = -1, accessed_from = -1;
     uint32_t attrs_on = 0, attrs_off = 0;
     int      compress = -1, encrypt = -1, pin = -1;
+    // Where os::caps().permissions: the mode's bits switched on and off (the
+    // rest as each item has them), and a new owner and group.
+    uint32_t mode_on = 0, mode_off = 0;
+    bool     set_owner = false, set_group = false;
+    uint32_t uid = 0, gid = 0;
     bool     recursive = false;   // everything inside the folders too
 };
 
@@ -131,6 +136,10 @@ void dismiss_all();            // every finished row goes
 // 2 keep both, 3 replace if newer, -1 cancel the whole job. `all`: the same
 // for the rest of this job's clashes.
 void answer(int choice, bool all);
+// The failure window's (where Filo's own engine does it all, and asks about a
+// change that did not work): 0 again, 1 again as the administrator, 2 skip,
+// 3 skip all that fail, -1 cancel. Nothing on Windows, whose engine asks itself.
+void fail_answer(int choice);
 
 // Any job not finished.
 bool busy();

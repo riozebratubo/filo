@@ -299,7 +299,7 @@ int clamp(const Def& d, int v)
 
 fx::PathStr folder_now();
 
-fx::PathStr file() { return folder_now() + FX_T("\\settings.json"); }
+fx::PathStr file() { return folder_now() + FX_SEP FX_T("settings.json"); }
 
 // ---- where, and who --------------------------------------------------------------
 
@@ -324,9 +324,9 @@ fx::PathStr flat_name(fx::PathStr dir)
     for (fx::Char c : dir) {
         if (c == FX_T(':'))
             continue;
-        if (c == FX_T('\\') || c == FX_T('/'))
+        if (c == fx::kSep || c == FX_T('/'))
             c = FX_T('-');
-        else if (c < 32 || wcschr(FX_T("<>\"|?*"), c))
+        else if ((unsigned)c < 32 || fx::tchr(FX_T("<>\"|?*"), c))
             c = FX_T('_');
         if (c == FX_T('-') && !out.empty() && out.back() == FX_T('-'))
             continue;
@@ -346,7 +346,7 @@ fx::PathStr flat_name(fx::PathStr dir)
             h = (h ^ (uint64_t)l) * 1099511628211ull;
         }
         fx::Char tail[24];
-        swprintf(tail, 24, FX_T("-%016llx"), (unsigned long long)h);
+        FX_SPRINTF(tail, 24, FX_T("-%016llx"), (unsigned long long)h);
         out.resize(kMax - 17);
         while (!out.empty() && (out.back() == FX_T('-') || out.back() == FX_T('.') || out.back() == FX_T(' ')))
             out.pop_back();
@@ -366,15 +366,15 @@ fx::PathStr folder_now()
     // (The longest path Windows has: in a folder past MAX_PATH the name came
     // back cut, and the portable settings beside it were not found.)
     fx::PathStr beside = exe_path();
-    const size_t cut    = beside.find_last_of(FX_T('\\'));
+    const size_t cut    = beside.find_last_of(fx::kSep);
     if (cut != fx::PathStr::npos)
         beside.erase(cut);
-    if (!beside.empty() && os::attrs(long_path(beside + FX_T("\\settings.json"))) != os::kAttrNone)
+    if (!beside.empty() && os::attrs(long_path(beside + FX_SEP FX_T("settings.json"))) != os::kAttrNone)
         g_folder = beside;
     else {
         const fx::PathStr roaming = os::known_folder(os::Folder::Settings, os::Known::Made);
         if (!roaming.empty())
-            g_folder = roaming + FX_T("\\Filo\\") + flat_name(beside);
+            g_folder = roaming + FX_SEP FX_T("Filo") FX_SEP + flat_name(beside);
         else
             g_folder = beside;
     }
@@ -397,11 +397,11 @@ void journal(const std::string& line)
         return;
     // (Through the long form, as every file of the settings folder: a portable
     // Filo's beside an exe past MAX_PATH were never read or written.)
-    const fx::PathStr path = long_path(dir + FX_T("\\settings-changes.log"));
+    const fx::PathStr path = long_path(dir + FX_SEP FX_T("settings-changes.log"));
     os::Info   a;
     const bool there = os::stat(path, a);
     if (there && a.size > (1 << 20))
-        os::replace_file(path, long_path(dir + FX_T("\\settings-changes.old.log")));
+        os::replace_file(path, long_path(dir + FX_SEP FX_T("settings-changes.old.log")));
     // The folder made only when there is no log yet (a first run): it was
     // asked of the disk again at every line.
     if (!there)
@@ -674,7 +674,7 @@ bool write_file()
         else {
             const os::DateTime t = os::local_now();
             fx::Char stamp[40];
-            swprintf(stamp, 40, FX_T(".bad-%04u%02u%02u-%02u%02u%02u"), (unsigned)t.year, (unsigned)t.month, (unsigned)t.day,
+            FX_SPRINTF(stamp, 40, FX_T(".bad-%04u%02u%02u-%02u%02u%02u"), (unsigned)t.year, (unsigned)t.month, (unsigned)t.day,
                      (unsigned)t.hour, (unsigned)t.minute, (unsigned)t.second);
             if (os::copy_file(here, here + stamp))
                 kept = fx::PathStr(FX_T("settings.json")) + stamp;
@@ -851,6 +851,9 @@ bool offered(const Def& d)
         { "view.deviceThumbnails", &os::Caps::devices },
         // The places only the system's shell shows.
         { "tree.places", &os::Caps::shellPlaces },
+        // Choices only one system gives.
+        { "ui.textRender", &os::Caps::textRender },
+        { "watch.mode", &os::Caps::watchModes },
     };
     for (const auto& n : kNeeds)
         if (strcmp(d.key, n.key) == 0)

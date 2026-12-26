@@ -1,7 +1,7 @@
 {
   "version": "1.0.3",
   "dil": "local",
-  "platforms": ["windows"],
+  "platforms": ["windows", "linux"],
   "name": "Filo",
   "id": "filo",
   "description": "Filo",

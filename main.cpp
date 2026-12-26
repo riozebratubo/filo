@@ -6,6 +6,11 @@
 //     filo.exe                 a window on the start folder
 //     filo.exe D:\dev          a window on that folder (a file: on its folder)
 
+#ifndef _WIN32
+#include <unistd.h>
+
+#include <cstdio>
+#endif
 #include "dil/app/dil_app.h"
 #include "dil/runtime/dil_log.h"
 
@@ -40,5 +45,15 @@ int dil_main(dil::Application& app)
     }
     if (!fx::bridge::start())
         return 0;   // the running Filo opens the window
-    return app.run<ui::FiloHost>();
+    const int code = app.run<ui::FiloHost>();
+    fx::bridge::ended();
+#ifndef _WIN32
+    // Ended here, not by a return: the workers that wait for work for as long
+    // as Filo runs (the hashes', the tree's, the sizes') wait on condition
+    // variables that are globals, and pthread's destroy of one that is waited
+    // on never comes back. Everything Filo keeps is written by now.
+    fflush(nullptr);
+    _exit(code);
+#endif
+    return code;
 }

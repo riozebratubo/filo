@@ -12,6 +12,7 @@
 #include "src/watch.h"
 
 #include "dil/runtime/dil.h"
+#include "dil/render/dil_font.h"
 #include "dil/runtime/dil_after.h"
 
 #ifndef NOMINMAX
@@ -600,6 +601,22 @@ bool drive_facts(const PathStr& d, PathStr& name, bool& sized_out, uint64_t& ava
 }
 
 // USEFILEATTRIBUTES: the file itself is never touched.
+PathStr root_label(const PathStr& root, const PathStr& name)
+{
+    return name + L" (" + root.substr(0, 2) + L")";
+}
+
+// Letters by DIL's own rasteriser or by DirectWrite (dil_font_dwrite.cpp).
+void set_text_render(int render)
+{
+    const dil::font::Raster raster = render == 1 ? dil::font::Raster::DWrite
+                                   : render == 2 ? dil::font::Raster::DWriteClearType : dil::font::Raster::Stb;
+    if (raster != dil::font::raster()) {
+        dil::font::set_raster(raster);
+        dil::repaint_all();   // every text drawn again, with the new glyphs
+    }
+}
+
 PathStr type_name(const PathStr& key, bool dir)
 {
     // The shell wants an apartment on the asking thread (a sorting worker has

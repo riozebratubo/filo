@@ -85,10 +85,13 @@ const Caps& caps()
         w.compression = w.encryption = w.cloudPin = true;
         w.attributes       = true;
         w.permissions      = false;
+        w.setCreated       = true;
         w.trash = w.trashPerVolume = true;
         w.devices          = true;
         w.taskbarPerWindow = true;
         w.caseSensitive    = false;
+        w.textRender       = true;
+        w.watchModes       = true;
         return w;
     }();
     return c;
@@ -229,6 +232,13 @@ DateTime date_of(const SYSTEMTIME& t)
     return d;
 }
 } // namespace
+
+// (Who may do what is an access list here, the shell's own to show and change.)
+std::string user_name(uint32_t) { return std::string(); }
+std::string group_name(uint32_t) { return std::string(); }
+bool        set_mode(const PathStr&, uint32_t) { return false; }
+bool        user_id(const std::string&, uint32_t&) { return false; }
+bool        group_id(const std::string&, uint32_t&) { return false; }
 
 bool stat(const PathStr& path, Info& out)
 {
@@ -581,6 +591,23 @@ bool same_text(const PathStr& a, const PathStr& b)
 bool same_text(const Char* a, int na, const Char* b, int nb)
 {
     return ::CompareStringOrdinal(a, na, b, nb, TRUE) == CSTR_EQUAL;
+}
+
+bool same_ext(const Char* a, int na, const Char* b, int nb)
+{
+    return ::CompareStringOrdinal(a, na, b, nb, TRUE) == CSTR_EQUAL;
+}
+
+void name_key(PathStr& s)
+{
+    if (!s.empty())
+        ::CharUpperBuffW(&s[0], (DWORD)s.size());
+}
+
+void name_key_low(PathStr& s)
+{
+    if (!s.empty())
+        ::CharLowerBuffW(&s[0], (DWORD)s.size());
 }
 
 uint64_t ticks_ms() { return ::GetTickCount64(); }

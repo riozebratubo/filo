@@ -18,65 +18,101 @@ project(filo LANGUAGES CXX C)
 
 include(${DIL_DIR}/CMakeLists.txt)
 
-if(NOT WIN32 OR ANDROID)
-    message(FATAL_ERROR "Filo is a Windows app: build.ps1 ..\\filo -Platform windows")
+if(ANDROID OR APPLE OR NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    message(FATAL_ERROR "Filo builds for Windows (build.ps1 ..\\filo -Platform windows) and Linux (build.sh ../filo --platform linux)")
+endif()
+
+# The shared half, and behind its headers one backend a system: src/win/ (Windows),
+# src/posix/ (what Linux and macOS share), src/linux/. (One list, in the order
+# Windows has always linked it; the other systems take src/win/ out of it.)
+set(FILO_SOURCES
+    main.cpp
+    src/about.cpp
+    src/listing.cpp
+    src/marks.cpp
+    src/bridge.cpp
+    src/barorder.cpp
+    src/menuorder.cpp
+    src/commands.cpp
+    src/config.cpp
+    src/win/icons.cpp
+    src/session.cpp
+    src/sessions.cpp
+    src/win/shellfolder.cpp
+    src/win/bin.cpp
+    src/win/shellmenu.cpp
+    src/win/ops.cpp
+    src/tree.cpp
+    src/walk.cpp
+    src/win/watch.cpp
+    src/win/dnd.cpp
+    src/sizes.cpp
+    src/win/disks.cpp
+    src/jobs.cpp
+    src/fastops.cpp
+    src/journal.cpp
+    src/zip.cpp
+    src/keys.cpp
+    src/palette.cpp
+    src/batch.cpp
+    src/props.cpp
+    src/hashes.cpp
+    src/mtp.cpp
+    src/win/devclip.cpp
+    src/win/commands_win.cpp
+    src/win/listing_win.cpp
+    src/win/fastops_win.cpp
+    src/win/os_win.cpp
+    src/win/sizes_win.cpp
+    src/win/jobs_shell.cpp
+    src/win/bridge_win.cpp
+    src/win/mtp_wpd.cpp
+    third_party/miniz/miniz.c
+)
+if(WIN32)
+    set(FILO_SYSTEM_OPTIONS
+        # The bar's Segoe Fluent Icons (no hinting) smoothed both ways under
+        # DirectWrite, not in GDI-classic's rows (font::set_smoothing). GASP: every
+        # face at the sizes its 'gasp' table asks for that.
+        GLYPH_SMOOTHING UNHINTED
+        # The C library from Windows' ucrtbase.dll (Windows 10+), not a copy in
+        # filo.exe: about 180 KB less.
+        HYBRID_CRT)
+else()
+    list(FILTER FILO_SOURCES EXCLUDE REGEX "^src/win/")
+    list(APPEND FILO_SOURCES
+        src/posix/os_posix.cpp
+        src/posix/listing_posix.cpp
+        src/posix/disks_posix.cpp
+        src/posix/absent.cpp
+        src/posix/ask_posix.cpp
+        src/posix/commands_posix.cpp
+        src/posix/fastops_posix.cpp
+        src/posix/fileops_posix.cpp
+        src/posix/jobs_posix.cpp
+        src/posix/ops_posix.cpp
+        src/linux/bridge_linux.cpp
+        src/linux/places_linux.cpp
+        src/linux/mime_linux.cpp
+        src/linux/icons_linux.cpp
+        src/linux/watch_linux.cpp
+    )
+    # The bars' and menus' pictures: Segoe Fluent Icons is Windows' own font.
+    # Elsewhere res/fonts/FiloIcons.ttf (Fluent UI System Icons, MIT: the
+    # licence beside it) has the same pictures at the same code points, and is
+    # packed under the name the .dil files ask for.
+    set(FILO_SYSTEM_OPTIONS
+        FONTS ${CMAKE_CURRENT_SOURCE_DIR}/res/fonts/FiloIcons.ttf=SegoeIcons)
 endif()
 
 dil_app(
     SOURCES
-        main.cpp
-        src/about.cpp
-        src/listing.cpp
-        src/marks.cpp
-        src/bridge.cpp
-        src/barorder.cpp
-        src/menuorder.cpp
-        src/commands.cpp
-        src/config.cpp
-        src/win/icons.cpp
-        src/session.cpp
-        src/sessions.cpp
-        src/win/shellfolder.cpp
-        src/win/bin.cpp
-        src/win/shellmenu.cpp
-        src/win/ops.cpp
-        src/tree.cpp
-        src/walk.cpp
-        src/win/watch.cpp
-        src/win/dnd.cpp
-        src/sizes.cpp
-        src/win/disks.cpp
-        src/jobs.cpp
-        src/fastops.cpp
-        src/journal.cpp
-        src/zip.cpp
-        src/keys.cpp
-        src/palette.cpp
-        src/batch.cpp
-        src/props.cpp
-        src/hashes.cpp
-        src/mtp.cpp
-        src/win/devclip.cpp
-        src/win/commands_win.cpp
-        src/win/listing_win.cpp
-        src/win/fastops_win.cpp
-        src/win/os_win.cpp
-        src/win/sizes_win.cpp
-        src/win/jobs_shell.cpp
-        src/win/bridge_win.cpp
-        src/win/mtp_wpd.cpp
-        third_party/miniz/miniz.c
+        ${FILO_SOURCES}
     # Batch rename's find/replace: a regular expression typed while running.
     REGEX
     # The jobs' progress on the taskbar buttons (src/jobs.cpp show_bars()).
     TASKBAR_PROGRESS
-    # The bar's Segoe Fluent Icons (no hinting) smoothed both ways under
-    # DirectWrite, not in GDI-classic's rows (font::set_smoothing). GASP: every
-    # face at the sizes its 'gasp' table asks for that.
-    GLYPH_SMOOTHING UNHINTED
-    # The C library from Windows' ucrtbase.dll (Windows 10+), not a copy in
-    # filo.exe: about 180 KB less.
-    HYBRID_CRT
+    ${FILO_SYSTEM_OPTIONS}
     STYLE     fluent
     DIL       ${CMAKE_CURRENT_SOURCE_DIR}/ui/main.dil
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/browser.dil
@@ -93,10 +129,12 @@ dil_app(
 # are left out so nothing else's zlib can clash with them.
 target_compile_definitions(main PRIVATE MINIZ_NO_STDIO MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
 
-# ShellExecuteW (open a file), SHGetFileInfoW (type names), known folders;
-# mpr: WNetGetConnectionW (the server behind a mapped drive, for the queue);
-# netapi32: NetShareEnum (a typed \\server lists its shares).
-target_link_libraries(main PRIVATE shell32 ole32 comctl32 gdi32 comdlg32 mpr propsys netapi32)
-# Phones and cameras (src/mtp.*): Windows Portable Devices' keys and classes;
-# WIC decodes the thumbnails the devices keep.
-target_link_libraries(main PRIVATE PortableDeviceGuids windowscodecs)
+if(WIN32)
+    # ShellExecuteW (open a file), SHGetFileInfoW (type names), known folders;
+    # mpr: WNetGetConnectionW (the server behind a mapped drive, for the queue);
+    # netapi32: NetShareEnum (a typed \\server lists its shares).
+    target_link_libraries(main PRIVATE shell32 ole32 comctl32 gdi32 comdlg32 mpr propsys netapi32)
+    # Phones and cameras (src/mtp.*): Windows Portable Devices' keys and classes;
+    # WIC decodes the thumbnails the devices keep.
+    target_link_libraries(main PRIVATE PortableDeviceGuids windowscodecs)
+endif()

@@ -480,3 +480,92 @@ ConflictWindow : Window {
         }
     }
 }
+
+// A change on the disk that did not work (no access, a file in use): asked
+// what to do about it, where Filo's own engine does it all (src/posix/ask_posix.h).
+FailWindow : Window {
+    id: fw
+
+    title: dTr("Could not be done")
+    width: 620
+    height: 290
+    readonly property real grow: Math.max(1, (Cfg.fontSize + 1) / 17)
+    function workW(v: real) -> real reads() native {
+        (void)v;
+        const dil::screen::Info& s = dil::screen::screen_of(&fwBack);
+        return s.avail_width > 0 ? s.avail_width : 100000.0;
+    }
+    function workH(v: real) -> real reads() native {
+        (void)v;
+        const dil::screen::Info& s = dil::screen::screen_of(&fwBack);
+        return s.avail_height > 0 ? s.avail_height : 100000.0;
+    }
+    minimumWidth: Math.max(400, Math.min(Math.round(620 * fw.grow), fw.workW(Screen.desktopAvailableWidth) - 40))
+    minimumHeight: Math.max(220, Math.min(Math.round(290 * fw.grow), fw.workH(Screen.desktopAvailableHeight) - 60))
+    independent: true
+    rememberAs: "failure"
+    // Closed without an answer: the operation is cancelled. Another question
+    // waiting takes the window over (as ConflictWindow).
+    onClosing: (close) => {
+        if Ops.failing {
+            Ops.failAnswer(-1)
+            if Ops.failing { close.accepted = false }
+        }
+    }
+    Shortcut { sequence: "Escape"; onActivated: { Ops.failAnswer(-1) } }
+
+    Rectangle {
+        id: fwBack
+        anchors.fill: parent
+        color: Theme.window
+    }
+
+    VerticalLayout {
+        anchors.fill: parent
+        padding: 16
+        spacing: 10
+
+        Text {
+            width: fill
+            text: Ops.failTitle
+            elide: Text.ElideMiddle
+            font.pixelSize: Cfg.fontSize - 2
+            color: Theme.textTertiary
+        }
+        Text {
+            width: fill
+            text: Ops.failText
+            wrapMode: Text.WrapAnywhere
+            maximumLineCount: 4
+            elide: Text.ElideRight
+            font.pixelSize: Cfg.fontSize + 1
+            font.bold: true
+            color: Theme.textPrimary
+        }
+        Text {
+            width: fill
+            text: Ops.failWhy
+            wrapMode: Text.WordWrap
+            font.pixelSize: Cfg.fontSize
+            color: Theme.textSecondary
+        }
+        Text {
+            visible: Ops.failElevate
+            width: fill
+            wrapMode: Text.WordWrap
+            text: dTr("As the administrator: the system asks for a password, and this operation's changes that you may not make are then made for you.")
+            font.pixelSize: Cfg.fontSize - 2
+            color: Theme.textSecondary
+        }
+        Item { width: 1; stretch: 1 }
+        Flow {
+            width: fill
+            spacing: 8
+            Button { text: dTr("Try again"); highlighted: !Ops.failElevate; onClicked: { Ops.failAnswer(0) } }
+            Button { visible: Ops.failElevate; text: dTr("Try as administrator"); highlighted: true; onClicked: { Ops.failAnswer(1) } }
+            Button { visible: Ops.failSkip; text: dTr("Skip"); onClicked: { Ops.failAnswer(2) } }
+            Button { visible: Ops.failSkip; text: dTr("Skip all that fail"); onClicked: { Ops.failAnswer(3) } }
+            Button { text: dTr("Cancel"); flat: true; onClicked: { Ops.failAnswer(-1) } }
+        }
+    }
+}

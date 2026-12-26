@@ -12,6 +12,6 @@ namespace fx {
 // unit (65,536 of them): `upper`, the unit in upper case as the system's own
 // case-insensitive names fold it; `order`, that and a letter with an accent as
 // the letter under it. Called once, by listing_init().
-void listing_tables(Char* upper, Char* order);
+void listing_tables(Unit* upper, Unit* order);
 
 } // namespace fx

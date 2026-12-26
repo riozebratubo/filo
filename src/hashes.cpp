@@ -551,7 +551,7 @@ void open(const fx::PathStr& path, int64_t size, int64_t mtime, const std::strin
     g_win_path = path;
     g_win_size = size;
     g_verify.clear();
-    const size_t cut = path.find_last_of(FX_T('\\'));
+    const size_t cut = path.find_last_of(fx::kSep);
     ui::Hash::set_name(narrow(cut == fx::PathStr::npos ? path : path.substr(cut + 1)));
     ui::Hash::set_where(narrow(cut == fx::PathStr::npos ? fx::PathStr() : path.substr(0, cut)));
     ui::Hash::set_info(time_text.empty() ? size_text : size_text + "  \xC2\xB7  Modified " + time_text);

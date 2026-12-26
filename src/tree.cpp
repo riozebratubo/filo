@@ -2,6 +2,8 @@
 
 #include "src/tree.h"
 
+#include "src/places.h"
+
 #include "src/config.h"
 #include "src/icons.h"
 #include "src/mtp.h"
@@ -117,7 +119,7 @@ bool within(const fx::PathStr& outer, const fx::PathStr& inner)
         return false;
     if (!os::same_text(outer.data(), (int)outer.size(), inner.data(), (int)outer.size()))
         return false;
-    return inner.size() == outer.size() || outer.back() == FX_T('\\') || inner[outer.size()] == FX_T('\\');
+    return inner.size() == outer.size() || outer.back() == fx::kSep || inner[outer.size()] == fx::kSep;
 }
 
 fx::PathStr leaf(const fx::PathStr& p)
@@ -125,7 +127,7 @@ fx::PathStr leaf(const fx::PathStr& p)
     // A place ("::{20D04FE0-...}", "shell:Downloads") by the name the shell gives it.
     if (shellfolder::is_shell(p))
         return shellfolder::name_soon(p);
-    const size_t cut = p.find_last_of(FX_T('\\'));
+    const size_t cut = p.find_last_of(fx::kSep);
     return cut == fx::PathStr::npos || cut + 1 >= p.size() ? p : p.substr(cut + 1);
 }
 
@@ -154,7 +156,7 @@ void make_row(const Tree& t, int kind, int depth, const fx::PathStr& label, cons
             n.key = path;
             fold(n.key);
         }
-        const size_t cut = n.key.find_last_of(FX_T('\\'));
+        const size_t cut = n.key.find_last_of(fx::kSep);
         n.leaf           = cut == fx::PathStr::npos ? n.key : n.key.substr(cut + 1);
     }
 }
@@ -273,11 +275,11 @@ struct SectionRow
 std::vector<SectionRow> section_rows(const fx::Char* title)
 {
     std::vector<SectionRow> out;
-    if (wcscmp(title, FX_T("Pinned")) == 0) {
+    if (fx::tcmp(title, FX_T("Pinned")) == 0) {
         const std::vector<fx::PathStr> pins = session::pins();
         for (size_t i = 0; i < pins.size(); ++i)
             out.push_back({ leaf(pins[i]), pins[i], true, (int)i });
-    } else if (wcscmp(title, FX_T("Recent")) == 0) {
+    } else if (fx::tcmp(title, FX_T("Recent")) == 0) {
         const std::vector<fx::PathStr>  recent = session::recents();
         const int                       most   = cfg::i("tree.recentCount");
         for (size_t i = 0; i < recent.size() && (int)out.size() < most; ++i)
@@ -290,7 +292,7 @@ std::vector<SectionRow> section_rows(const fx::Char* title)
 int add_section_rows(Tree& t, int at, const fx::Char* title)
 {
     int n = 0;
-    if (wcscmp(title, FX_T("Devices")) == 0) {
+    if (fx::tcmp(title, FX_T("Devices")) == 0) {
         // Each device opens to its storages -- or, with one, straight to its folders.
         for (const mtp::Device& d : mtp::devices()) {
             add(t, at + n, Drive, 1, d.name, mtp::open_path(d.key), true, false, !d.storages.empty());
@@ -387,12 +389,12 @@ void fill(Tree& t)
         add_section_rows(t, (int)t.nodes.size(), FX_T("Recent"));
     }
     if (cfg::b("tree.thisPC")) {
-        add(t, (int)t.nodes.size(), Section, 0, FX_T("This PC"), FX_T(""), false);
+        add(t, (int)t.nodes.size(), Section, 0, places::heading(), FX_T(""), false);
         // Overview first: the drives as tiles in the list.
         if (cfg::b("tree.overview"))
-            add(t, (int)t.nodes.size(), Place, 1, FX_T("This PC"), shellfolder::kOverview, false, false, false);
-        for (const fx::PathStr& d : os::drive_roots())
-            add(t, (int)t.nodes.size(), Drive, 1, d.substr(0, 2), d, true);
+            add(t, (int)t.nodes.size(), Place, 1, places::heading(), shellfolder::kOverview, false, false, false);
+        for (const places::Root& d : places::roots())
+            add(t, (int)t.nodes.size(), Drive, 1, d.label, d.path, true);
     }
     // Phones and cameras (src/mtp.h): the heading only while one is connected.
     if (os::caps().devices && cfg::b("tree.devices") && !mtp::devices().empty()) {
@@ -583,7 +585,7 @@ void loaded(int pane, const fx::PathStr& path, const std::shared_ptr<std::vector
                 // What is open under it says its new name too.
                 for (int d = shown[k].first + 1; d < shown[k].second; ++d) {
                     Node& u = t->nodes[(size_t)d];
-                    if (u.path.size() > was.size() && u.path[was.size()] == FX_T('\\') && same(u.path.substr(0, was.size()), was))
+                    if (u.path.size() > was.size() && u.path[was.size()] == fx::kSep && same(u.path.substr(0, was.size()), was))
                         u.path = s.path + u.path.substr(was.size());
                 }
             }
@@ -677,12 +679,14 @@ fx::PathStr lane_of(const fx::PathStr& path)
     fx::PathStr k;
     if (path.compare(0, 2, FX_T("\\\\")) == 0) {
         // "\\server\share": up to the share.
-        size_t cut = path.find(FX_T('\\'), 2);
+        size_t cut = path.find(fx::kSep, 2);
         if (cut != fx::PathStr::npos)
-            cut = path.find(FX_T('\\'), cut + 1);
+            cut = path.find(fx::kSep, cut + 1);
         k = path.substr(0, cut);
-    } else
+    } else if (fx::kDrivePaths)
         k = path.substr(0, 2);
+    else
+        k = fx::kSep;   // one tree: one lane
     fold(k);
     return k;
 }
@@ -804,8 +808,8 @@ void read_task(const ReadTask& task)
                 s.path = l.paths[from[i]];
             else {
                 s.path = path;
-                if (s.path.back() != FX_T('\\'))
-                    s.path += FX_T('\\');
+                if (s.path.back() != fx::kSep)
+                    s.path += fx::kSep;
                 s.path += s.name;
             }
             s.key = s.path;
@@ -843,7 +847,7 @@ void step_reveal(Tree& t)
         };
         consider(t.wanted);
         for (size_t cut = t.wanted.size(); cut-- > 0;)
-            if (t.wanted[cut] == FX_T('\\')) {
+            if (t.wanted[cut] == fx::kSep) {
                 consider(t.wanted.substr(0, cut + 1));   // "C:\" (a root keeps its '\')
                 if (cut > 0)
                     consider(t.wanted.substr(0, cut));
@@ -866,9 +870,9 @@ void step_reveal(Tree& t)
         // share, a round trip each time.)
         const Node&  n    = t.nodes[(size_t)best];
         size_t       from = n.path.size();
-        while (from < t.wanted.size() && t.wanted[from] == FX_T('\\'))
+        while (from < t.wanted.size() && t.wanted[from] == fx::kSep)
             ++from;
-        const size_t cut  = t.wanted.find(FX_T('\\'), from);
+        const size_t cut  = t.wanted.find(fx::kSep, from);
         fx::PathStr next = t.wanted.substr(from, cut == fx::PathStr::npos ? fx::PathStr::npos : cut - from);
         fold(next);
         if (!next.empty() && std::find(n.hidden.begin(), n.hidden.end(), next) != n.hidden.end()) {
@@ -1056,8 +1060,8 @@ void check_empty(const fx::PathStr& key, const fx::PathStr& path)
     const bool all = cfg::b("tree.showHidden");
     std::thread([key, path, all] {
         fx::PathStr pattern = path;
-        if (pattern.back() != FX_T('\\'))
-            pattern += FX_T('\\');
+        if (pattern.back() != fx::kSep)
+            pattern += fx::kSep;
         pattern += FX_T('*');
         bool any = false;
         // Not under a folder Filo is renaming, moving or deleting right now
@@ -1227,7 +1231,7 @@ void sync_drives(Tree& t)
 {
     int head = -1;
     for (int i = 0; i < (int)t.nodes.size(); ++i)
-        if (t.model.rows()[(size_t)i].kind == Section && t.model.rows()[(size_t)i].label == "This PC") {
+        if (t.model.rows()[(size_t)i].kind == Section && t.model.rows()[(size_t)i].label == narrow(fx::PathStr(places::heading()))) {
             head = i;
             break;
         }
@@ -1236,7 +1240,7 @@ void sync_drives(Tree& t)
     // The drives start after Overview, when it is there.
     if (head + 1 < (int)t.nodes.size() && t.nodes[(size_t)head + 1].path == shellfolder::kOverview)
         ++head;
-    const std::vector<fx::PathStr> drives = os::drive_roots();
+    const std::vector<places::Root> drives = places::roots();
     // Those shown, from the last: out when no longer there.
     std::vector<std::pair<int, int>> shown;
     for (int i = head + 1; i < (int)t.nodes.size() && t.model.rows()[(size_t)i].kind != Section;) {
@@ -1246,19 +1250,19 @@ void sync_drives(Tree& t)
     }
     for (size_t k = shown.size(); k-- > 0;) {
         bool there = false;
-        for (const fx::PathStr& d : drives)
-            there = there || same(d, t.nodes[(size_t)shown[k].first].path);
+        for (const places::Root& d : drives)
+            there = there || same(d.path, t.nodes[(size_t)shown[k].first].path);
         if (!there)
             remove_rows(t, shown[k].first, shown[k].second);
     }
     int at = head + 1;
-    for (const fx::PathStr& d : drives) {
+    for (const places::Root& d : drives) {
         const bool here = at < (int)t.nodes.size() && t.model.rows()[(size_t)at].kind == Drive;
-        if (here && same(t.nodes[(size_t)at].path, d)) {
+        if (here && same(t.nodes[(size_t)at].path, d.path)) {
             at = end_of(t, at);
             continue;
         }
-        add(t, at++, Drive, 1, d.substr(0, 2), d, true);
+        add(t, at++, Drive, 1, d.label, d.path, true);
     }
     mark_current(t);
 }

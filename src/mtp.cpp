@@ -255,7 +255,7 @@ fx::PathStr format_date(int64_t ticks)
     if (!os::utc_to_local(ticks, local))
         return fx::PathStr();
     fx::Char buf[32];
-    swprintf(buf, 32, FX_T("%04d%02d%02dT%02d%02d%02d"), local.year, local.month, local.day, local.hour, local.minute,
+    FX_SPRINTF(buf, 32, FX_T("%04d%02d%02dT%02d%02d%02d"), local.year, local.month, local.day, local.hour, local.minute,
              local.second);
     return buf;
 }
@@ -268,7 +268,7 @@ bool same_name(const fx::PathStr& a, const fx::PathStr& b)
 fx::PathStr hex8(uint32_t v)
 {
     fx::Char buf[16];
-    swprintf(buf, 16, FX_T("%08X"), v);
+    FX_SPRINTF(buf, 16, FX_T("%08X"), v);
     return buf;
 }
 
@@ -290,7 +290,7 @@ fx::PathStr resp_text(uint32_t code)
     case RespCancelled: return FX_T("Cancelled");
     default: {
         fx::Char buf[64];
-        swprintf(buf, 64, FX_T("The device answered 0x%04X"), code);
+        FX_SPRINTF(buf, 64, FX_T("The device answered 0x%04X"), code);
         return buf;
     }
     }
@@ -1180,12 +1180,12 @@ bool split_path(const fx::PathStr& path, Where& w)
     w = Where();
     if (path.size() < 5 || !os::same_text(path.data(), 5, kRoot, 5))
         return false;
-    if (path.size() > 5 && path[5] != FX_T('\\'))
+    if (path.size() > 5 && path[5] != fx::kSep)
         return false;
     std::vector<fx::PathStr> parts;
     size_t at = 6;
     while (at < path.size()) {
-        size_t next = path.find(FX_T('\\'), at);
+        size_t next = path.find(fx::kSep, at);
         if (next == fx::PathStr::npos)
             next = path.size();
         if (next > at)
@@ -1196,7 +1196,7 @@ bool split_path(const fx::PathStr& path, Where& w)
         return true;   // the devices
     w.device = parts[0];
     if (parts.size() >= 2) {
-        w.storage = (uint32_t)wcstoul(parts[1].c_str(), nullptr, 16);
+        w.storage = (uint32_t)fx::ttoul(parts[1].c_str(), nullptr, 16);
         if (!w.storage)
             return false;
     }
@@ -1393,7 +1393,7 @@ std::vector<Storage> read_storages(Dev& d, uint32_t& code)
     for (size_t i = 0; i < out.size(); ++i)
         for (size_t j = i + 1, n = 2; j < out.size(); ++j)
             if (same_name(out[i].description, out[j].description))
-                out[j].description += FX_T(" (") + std::to_wstring(n++) + FX_T(")");
+                out[j].description += FX_T(" (") + fx::to_text(n++) + FX_T(")");
     return out;
 }
 
@@ -1454,7 +1454,7 @@ uint32_t handle_of_id(const fx::Char* id)
     if (!id || (id[0] != FX_T('o') && id[0] != FX_T('O')) || !id[1])
         return 0;
     fx::Char* end = nullptr;
-    const unsigned long v = wcstoul(id + 1, &end, 16);
+    const unsigned long v = fx::ttoul(id + 1, &end, 16);
     return end && !*end ? (uint32_t)v : 0;
 }
 
@@ -1626,11 +1626,11 @@ fx::PathStr hash_key(const fx::PathStr& s)
 {
     uint64_t h = 1469598103934665603ull;
     for (fx::Char c : s) {
-        h ^= (uint64_t)(towlower(c));
+        h ^= (uint64_t)(fx::tlower(c));
         h *= 1099511628211ull;
     }
     fx::Char buf[24];
-    swprintf(buf, 24, FX_T("d%016llx"), (unsigned long long)h);
+    FX_SPRINTF(buf, 24, FX_T("d%016llx"), (unsigned long long)h);
     return buf;
 }
 
@@ -1690,7 +1690,7 @@ bool open_device(Dev& d, bool& not_ours)
                 clash = clash || (o.get() != &d && !o->gone && o->info.key == key);
             if (!clash)
                 break;
-            key = sanitize_key(serial.empty() ? hash_key(d.pnp) : serial) + FX_T("-") + std::to_wstring(n);
+            key = sanitize_key(serial.empty() ? hash_key(d.pnp) : serial) + FX_T("-") + fx::to_text(n);
         }
         fx::PathStr shown = name;
         for (int n = 2;; ++n) {
@@ -1699,7 +1699,7 @@ bool open_device(Dev& d, bool& not_ours)
                 clash = clash || (o.get() != &d && !o->gone && same_name(o->info.name, shown));
             if (!clash)
                 break;
-            shown = name + FX_T(" (") + std::to_wstring(n) + FX_T(")");
+            shown = name + FX_T(" (") + fx::to_text(n) + FX_T(")");
         }
         d.info.key          = key;
         d.info.name         = shown;
@@ -1738,7 +1738,7 @@ void device_loop(std::shared_ptr<Dev> dp)
             if (not_ours) {
                 fx::PathStr k = d.pnp;
                 for (auto& c : k)
-                    c = (fx::Char)towlower(c);
+                    c = (fx::Char)fx::tlower(c);
                 g_refused.insert(k);
             }
         }
@@ -1862,7 +1862,7 @@ void scan_now()
     for (const fx::PathStr& id : now) {
         fx::PathStr k = id;
         for (auto& c : k)
-            c = (fx::Char)towlower(c);
+            c = (fx::Char)fx::tlower(c);
         // WPD's file-system devices (USB disks: "SWD\WPDBUSENUM\{...}") are drives already.
         const bool           disk = k.find(FX_T("wpdbusenum")) != fx::PathStr::npos;
         std::shared_ptr<Dev> d;
@@ -2283,7 +2283,7 @@ int64_t aside_file_time()
 
 fx::PathStr aside_key(const AsideRec& r)
 {
-    return folded(r.folder) + FX_T("|") + folded(r.aside) + FX_T("|") + std::to_wstring(r.pid);
+    return folded(r.folder) + FX_T("|") + folded(r.aside) + FX_T("|") + fx::to_text(r.pid);
 }
 
 // One line an item: pid, done, size, mtime, made, folder, name, aside name --
@@ -2320,9 +2320,9 @@ std::vector<AsideRec> read_aside_file()
         AsideRec r;
         r.pid    = strtoul(f[0].c_str(), nullptr, 10);
         r.done   = f[1] == "1";
-        r.size   = _strtoi64(f[2].c_str(), nullptr, 10);
+        r.size   = fx::stoi64(f[2].c_str(), nullptr, 10);
         if (k) {
-            r.mtime = _strtoi64(f[3].c_str(), nullptr, 10);
+            r.mtime = fx::stoi64(f[3].c_str(), nullptr, 10);
             r.made  = strtoul(f[4].c_str(), nullptr, 10);
         }
         r.folder = widen(f[3 + k]);
@@ -2881,7 +2881,7 @@ bool get_bytes(Dev& d, uint32_t handle, uint64_t size, Control& c,
 bool is_mtp(const fx::PathStr& path)
 {
     return path.size() >= 5 && os::same_text(path.data(), 5, kRoot, 5) &&
-           (path.size() == 5 || path[5] == FX_T('\\'));
+           (path.size() == 5 || path[5] == fx::kSep);
 }
 
 bool split(const fx::PathStr& path, Where& out) { return split_path(path, out); }
@@ -2891,14 +2891,14 @@ fx::PathStr path_of(const fx::PathStr& device, uint32_t storage, const std::vect
     fx::PathStr p = kRoot;
     if (device.empty())
         return p;
-    p += FX_T('\\');
+    p += fx::kSep;
     p += device;
     if (!storage)
         return p;
-    p += FX_T('\\');
+    p += fx::kSep;
     p += hex8(storage);
     for (const fx::PathStr& s : parts) {
-        p += FX_T('\\');
+        p += fx::kSep;
         p += s;
     }
     return p;
@@ -2952,7 +2952,7 @@ fx::PathStr display(const fx::PathStr& path)
     fx::PathStr s;
     for (auto& c : crumbs(path)) {
         if (!s.empty())
-            s += FX_T('\\');
+            s += fx::kSep;
         s += c.first;
     }
     return s.empty() ? fx::PathStr(FX_T("Devices")) : s;
@@ -2993,8 +2993,8 @@ fx::PathStr parse_display(const fx::PathStr& typed)
     fx::PathStr t = typed;
     for (auto& c : t)
         if (c == FX_T('/'))
-            c = FX_T('\\');
-    while (!t.empty() && t.back() == FX_T('\\'))
+            c = fx::kSep;
+    while (!t.empty() && t.back() == fx::kSep)
         t.pop_back();
     if (t.empty())
         return fx::PathStr();
@@ -3002,13 +3002,13 @@ fx::PathStr parse_display(const fx::PathStr& typed)
     for (const Device& d : all) {
         const size_t n = d.name.size();
         if (t.size() < n || !os::same_text(t.data(), (int)n, d.name.data(), (int)n) ||
-            (t.size() > n && t[n] != FX_T('\\')))
+            (t.size() > n && t[n] != fx::kSep))
             continue;
         fx::PathStr rest = t.size() > n ? t.substr(n + 1) : fx::PathStr();
         std::vector<fx::PathStr> parts;
         size_t at = 0;
         while (at < rest.size()) {
-            size_t next = rest.find(FX_T('\\'), at);
+            size_t next = rest.find(fx::kSep, at);
             if (next == fx::PathStr::npos)
                 next = rest.size();
             if (next > at)
@@ -3033,7 +3033,7 @@ bool is_shell_device(const fx::PathStr& shell_path)
 {
     fx::PathStr low = shell_path;
     for (auto& c : low)
-        c = (fx::Char)towlower(c);
+        c = (fx::Char)fx::tlower(c);
     return low.find(FX_T("{6ac27878-a6fa-4155-ba85-f98f491d4f33}")) != fx::PathStr::npos;
 }
 
@@ -3041,7 +3041,7 @@ fx::PathStr from_shell(const fx::PathStr& shell_path)
 {
     fx::PathStr low = shell_path;
     for (auto& c : low)
-        c = (fx::Char)towlower(c);
+        c = (fx::Char)fx::tlower(c);
     // The device's id is the part after This PC: "\\?\usb#...#{6ac27878-a6fa-4155-ba85-f98f491d4f33}".
     const size_t mark = low.find(FX_T("{6ac27878-a6fa-4155-ba85-f98f491d4f33}"));
     if (mark == fx::PathStr::npos)
@@ -3067,7 +3067,7 @@ fx::PathStr from_shell(const fx::PathStr& shell_path)
     // "\SID-{10001,...}": the storage.
     const size_t sid = low.find(FX_T("sid-{"), mark);
     if (sid != fx::PathStr::npos) {
-        const uint32_t id32 = (uint32_t)wcstoul(low.c_str() + sid + 5, nullptr, 16);
+        const uint32_t id32 = (uint32_t)fx::ttoul(low.c_str() + sid + 5, nullptr, 16);
         if (storage_in(d, id32))
             return path_of(d.key, id32);
     }
@@ -3534,14 +3534,14 @@ bool walk(const fx::PathStr& path, const std::atomic<bool>& cancel,
         std::vector<std::pair<uint64_t, fx::PathStr>> sub;
         {
             std::lock_guard<std::mutex> g(d->cm);
-            const fx::PathStr here = rel.empty() ? path : path + FX_T("\\") + rel;
+            const fx::PathStr here = rel.empty() ? path : path + FX_SEP + rel;
             entries_of(*d, key, here, l);
             auto it = d->nodes.find(key);
             if (it != d->nodes.end())
                 for (uint32_t k : it->second.kids) {
                     auto n = d->nodes.find(k);
                     if (n != d->nodes.end() && n->second.dir)
-                        sub.emplace_back(k, rel.empty() ? n->second.name : rel + FX_T("\\") + n->second.name);
+                        sub.emplace_back(k, rel.empty() ? n->second.name : rel + FX_SEP + n->second.name);
                 }
         }
         found(rel, l);
@@ -3698,7 +3698,7 @@ bool make_folder(const fx::PathStr& dir, const fx::PathStr& name, fx::PathStr& m
         ok   = true;
     });
     if (ok && made.empty())
-        made = dir + FX_T("\\") + name;
+        made = dir + FX_SEP + name;
     return ok;
 }
 
@@ -3731,7 +3731,7 @@ bool make_file(const fx::PathStr& dir, const fx::PathStr& name, fx::PathStr& mad
     });
     // (As make_folder: the device made it, its path from the folder and the name.)
     if (ok && made.empty())
-        made = dir + FX_T("\\") + name;
+        made = dir + FX_SEP + name;
     return ok;
 }
 
@@ -4090,7 +4090,7 @@ bool pipe_tree(Ref& from, Ref& to_dir, const fx::PathStr& name, Control& c, fx::
         }
         // (A device folder's listing has no paths: its items are the folder's and their names.)
         const fx::PathStr cname(l.name(l.entries[i]), l.entries[i].len);
-        const fx::PathStr  child = src_path + FX_T("\\") + cname;
+        const fx::PathStr  child = src_path + FX_SEP + cname;
         fx::PathStr        m;
         if (!copy_on(child, sub, cname, c, m, error))
             return false;
@@ -4339,7 +4339,7 @@ bool move_on(const fx::PathStr& src, const fx::PathStr& dir, const fx::PathStr& 
             }
             const fx::PathStr  child(l.name(e), e.len);
             fx::PathStr        m;
-            if (!move_on(src + FX_T("\\") + child, made, child, c, m, error))
+            if (!move_on(src + FX_SEP + child, made, child, c, m, error))
                 return false;
         }
         Listing now;
@@ -4458,13 +4458,13 @@ fx::PathStr describe(const fx::PathStr& key)
         // (The device id put in whole: through a fixed 256 letters a long one
         // cut the line, and the rest of it, off.)
         fx::Char buf[160];
-        swprintf(buf, 160, FX_T("\r\nraw: %d  android: %d  proplist: %d/%d  chunk: %u\r\nops:"), (int)d->raw, (int)d->android,
+        FX_SPRINTF(buf, 160, FX_T("\r\nraw: %d  android: %d  proplist: %d/%d  chunk: %u\r\nops:"), (int)d->raw, (int)d->android,
                  (int)d->proplist, (int)d->proplist_all, d->chunk.load());
         s = FX_T("pnp: ") + d->pnp + buf;
         std::vector<uint16_t> ops(d->ops.begin(), d->ops.end());
         std::sort(ops.begin(), ops.end());
         for (uint16_t op : ops) {
-            swprintf(buf, 256, FX_T(" %04X"), op);
+            FX_SPRINTF(buf, 160, FX_T(" %04X"), op);
             s += buf;
         }
     });

@@ -71,6 +71,7 @@ FiloHost : Item {
     property Window settingsW: settings
     property Window progressW: progress
     property Window conflictW: conflict
+    property Window failW: failWin
     property Window batchW: batchWin
     property Window propsW: propsWin
     property Window hashW: hashWin
@@ -113,6 +114,16 @@ FiloHost : Item {
     }
     readonly property bool opsAsking: Ops.asking
     onOpsAskingChanged: { if !host.opsAsking { conflict.hide() } }
+    // ...and the failure window while a change that did not work is asked about.
+    readonly property int failSerial: Ops.failSerial
+    onFailSerialChanged: {
+        if Ops.failing {
+            if host.wantsShow(host.failW.visible, host.failW.visibility) { failWin.show() }
+            failWin.raise()
+        }
+    }
+    readonly property bool opsFailing: Ops.failing
+    onOpsFailingChanged: { if !host.opsFailing { failWin.hide() } }
 
     // Batch rename and the properties editor, opened on new items (ui/tools.dil).
     readonly property int batchSerial: Batch.openSerial
@@ -143,6 +154,7 @@ FiloHost : Item {
     SettingsWindow { id: settings }
     ProgressWindow { id: progress }
     ConflictWindow { id: conflict }
+    FailWindow { id: failWin }
     BatchWindow { id: batchWin }
     PropsWindow { id: propsWin }
     HashesWindow { id: hashWin }

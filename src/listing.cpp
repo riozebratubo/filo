@@ -24,15 +24,15 @@ namespace {
 // names use, at a table lookup a character. Filled by listing_init(), before
 // any worker runs -- not a function's static, whose first use would be two
 // workers at once.
-fx::Char g_upper[65536];
+fx::Unit g_upper[65536];
 
 // What names are ordered by (and only ordered: two names are the same name by
 // g_upper alone): upper case, and a letter with an accent as the letter under
 // it, so a-cedilla-a-tilde-o stands beside "acao" rather than after "zebra". Punctuation
 // and symbols keep their code order. Filled with g_upper.
-fx::Char g_order[65536];
+fx::Unit g_order[65536];
 
-inline const fx::Char* upper_table() { return g_upper; }
+inline const fx::Unit* upper_table() { return g_upper; }
 
 inline bool digit(fx::Char c) { return c >= FX_T('0') && c <= FX_T('9'); }
 
@@ -45,8 +45,10 @@ void listing_init()
 
 void fold(fx::PathStr& s)
 {
+    if (!fx::kNamesFold)
+        return;   // a name is told from another by its case too
     for (fx::Char& c : s)
-        c = g_upper[(uint16_t)c];
+        c = (fx::Char)g_upper[(uint16_t)c];
 }
 
 bool device_name(const fx::PathStr& name)
@@ -68,8 +70,18 @@ bool device_name(const fx::PathStr& name)
 
 std::string bad_name_why(const fx::PathStr& name, bool disk)
 {
+    // Where paths are one tree, a name is refused only its separator (and a
+    // control character: the system would take one, and nothing shows it).
+    if (!fx::kDrivePaths) {
+        for (const fx::Char c : name)
+            if ((unsigned)c < 32 || c == fx::kSep)
+                return "a name cannot have a / nor a control character";
+        if (name.size() > 255)
+            return "a name can have 255 bytes at most";
+        return std::string();
+    }
     for (const fx::Char c : name)
-        if (c < 32 || wcschr(FX_T("\\/:*?\"<>|"), c))
+        if ((unsigned)c < 32 || fx::tchr(FX_T("\\/:*?\"<>|"), c))
             return "a name cannot have any of  \\ / : * ? \" < > |  nor a control character";
     if (name.size() > 255)
         return "a name can have 255 characters at most";
@@ -82,8 +94,7 @@ std::string bad_name_why(const fx::PathStr& name, bool disk)
 // so "acao" finds "Ação" (and "ação" finds "Acao") -- the way names are sorted.
 void fold_search(fx::PathStr& s)
 {
-    for (fx::Char& c : s)
-        c = g_order[(uint16_t)c];
+    fx::map_units(s, g_order);
 }
 
 bool is_pattern(const fx::Char* needle, int n)
@@ -98,7 +109,8 @@ bool is_pattern(const fx::Char* needle, int n)
 // whole name, as Windows' own "*.mp3": the letters written are the hits.
 // Classic one-star backtracking: on a miss after a star, the star takes one
 // more letter and the hits from there are dropped.
-bool glob(const fx::Char* name, int len, const fx::Char* needle, int n, std::vector<int>* hits)
+// (This and what follows it to match_score() read a name in units: os.h.)
+bool glob(const fx::Unit* name, int len, const fx::Unit* needle, int n, std::vector<int>* hits)
 {
     int    i = 0, j = 0, star = -1, mark = 0;
     size_t hmark = 0;
@@ -126,7 +138,17 @@ bool glob(const fx::Char* name, int len, const fx::Char* needle, int n, std::vec
     return j == n;
 }
 
-int match(const fx::Char* name, int len, const fx::Char* needle, int n, bool partial, int* at, std::vector<int>* hits)
+namespace {
+
+inline bool has_wild(const fx::Unit* needle, int n)
+{
+    for (int k = 0; k < n; ++k)
+        if (needle[k] == FX_T('*') || needle[k] == FX_T('?'))
+            return true;
+    return false;
+}
+
+int match_units(const fx::Unit* name, int len, const fx::Unit* needle, int n, bool partial, int* at, std::vector<int>* hits)
 {
     if (n <= 0)
         return 2;
@@ -143,7 +165,7 @@ int match(const fx::Char* name, int len, const fx::Char* needle, int n, bool par
             hits->clear();
         return 0;
     }
-    const fx::Char first = needle[0];
+    const fx::Unit first = needle[0];
     for (int s = 0; s + n <= len; ++s) {
         if (g_order[(uint16_t)name[s]] != first)
             continue;
@@ -175,9 +197,7 @@ int match(const fx::Char* name, int len, const fx::Char* needle, int n, bool par
     return 0;
 }
 
-namespace {
-
-inline bool alnum(fx::Char c)
+inline bool alnum(fx::Unit c)
 {
     // Letters and digits of any script: what is not punctuation, a space or a symbol.
     if (c >= FX_T('0') && c <= FX_T('9'))
@@ -187,16 +207,16 @@ inline bool alnum(fx::Char c)
            (c >= 0x00C0 && c != 0x00D7 && c != 0x00F7 && !(c >= 0x2000 && c < 0x3000));
 }
 
-inline bool lower(fx::Char c) { return g_upper[(uint16_t)c] != c; }
+inline bool lower(fx::Unit c) { return g_upper[(uint16_t)c] != c; }
 
 // Where a word starts: the name's start, after a space or punctuation
 // ("my_report", "a-b", "x.y", "(1)"), a capital after a small letter
 // ("myReport"), digits after letters and letters after digits ("img2024").
-bool word_start(const fx::Char* name, int i)
+bool word_start(const fx::Unit* name, int i)
 {
     if (i == 0)
         return true;
-    const fx::Char a = name[i - 1], b = name[i];
+    const fx::Unit a = name[i - 1], b = name[i];
     if (!alnum(a))
         return alnum(b);
     if (lower(a) && alnum(b) && !digit(b) && !lower(b))
@@ -205,7 +225,7 @@ bool word_start(const fx::Char* name, int i)
 }
 
 // The stem's length: up to the last dot (a leading dot is part of the name).
-int stem_len(const fx::Char* name, int len)
+int stem_len(const fx::Unit* name, int len)
 {
     for (int i = len - 1; i > 0; --i)
         if (name[i] == FX_T('.'))
@@ -213,15 +233,13 @@ int stem_len(const fx::Char* name, int len)
     return len;
 }
 
-} // namespace
-
-int match_score(const fx::Char* name, int len, const fx::Char* needle, int n, bool partial, std::vector<int>* hits)
+int score_units(const fx::Unit* name, int len, const fx::Unit* needle, int n, bool partial, std::vector<int>* hits)
 {
     if (hits)
         hits->clear();
     if (n <= 0)
         return 0;
-    if (is_pattern(needle, n)) {
+    if (has_wild(needle, n)) {
         if (!glob(name, len, needle, n, hits))
             return 0;
         return 1000 - std::min(len, 500);   // the shorter name first
@@ -266,7 +284,7 @@ int match_score(const fx::Char* name, int len, const fx::Char* needle, int n, bo
     const int kMostDp = 512;
     if (len > kMostDp) {
         std::vector<int> greedy;
-        if (match(name, len, needle, n, true, nullptr, &greedy) != 1)
+        if (match_units(name, len, needle, n, true, nullptr, &greedy) != 1)
             return 0;
         int sc = 0;
         for (size_t q = 0; q < greedy.size(); ++q)
@@ -342,9 +360,27 @@ int match_score(const fx::Char* name, int len, const fx::Char* needle, int n, bo
     return top - std::min(len - n, 100) / 4;
 }
 
+} // namespace
+
+int match(const fx::Char* name, int len, const fx::Char* needle, int n, bool partial, int* at, std::vector<int>* hits)
+{
+    const fx::Units in(name, len), with(needle, n);
+    const int       kind = match_units(in.p, in.n, with.p, with.n, partial, at, hits);
+    in.back(at, hits);
+    return kind;
+}
+
+int match_score(const fx::Char* name, int len, const fx::Char* needle, int n, bool partial, std::vector<int>* hits)
+{
+    const fx::Units in(name, len), with(needle, n);
+    const int       score = score_units(in.p, in.n, with.p, with.n, partial, hits);
+    in.back(nullptr, hits);
+    return score;
+}
+
 int compare_natural(const fx::Char* a, int na, const fx::Char* b, int nb)
 {
-    const fx::Char* up  = g_order;
+    const fx::Unit* up  = g_order;
     int            tie = 0;   // the first place they differ only by an accent: what decides when nothing else does
     int i = 0, j = 0;
     while (i < na && j < nb) {
@@ -367,29 +403,37 @@ int compare_natural(const fx::Char* a, int na, const fx::Char* b, int nb)
             j = ej;
             continue;
         }
-        const fx::Char ua = up[(uint16_t)ca], ub = up[(uint16_t)cb];
+        // (Past the digits a letter is read as a unit: more than one of the
+        // name's own characters where it is not held in units.)
+        int            ni = i, nj = j;
+        const fx::Unit la = fx::unit_at(a, na, ni), lb = fx::unit_at(b, nb, nj);
+        const fx::Unit ua = up[(uint16_t)la], ub = up[(uint16_t)lb];
         if (ua != ub)
             return ua < ub ? -1 : 1;
         if (tie == 0) {
-            const fx::Char xa = g_upper[(uint16_t)ca], xb = g_upper[(uint16_t)cb];
+            const fx::Unit xa = g_upper[(uint16_t)la], xb = g_upper[(uint16_t)lb];
             if (xa != xb)
                 tie = xa < xb ? -1 : 1;
         }
-        ++i;
-        ++j;
+        i = ni;
+        j = nj;
     }
     if (i < na) return 1;
     if (j < nb) return -1;
     if (tie != 0)
         return tie;
-    return na < nb ? -1 : na > nb ? 1 : 0;
+    if (na != nb)
+        return na < nb ? -1 : 1;
+    // The same but for case, where case tells two names apart: by their own text.
+    const int own = fx::kNamesFold ? 0 : fx::tmemcmp(a, b, (size_t)na);
+    return own < 0 ? -1 : own > 0 ? 1 : 0;
 }
 
 uint64_t name_hash(const fx::Char* name, int len)
 {
     uint64_t h = 1469598103934665603ull;   // FNV-1a over the upper-cased units
     for (int i = 0; i < len; ++i) {
-        h ^= (uint64_t)g_upper[(uint16_t)name[i]];
+        h ^= fx::kNamesFold ? (uint64_t)g_upper[(uint16_t)name[i]] : (uint64_t)(uint16_t)name[i];
         h *= 1099511628211ull;
     }
     return h;
@@ -400,7 +444,7 @@ bool same_name(const fx::Char* a, int na, const fx::Char* b, int nb)
     if (na != nb)
         return false;
     for (int i = 0; i < na; ++i)
-        if (g_upper[(uint16_t)a[i]] != g_upper[(uint16_t)b[i]])
+        if (fx::kNamesFold ? g_upper[(uint16_t)a[i]] != g_upper[(uint16_t)b[i]] : a[i] != b[i])
             return false;
     return true;
 }

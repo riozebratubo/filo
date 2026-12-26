@@ -104,9 +104,20 @@ struct Read
     std::vector<fx::PathStr>  paths;
     std::vector<uint32_t>     attrs;
     std::vector<int64_t>      c, m, a;      // FILETIME ticks, UTC
+    std::vector<uint32_t>     mode, uid, gid;   // (os::caps().permissions)
     bool                      folder = false;
     uint32_t                  flags  = 0;   // what the drive can do
 };
+
+// The owner and group shown (""; the items differ), and what the window's
+// permissions part says to change (access(), taken by the apply() after it).
+std::string g_uid, g_gid;
+struct Access
+{
+    uint32_t    on = 0, off = 0;
+    std::string owner, group;
+};
+Access g_access;
 
 // Which open() is the last asked: an older one's answer is dropped.
 uint32_t g_asked = 0;
@@ -126,7 +137,7 @@ void show(int pane, const Read& r)
         return text_of(v[0]);
     };
     const fx::PathStr&  p0   = g_paths[0];
-    const size_t        cut  = p0.find_last_of(FX_T('\\'));
+    const size_t        cut  = p0.find_last_of(fx::kSep);
     // A drive's root ("C:\") has nothing after its '\': it is its own name, in
     // no folder (the title was empty, and "C:" stood as where it is).
     const bool root = cut != fx::PathStr::npos && cut + 1 >= p0.size();
@@ -153,6 +164,30 @@ void show(int pane, const Read& r)
         cloud = cloud || (x & kCloud);
     ui::Props::set_cloud(cloud);
     ui::Props::set_pinned(state_of(r.attrs, kPinned));
+    // Who may do what: the bits every item has, and those they differ on; the
+    // owner and the group when every item has the same.
+    uint32_t every = 07777, some = 0;
+    for (uint32_t x : r.mode) {
+        every &= x;
+        some |= x;
+    }
+    g_uid = g_gid = std::string();
+    if (os::caps().permissions) {
+        bool one_user = true, one_group = true;
+        for (size_t i = 1; i < r.uid.size(); ++i) {
+            one_user  = one_user && r.uid[i] == r.uid[0];
+            one_group = one_group && r.gid[i] == r.gid[0];
+        }
+        if (one_user)
+            g_uid = os::user_name(r.uid[0]);
+        if (one_group)
+            g_gid = os::group_name(r.gid[0]);
+    }
+    g_access = Access();
+    ui::Props::set_modeOn((int)every);
+    ui::Props::set_modeMixed((int)(some & ~every));
+    ui::Props::set_owner(g_uid);
+    ui::Props::set_group(g_gid);
     ui::Props::set_openSerial(ui::Props::openSerial() + 1);
 }
 
@@ -179,6 +214,9 @@ void open(int pane, const std::vector<fx::PathStr>& paths)
             r->c.push_back(d.ctime);
             r->m.push_back(d.mtime);
             r->a.push_back(d.atime);
+            r->mode.push_back(d.mode);
+            r->uid.push_back(d.uid);
+            r->gid.push_back(d.gid);
             r->folder = r->folder || (d.attrs & os::kAttrDir);
         }
         if (!r->paths.empty()) {
@@ -237,6 +275,16 @@ std::string date_text(int year, int month, int day, int hour, int minute, int se
     return buf;
 }
 
+void access(int mode_on, int mode_off, const std::string& owner, const std::string& group)
+{
+    g_access.on    = (uint32_t)mode_on;
+    g_access.off   = (uint32_t)mode_off;
+    g_access.owner = owner;
+    g_access.group = group;
+}
+
+int bit_state(int on, int mixed, int bit) { return (mixed & bit) ? 2 : (on & bit) ? 1 : 0; }
+
 void apply(bool set_created, const std::string& created, bool set_modified, const std::string& modified, bool set_accessed,
            const std::string& accessed, int read_only, int hidden, int system, int archive, int not_indexed, int compressed,
            int encrypted, int pinned, bool recursive, int created_from, int modified_from, int accessed_from)
@@ -285,9 +333,32 @@ void apply(bool set_created, const std::string& created, bool set_modified, cons
     if (!ui::Props::cloud())
         ch.pin = -1;
     ch.recursive = recursive;
+    if (!os::caps().setCreated)
+        ch.set_created = false;
+    if (os::caps().permissions) {
+        const Access a = g_access;
+        g_access       = Access();
+        ch.mode_on     = a.on & 07777;
+        ch.mode_off    = a.off & 07777 & ~ch.mode_on;
+        if (!a.owner.empty() && a.owner != g_uid) {
+            if (!os::user_id(a.owner, ch.uid)) {
+                bridge::note(g_pane, "Nothing was changed: there is no user called " + a.owner, 6000);
+                return;
+            }
+            ch.set_owner = true;
+        }
+        if (!a.group.empty() && a.group != g_gid) {
+            if (!os::group_id(a.group, ch.gid)) {
+                bridge::note(g_pane, "Nothing was changed: there is no group called " + a.group, 6000);
+                return;
+            }
+            ch.set_group = true;
+        }
+    }
     // Nothing asked to change: no job, and no undo step that undoes nothing.
     if (!ch.set_created && !ch.set_modified && !ch.set_accessed && ch.attrs_on == 0 && ch.attrs_off == 0 &&
-        ch.compress < 0 && ch.encrypt < 0 && ch.pin < 0) {
+        ch.compress < 0 && ch.encrypt < 0 && ch.pin < 0 && ch.mode_on == 0 && ch.mode_off == 0 && !ch.set_owner &&
+        !ch.set_group) {
         bridge::note(g_pane, "Nothing was changed", 3000);
         return;
     }

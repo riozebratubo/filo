@@ -55,7 +55,7 @@ SetPtr make(const fx::PathStr& dir, std::vector<fx::PathStr> list)
 // A folder's path as a key: without its last '\' (a drive's root keeps it), folded.
 fx::PathStr trimmed(fx::PathStr dir)
 {
-    while (dir.size() > 3 && dir.back() == FX_T('\\'))
+    while (dir.size() > fx::kRootLen && dir.back() == fx::kSep)
         dir.pop_back();
     return dir;
 }
@@ -70,19 +70,19 @@ fx::PathStr join_dir(const fx::PathStr& dir, const fx::PathStr& rest)
 {
     if (rest.empty())
         return dir;
-    return dir.empty() || dir.back() == FX_T('\\') ? dir + rest : dir + FX_T("\\") + rest;
+    return dir.empty() || dir.back() == fx::kSep ? dir + rest : dir + FX_SEP + rest;
 }
 
 // "C:\a\b.txt" -> "C:\a" and "b.txt"; a drive's root -> "C:\".
 bool split_path(const fx::PathStr& given, fx::PathStr& parent, fx::PathStr& leaf)
 {
     const fx::PathStr  path = trimmed(given);
-    const size_t       cut  = path.find_last_of(FX_T('\\'));
+    const size_t       cut  = path.find_last_of(fx::kSep);
     if (cut == fx::PathStr::npos || cut + 1 >= path.size())
         return false;
     parent = path.substr(0, cut);
     if (parent.size() == 2 && parent[1] == FX_T(':'))
-        parent += FX_T('\\');
+        parent += fx::kSep;
     leaf = path.substr(cut + 1);
     return !parent.empty();
 }
@@ -114,7 +114,7 @@ void put_locked(const fx::PathStr& key, SetPtr s)
 
 void changed() { g_gen.fetch_add(1, std::memory_order_acq_rel); }
 
-fx::PathStr file() { return cfg::folder() + FX_T("\\marks.txt"); }
+fx::PathStr file() { return cfg::folder() + FX_SEP FX_T("marks.txt"); }
 
 // ---- saving ----------------------------------------------------------------------
 
@@ -233,8 +233,8 @@ const Cache& cache_for(const Listing& l)
         c.own    = find_locked(key_of(l.dir));
         c.any    = c.own != nullptr;
         c.prefix = key_of(l.dir);
-        if (c.prefix.empty() || c.prefix.back() != FX_T('\\'))
-            c.prefix += FX_T('\\');
+        if (c.prefix.empty() || c.prefix.back() != fx::kSep)
+            c.prefix += fx::kSep;
         c.below = c.any;
         if (!c.below)
             for (const auto& it : g_sets)
@@ -498,7 +498,7 @@ bool moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs, std::v
             }
             // A folder: the marks in it and under it, to where it went.
             const fx::PathStr old_key = key_of(pr.first);
-            const fx::PathStr old_pre = old_key + FX_T("\\");
+            const fx::PathStr old_pre = old_key + FX_SEP;
             const fx::PathStr to_path = trimmed(pr.second);
             std::vector<fx::PathStr> keys;
             for (const auto& it : g_sets)

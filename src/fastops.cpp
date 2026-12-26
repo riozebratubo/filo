@@ -53,35 +53,37 @@ const uint32_t kDirAttrs = os::kAttrReadOnly | os::kAttrHidden | os::kAttrSystem
 
 fx::PathStr upper(fx::PathStr s)
 {
-    os::upper(s);
+    os::name_key(s);
     return s;
 }
 
 fx::PathStr leaf_of(const fx::PathStr& p)
 {
-    const size_t cut = p.find_last_of(FX_T('\\'));
+    const size_t cut = p.find_last_of(fx::kSep);
     return cut == fx::PathStr::npos ? p : p.substr(cut + 1);
 }
 
 // "C:\a\b" -> "C:\a", "C:\a" -> "C:\", "\\srv\share\a" -> "\\srv\share".
 fx::PathStr parent_of(const fx::PathStr& p)
 {
-    const size_t cut = p.find_last_of(FX_T('\\'));
+    const size_t cut = p.find_last_of(fx::kSep);
     if (cut == fx::PathStr::npos)
         return fx::PathStr();
     if (cut == 2 && p.size() > 3 && p[1] == FX_T(':'))
         return p.substr(0, 3);
+    if (cut == 0 && !fx::kDrivePaths)
+        return p.substr(0, 1);   // "/a" -> "/"
     return p.substr(0, cut);
 }
 
 fx::PathStr join(const fx::PathStr& dir, const fx::PathStr& name)
 {
-    if (!dir.empty() && dir.back() == FX_T('\\'))
+    if (!dir.empty() && dir.back() == fx::kSep)
         return dir + name;
-    return dir + FX_T('\\') + name;
+    return dir + fx::kSep + name;
 }
 
-size_t depth_of(const fx::PathStr& p) { return (size_t)std::count(p.begin(), p.end(), FX_T('\\')); }
+size_t depth_of(const fx::PathStr& p) { return (size_t)std::count(p.begin(), p.end(), fx::kSep); }
 
 // The system's half (src/fastops_os.h), under the names the engine had for them.
 using sys::attrs_of;
@@ -113,11 +115,11 @@ bool same_meta(const fx::PathStr& a, const fx::PathStr& b)
 bool inside(const fx::PathStr& inner, const fx::PathStr& outer)
 {
     fx::PathStr i = upper(inner), o = upper(outer);
-    while (!i.empty() && i.back() == FX_T('\\'))
+    while (!i.empty() && i.back() == fx::kSep)
         i.pop_back();
-    while (!o.empty() && o.back() == FX_T('\\'))
+    while (!o.empty() && o.back() == fx::kSep)
         o.pop_back();
-    return i == o || (i.size() > o.size() && i.compare(0, o.size(), o) == 0 && i[o.size()] == FX_T('\\'));
+    return i == o || (i.size() > o.size() && i.compare(0, o.size(), o) == 0 && i[o.size()] == fx::kSep);
 }
 
 // A file deleted, read-only or not (a link to one: the link).
@@ -131,13 +133,17 @@ bool remove_dir(const fx::PathStr& p) { return delete_item(p); }
 bool is_root(const fx::PathStr& path)
 {
     fx::PathStr p = path;
-    while (p.size() > 1 && p.back() == FX_T('\\'))
+    while (p.size() > 1 && p.back() == fx::kSep)
         p.pop_back();
+    // One tree: its root, and where another volume is put into it (its own
+    // folder is on one volume, the folder it is in on another).
+    if (!fx::kDrivePaths)
+        return p.size() <= 1 || !disks::same_volume(p, parent_of(p));
     if (p.size() == 2 && p[1] == FX_T(':'))
         return true;
-    if (p.size() > 2 && p[0] == FX_T('\\') && p[1] == FX_T('\\')) {
-        const size_t a = p.find(FX_T('\\'), 2);
-        return a == fx::PathStr::npos || p.find(FX_T('\\'), a + 1) == fx::PathStr::npos;
+    if (p.size() > 2 && p[0] == fx::kSep && p[1] == fx::kSep) {
+        const size_t a = p.find(fx::kSep, 2);
+        return a == fx::PathStr::npos || p.find(fx::kSep, a + 1) == fx::PathStr::npos;
     }
     return false;
 }
@@ -171,8 +177,8 @@ fx::PathStr volume_key(const fx::PathStr& p)
     if (s.size() >= 2 && s[1] == FX_T(':'))
         return upper(s.substr(0, 2));
     if (s.compare(0, 2, FX_T("\\\\")) == 0) {
-        const size_t a = s.find(FX_T('\\'), 2);
-        const size_t b = a == fx::PathStr::npos ? a : s.find(FX_T('\\'), a + 1);
+        const size_t a = s.find(fx::kSep, 2);
+        const size_t b = a == fx::PathStr::npos ? a : s.find(fx::kSep, a + 1);
         return upper(s.substr(0, b));
     }
     return upper(s);
@@ -409,7 +415,7 @@ private:
 };
 
 // The process number a journal's name starts with ("1234-...jrn").
-unsigned long pid_of(const fx::PathStr& name) { return std::wcstoul(name.c_str(), nullptr, 10); }
+unsigned long pid_of(const fx::PathStr& name) { return fx::ttoul(name.c_str(), nullptr, 10); }
 
 // A temporary name beside `dst` for a copy that replaces it.
 fx::PathStr part_name(const fx::PathStr& dst, const fx::PathStr& tag)
@@ -418,7 +424,7 @@ fx::PathStr part_name(const fx::PathStr& dst, const fx::PathStr& tag)
     fx::PathStr        p    = FX_T(".") + name + FX_T(".") + tag + FX_T(".filopart");
     if (p.size() > 255) {
         fx::Char h[20];
-        swprintf(h, 20, FX_T("%016llx"), (unsigned long long)std::hash<fx::PathStr>()(upper(name)));
+        FX_SPRINTF(h, 20, FX_T("%016llx"), (unsigned long long)std::hash<fx::PathStr>()(upper(name)));
         p = FX_T(".~") + tag + FX_T("-") + h + FX_T(".filopart");
     }
     return join(parent_of(dst), p);
@@ -484,12 +490,12 @@ bool walk_new(const fx::PathStr& src, const fx::PathStr& dst, uint32_t attrs, ui
             const fx::Char* n = fd.name;
             if (n[0] == FX_T('.') && (n[1] == 0 || (n[1] == FX_T('.') && n[2] == 0)))
                 return true;
-            if (fd.link || !journal_safe(n)) {
+            if ((fd.link && !sys::copies_links()) || !journal_safe(n)) {
                 ok = false;
                 return false;
             }
             const fx::PathStr a = join(at.first, n), b = join(at.second, n);
-            if (fd.attrs & os::kAttrDir) {
+            if ((fd.attrs & os::kAttrDir) && !fd.link) {
                 p.dirs.push_back(b);
                 p.dir_units.push_back(unit);
                 p.new_dirs.push_back({ a, b });
@@ -798,7 +804,7 @@ void remove_verified(const std::vector<const Copied*>& files, std::vector<fx::Pa
         remove_dir(d);
 }
 
-fx::PathStr pid_text() { return std::to_wstring(os::pid()); }
+fx::PathStr pid_text() { return fx::to_text(os::pid()); }
 
 uint64_t now_ticks()
 {
@@ -967,7 +973,7 @@ void Transfer::Impl::start_journal()
         return;   // (renames are done at once: nothing worth carrying on)
     static std::atomic<unsigned> n{ 0 };
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    const fx::PathStr stem = pid_text() + FX_T("-") + std::to_wstring(ms) + FX_T("-") + std::to_wstring(n++);
+    const fx::PathStr stem = pid_text() + FX_T("-") + fx::to_text(ms) + FX_T("-") + fx::to_text(n++);
     const fx::PathStr path = join(dir, stem + FX_T(".jrn"));
     jr = Journal::open(path, true);
     if (!jr) {
@@ -975,17 +981,17 @@ void Transfer::Impl::start_journal()
         return;
     }
     tag = stem;
-    jr->record({ FX_T("B"), move ? FX_T("m") : FX_T("c"), std::to_wstring((int)verify), tag, title, std::to_wstring(started) });
+    jr->record({ FX_T("B"), move ? FX_T("m") : FX_T("c"), fx::to_text((int)verify), tag, title, fx::to_text(started) });
     for (const Unit& u : units)
         jr->record({ FX_T("U"), u.replace ? FX_T("1") : FX_T("0"), u.src, u.dst });
     for (size_t i = 0; i < plan.dirs.size(); ++i)
-        jr->record({ FX_T("D"), std::to_wstring(i < plan.dir_units.size() ? plan.dir_units[i] : 0), plan.dirs[i] });
+        jr->record({ FX_T("D"), fx::to_text(i < plan.dir_units.size() ? plan.dir_units[i] : 0), plan.dirs[i] });
     for (const auto& d : plan.new_dirs)
         jr->record({ FX_T("N"), d.first, d.second });
     for (uint32_t w : plan.whole)
-        jr->record({ FX_T("W"), std::to_wstring(w) });
+        jr->record({ FX_T("W"), fx::to_text(w) });
     for (const Task& t : plan.tasks)
-        jr->record({ FX_T("T"), t.rename ? FX_T("r") : FX_T("c"), t.replace ? FX_T("1") : FX_T("0"), std::to_wstring(t.size), std::to_wstring(t.unit), t.src, t.dst });
+        jr->record({ FX_T("T"), t.rename ? FX_T("r") : FX_T("c"), t.replace ? FX_T("1") : FX_T("0"), fx::to_text(t.size), fx::to_text(t.unit), t.src, t.dst });
     jr->record({ FX_T("P") });
     if (!jr->sync()) {
         dil::log_info("filo", "fastops: the journal %s could not be written", narrow(path).c_str());
@@ -1023,10 +1029,10 @@ std::unique_ptr<Transfer> Transfer::resume(const fx::PathStr& journal, Control c
     std::unique_ptr<Transfer> t(new Transfer({}, false, Verify::Off, fx::PathStr(), std::move(c)));
     Impl& d   = *t->d_;
     d.move    = records[0][1] == FX_T("m");
-    d.verify  = (Verify)std::max(0, std::min(2, _wtoi(records[0][2].c_str())));
+    d.verify  = (Verify)std::max(0, std::min(2, fx::ttoi(records[0][2].c_str())));
     d.tag     = records[0][3];
     d.title   = records[0][4];
-    d.started = records[0].size() >= 6 ? _wcstoui64(records[0][5].c_str(), nullptr, 10) : 0;
+    d.started = records[0].size() >= 6 ? fx::ttou64(records[0][5].c_str(), nullptr, 10) : 0;
     d.cut     = written_ticks(journal);   // (before it is written again below)
     d.planned = true;
     std::vector<Task>          tasks;
@@ -1036,25 +1042,25 @@ std::unique_ptr<Transfer> Transfer::resume(const fx::PathStr& journal, Control c
         if (k == FX_T("U") && r.size() == 4)
             d.units.push_back({ r[2], r[3], r[1] == FX_T("1") });
         else if (k == FX_T("D") && r.size() == 3) {
-            d.plan.dir_units.push_back((uint32_t)_wtoi(r[1].c_str()));
+            d.plan.dir_units.push_back((uint32_t)fx::ttoi(r[1].c_str()));
             d.plan.dirs.push_back(r[2]);
         } else if (k == FX_T("N") && r.size() == 3) {
             d.plan.new_dirs.push_back({ r[1], r[2] });
             d.plan.new_dir_attrs.push_back(os::kAttrNone);   // (not in the journal: asked at the end)
         }
         else if (k == FX_T("W") && r.size() == 2)
-            d.plan.whole.push_back((uint32_t)_wtoi(r[1].c_str()));
+            d.plan.whole.push_back((uint32_t)fx::ttoi(r[1].c_str()));
         else if (k == FX_T("T") && r.size() == 7) {
             Task x;
             x.rename  = r[1] == FX_T("r");
             x.replace = r[2] == FX_T("1");
-            x.size    = _wcstoui64(r[3].c_str(), nullptr, 10);
-            x.unit    = (uint32_t)_wtoi(r[4].c_str());
+            x.size    = fx::ttou64(r[3].c_str(), nullptr, 10);
+            x.unit    = (uint32_t)fx::ttoi(r[4].c_str());
             x.src     = r[5];
             x.dst     = r[6];
             tasks.push_back(std::move(x));
         } else if (k == FX_T("F") && r.size() == 2)
-            finished.insert((size_t)_wtoi(r[1].c_str()));
+            finished.insert((size_t)fx::ttoi(r[1].c_str()));
     }
     d.sized();
     // A unit copied as a new folder: its destination is one of the copied
@@ -1267,6 +1273,7 @@ Outcome Transfer::run()
     // only for those with an attribute to carry.)
     for (size_t i = 0; i < p.new_dirs.size(); ++i) {
         const auto& nd    = p.new_dirs[i];
+        sys::carry_folder(nd.first, nd.second);   // (each is a folder the job made: one merged into is no unit of this list)
         const uint32_t known = i < p.new_dir_attrs.size() ? p.new_dir_attrs[i] : os::kAttrNone;
         const uint32_t a     = known != os::kAttrNone ? known : attrs_of(nd.first);
         if (a == os::kAttrNone || !(a & kDirAttrs))
@@ -1433,7 +1440,10 @@ std::vector<Interrupted> interrupted(const std::function<bool(unsigned long)>& a
     bool                      opened = false;
     os::list_dir(long_path(join(dir, FX_T("*"))), 0, [&](const os::DirItem& fd) {
         const fx::PathStr name = fd.name;
-        if (!(fd.attrs & os::kAttrDir) && name.size() >= 4 && upper(name.substr(name.size() - 4)) == FX_T(".JRN"))
+        // (As written, or in the case a system that folds names gave it: where
+        // names are not folded, upper() leaves ".jrn" as it is.)
+        const fx::PathStr ext = name.size() >= 4 ? name.substr(name.size() - 4) : fx::PathStr();
+        if (!(fd.attrs & os::kAttrDir) && (ext == FX_T(".jrn") || upper(ext) == FX_T(".JRN")))
             names.push_back(name);
         return true;
     }, &opened);
@@ -1483,7 +1493,7 @@ void forget(const fx::PathStr& journal)
     Records records;
     if (read_records(journal, records) && !records.empty() && records[0].size() >= 5 && records[0][0] == FX_T("B")) {
         const fx::PathStr                tag     = records[0][3];
-        const uint64_t                   started = records[0].size() >= 6 ? _wcstoui64(records[0][5].c_str(), nullptr, 10) : 0;
+        const uint64_t                   started = records[0].size() >= 6 ? fx::ttou64(records[0][5].c_str(), nullptr, 10) : 0;
         const uint64_t                   cut     = written_ticks(journal);
         std::unordered_set<fx::PathStr>  finished;
         for (const auto& r : records)
@@ -1494,7 +1504,7 @@ void forget(const fx::PathStr& journal)
             if (r[0] != FX_T("T") || r.size() != 7)
                 continue;
             const size_t k = i++;
-            if (r[1] == FX_T("r") || finished.count(std::to_wstring(k)))
+            if (r[1] == FX_T("r") || finished.count(fx::to_text(k)))
                 continue;
             const fx::PathStr &src = r[5], &dst = r[6];
             if (r[2] == FX_T("1"))
@@ -1708,9 +1718,11 @@ bool set_item_attrs(const fx::PathStr& path, unsigned long attrs) { return set_o
 
 bool plain_path(const fx::PathStr& p)
 {
-    const bool drive = p.size() >= 3 && p[1] == FX_T(':') && p[2] == FX_T('\\') &&
+    if (!fx::kDrivePaths)
+        return !p.empty() && p[0] == fx::kSep;   // (the bin's own folders: with the stage that brings the bin)
+    const bool drive = p.size() >= 3 && p[1] == FX_T(':') && p[2] == fx::kSep &&
                        ((p[0] >= FX_T('A') && p[0] <= FX_T('Z')) || (p[0] >= FX_T('a') && p[0] <= FX_T('z')));
-    const bool unc = p.size() > 2 && p[0] == FX_T('\\') && p[1] == FX_T('\\') && p[2] != FX_T('?') && p[2] != FX_T('.');
+    const bool unc = p.size() > 2 && p[0] == fx::kSep && p[1] == fx::kSep && p[2] != FX_T('?') && p[2] != FX_T('.');
     if (!drive && !unc)
         return false;
     // The Recycle Bin's own folder: its items go with their records, the shell's way.

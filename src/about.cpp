@@ -50,7 +50,7 @@ fx::PathStr exe_path() { return os::exe_path(); }
 
 fx::PathStr folder_of(const fx::PathStr& path)
 {
-    const size_t slash = path.find_last_of(FX_T('\\'));
+    const size_t slash = path.find_last_of(fx::kSep);
     return slash == fx::PathStr::npos ? path : path.substr(0, slash);
 }
 
@@ -112,7 +112,7 @@ std::string windows_open_text()
 // A file Filo keeps, or that it is not written yet.
 std::string kept(const fx::PathStr& folder, const fx::Char* name)
 {
-    const fx::PathStr path = folder + FX_T("\\") + name;
+    const fx::PathStr path = folder + FX_SEP + name;
     if (os::attrs(long_path(path)) == os::kAttrNone)
         return narrow(path) + "  (not written yet)";
     return narrow(path);
@@ -245,7 +245,7 @@ void make()
     const fx::PathStr exe      = exe_path();
     const fx::PathStr exe_dir  = folder_of(exe);
     const fx::PathStr  folder   = cfg::folder();
-    const bool         portable = _wcsicmp(folder.c_str(), exe_dir.c_str()) == 0;
+    const bool         portable = fx::ticmp(folder.c_str(), exe_dir.c_str()) == 0;
     // The exe's time and size, asked once (they were asked apart, the exe's path each time).
     os::Info   exe_data;
     const bool exe_known = !exe.empty() && os::stat(long_path(exe), exe_data);
@@ -273,19 +273,19 @@ void make()
     // Filo's own copies and moves, step by step, while they run: what an
     // Interrupted one resumes from (src/fastops.h; the folder is made at start).
     {
-        const fx::PathStr jobs = folder + FX_T("\\jobs");
+        const fx::PathStr jobs = folder + FX_SEP FX_T("jobs");
         rows.push_back(row(Fact, "Copy and move journals", narrow(jobs), narrow(jobs)));
     }
     // Only there while something is to clean up after a Filo that was killed
     // (or while an extract or a phone copy runs): its absence is the usual.
     {
-        const fx::PathStr pending = folder + FX_T("\\pending.json");
+        const fx::PathStr pending = folder + FX_SEP FX_T("pending.json");
         rows.push_back(row(Fact, "Left to clean up",
                            narrow(pending) + (os::attrs(long_path(pending)) == os::kAttrNone
                                                   ? "  (nothing now)" : "")));
         // Phone items a copy over them set aside (src/mtp.h keep_asides): only
         // while such a copy runs, or after one broke off until put back.
-        const fx::PathStr asides = folder + FX_T("\\device-asides.txt");
+        const fx::PathStr asides = folder + FX_SEP FX_T("device-asides.txt");
         rows.push_back(row(Fact, "Left to put back on a device",
                            narrow(asides) + (os::attrs(long_path(asides)) == os::kAttrNone
                                                  ? "  (nothing now)" : "")));

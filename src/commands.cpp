@@ -148,7 +148,7 @@ std::string clash_text(int index, int key, int mods, bool over)
     return std::string();
 }
 
-fx::PathStr file() { return cfg::folder() + FX_T("\\commands.json"); }
+fx::PathStr file() { return cfg::folder() + FX_SEP FX_T("commands.json"); }
 
 void write()
 {
@@ -304,14 +304,14 @@ fx::PathStr quoted(const fx::PathStr& path)
     if (!path.empty() && path.find_first_of(FX_T(" \t&()[]{}^=;!'+,`~%<>|")) == fx::PathStr::npos)
         return path;
     fx::PathStr out = FX_T("\"") + path;
-    if (!path.empty() && path.back() == FX_T('\\'))
-        out += FX_T('\\');
+    if (!path.empty() && path.back() == fx::kSep)
+        out += fx::kSep;
     return out + FX_T("\"");
 }
 
 fx::PathStr leaf(const fx::PathStr& path)
 {
-    const size_t cut = path.find_last_of(FX_T('\\'));
+    const size_t cut = path.find_last_of(fx::kSep);
     return cut == fx::PathStr::npos || cut + 1 >= path.size() ? path : path.substr(cut + 1);
 }
 
@@ -373,7 +373,7 @@ fx::PathStr expand(fx::PathStr text, const std::vector<fx::PathStr>& items, cons
         bool put = false;
         if (text[at] == FX_T('{'))
             for (const Sub& s : subs) {
-                const size_t len = wcslen(s.key);
+                const size_t len = fx::tlen(s.key);
                 if (text.compare(at, len, s.key) == 0) {
                     const bool next_q = at + len < text.size() && text[at + len] == FX_T('"');
                     const bool whole  = in_q && at > 0 && text[at - 1] == FX_T('"') && next_q;
@@ -384,8 +384,8 @@ fx::PathStr expand(fx::PathStr text, const std::vector<fx::PathStr>& items, cons
                         in_q = false;
                     } else if (in_q) {
                         fx::PathStr v = s.inside;
-                        if (next_q && !v.empty() && v.back() == FX_T('\\'))
-                            v += FX_T('\\');
+                        if (next_q && !v.empty() && v.back() == fx::kSep)
+                            v += fx::kSep;
                         out += v;
                         at += len;
                     } else {

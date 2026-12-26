@@ -179,7 +179,8 @@ fx::PathStr error_text(long hr);
 bool perform(Job& j, Kind kind, const std::vector<Leaf>& leaves, uint32_t flags, std::vector<journal::Pair>& pairs);
 
 // One item to `want`: the dates given, the basic attributes, compression,
-// encryption and the cloud pin. `set_*` say which dates. False with `why` on a failure.
+// encryption and the cloud pin; where os::caps().permissions, its mode, owner
+// and group as `want` has them. `set_*` say which dates. False with `why` on a failure.
 bool apply_meta(const fx::PathStr& path, const journal::Meta& want, bool set_c, bool set_m, bool set_a,
                 uint32_t on, uint32_t off, int compress, int encrypt, int pin, fx::PathStr& why);
 
@@ -205,6 +206,9 @@ void* front_window();
 // A job's thread readied for the system's engine, and let go at its end.
 bool thread_begin();
 void thread_end(bool begun);
+// The job that thread runs, said once it began (what the engine asks the
+// user is asked in that job's name, and its Cancel is the job's).
+void thread_job(Job& j);
 
 } // namespace sys
 

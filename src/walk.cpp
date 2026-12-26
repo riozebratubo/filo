@@ -46,8 +46,8 @@ bool staging_folder(uint32_t attrs, const fx::Char* name, int len)
     if (!(attrs & os::kAttrDir))
         return false;
     for (const fx::Char* prefix : { FX_T(".filo-extract-") }) {
-        const int n = (int)wcslen(prefix);
-        if (len > n && wcsncmp(name, prefix, (size_t)n) == 0)
+        const int n = (int)fx::tlen(prefix);
+        if (len > n && fx::tncmp(name, prefix, (size_t)n) == 0)
             return true;
     }
     return false;
@@ -91,8 +91,8 @@ void worker(std::shared_ptr<Shared> sp)
 
         fx::PathStr dir = s.root;
         if (!rel.empty()) {
-            if (dir.back() != FX_T('\\'))
-                dir += FX_T('\\');
+            if (dir.back() != fx::kSep)
+                dir += fx::kSep;
             dir += rel;
         }
         subs.clear();
@@ -113,7 +113,7 @@ void worker(std::shared_ptr<Shared> sp)
             if (is_dir && !(d.attrs & os::kAttrLink)) {
                 fx::PathStr sub = rel;
                 if (!sub.empty())
-                    sub += FX_T('\\');
+                    sub += fx::kSep;
                 sub.append(name, (size_t)d.len);
                 subs.push_back(std::move(sub));
             }

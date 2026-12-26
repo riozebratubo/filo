@@ -68,7 +68,7 @@ const size_t      kMaxViews = 3000;
 
 fx::PathStr lowered(fx::PathStr s)
 {
-    os::lower(s);
+    os::name_key_low(s);
     return s;
 }
 
@@ -106,7 +106,7 @@ bool same_folder(const fx::PathStr& a, const fx::PathStr& b)
     return os::same_text(a, b);
 }
 
-fx::PathStr file() { return cfg::folder() + FX_T("\\session.json"); }
+fx::PathStr file() { return cfg::folder() + FX_SEP FX_T("session.json"); }
 
 dil::json::Value to_json(const Geo& g)
 {
@@ -572,7 +572,7 @@ namespace {
 // A path without its last '\' (a drive's root keeps it).
 fx::PathStr trimmed(fx::PathStr s)
 {
-    while (s.size() > 3 && s.back() == FX_T('\\'))
+    while (s.size() > fx::kRootLen && s.back() == fx::kSep)
         s.pop_back();
     return s;
 }
@@ -639,7 +639,7 @@ void paths_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs, 
             const auto it = to_of.find(low.substr(0, cut));
             if (it != to_of.end())
                 return it->second + path.substr(cut);
-            const size_t up = low.find_last_of(FX_T('\\'), cut - 1);
+            const size_t up = low.find_last_of(fx::kSep, cut - 1);
             if (up == fx::PathStr::npos)
                 break;
             cut = up;

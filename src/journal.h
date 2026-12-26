@@ -36,6 +36,8 @@ struct Meta
     uint64_t modified = 0;
     uint64_t accessed = 0;
     uint32_t attrs    = 0;   // FILE_ATTRIBUTE_*
+    // Where os::caps().permissions: who may do what with it, and whose it is.
+    uint32_t mode = 0, uid = 0, gid = 0;
 };
 
 struct Pair

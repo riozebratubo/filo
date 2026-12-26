@@ -1,0 +1,6 @@
+{
+  "id": "com.dil.filo",
+  "categories": "System;FileTools;FileManager;",
+  "mime_types": ["inode/directory"],
+  "single_instance": false
+}

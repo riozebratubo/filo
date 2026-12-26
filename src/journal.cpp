@@ -62,7 +62,7 @@ RedoOut g_redo_out;
 
 fx::PathStr upper(fx::PathStr s)
 {
-    os::upper(s);
+    os::name_key(s);
     return s;
 }
 
@@ -72,15 +72,17 @@ fx::PathStr pair_key(const Pair& p) { return upper(p.from.empty() ? p.to : p.fro
 
 fx::PathStr leaf_of(const fx::PathStr& p)
 {
-    const size_t cut = p.find_last_of(FX_T('\\'));
+    const size_t cut = p.find_last_of(fx::kSep);
     return cut == fx::PathStr::npos ? p : p.substr(cut + 1);
 }
 
 fx::PathStr parent_of(const fx::PathStr& p)
 {
-    const size_t cut = p.find_last_of(FX_T('\\'));
+    const size_t cut = p.find_last_of(fx::kSep);
     if (cut == fx::PathStr::npos)
         return fx::PathStr();
+    if (cut == 0 && !fx::kDrivePaths)
+        return p.substr(0, 1);   // "/a" -> "/"
     return cut == 2 && p.size() > 1 && p[1] == FX_T(':') ? p.substr(0, 3) : p.substr(0, cut);
 }
 
@@ -143,8 +145,9 @@ bool run_undo(const Step& s, int pane)
     case What::Copy:
     case What::Compress:
     case What::Extract: {
-        // What was made goes to the Recycle Bin (one archive, however many sources).
-        r.kind = jobs::Kind::Recycle;
+        // What was made goes to the Recycle Bin (one archive, however many
+        // sources); for good where there is none -- asked first (device_deletes()).
+        r.kind = os::caps().trash ? jobs::Kind::Recycle : jobs::Kind::Delete;
         std::unordered_set<fx::PathStr> seen;    // (a set: a list was n * n comparisons)
         for (const Pair& p : s.pairs) {
             if (p.to.empty() || !seen.insert(p.to).second)
@@ -295,9 +298,11 @@ size_t device_deletes(const Step& s)
     if (s.what != What::NewItem && s.what != What::Copy && s.what != What::Compress && s.what != What::Extract)
         return 0;
     // (A set: a copy of 10,000 files was 50 million comparisons on the frame thread at Ctrl+Z.)
+    // (Where there is no bin at all, every one of them goes for good.)
+    const bool no_bin = !os::caps().trash;
     std::unordered_set<fx::PathStr> seen;
     for (const Pair& p : s.pairs)
-        if (mtp::is_mtp(p.to))
+        if (!p.to.empty() && (no_bin || mtp::is_mtp(p.to)))
             seen.insert(p.to);
     return seen.size();
 }
@@ -528,7 +533,7 @@ void undone(int id, bool ok, const std::vector<fx::PathStr>& done, const std::ve
     // Worked in part: split by what the job says it did.
     if (!ok && (!done.empty() || !gone.empty())) {
         auto up = [](fx::PathStr s) {
-            os::upper(s);
+            os::name_key(s);
             return s;
         };
         std::unordered_set<fx::PathStr> did, lost;

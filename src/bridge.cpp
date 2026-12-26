@@ -469,8 +469,8 @@ uint32_t                                       g_cut_serial = 0;
 // shares (enumerate_shares), each opened as "\\server\share".
 bool is_server(const fx::PathStr& p)
 {
-    return p.size() > 2 && p[0] == FX_T('\\') && p[1] == FX_T('\\') && p[2] != FX_T('?') && p[2] != FX_T('.') &&
-           p.find(FX_T('\\'), 2) == fx::PathStr::npos;
+    return fx::kDrivePaths && p.size() > 2 && p[0] == fx::kSep && p[1] == fx::kSep && p[2] != FX_T('?') && p[2] != FX_T('.') &&
+           p.find(fx::kSep, 2) == fx::PathStr::npos;
 }
 
 // Whether items of folder `dir` can be marked (src/marks.h): a disk's folder,
@@ -537,8 +537,8 @@ fx::PathStr folder_of(const Pane& p, const Listing& l, uint32_t index)
 {
     fx::PathStr dir = l.dir.empty() ? p.path : l.dir;
     if (!l.in.empty() && !l.under[l.in[index]].empty()) {
-        if (dir.back() != FX_T('\\'))
-            dir += FX_T('\\');
+        if (dir.back() != fx::kSep)
+            dir += fx::kSep;
         dir += l.under[l.in[index]];
     }
     return dir;
@@ -1032,11 +1032,13 @@ std::string error_text(uint32_t code)
 
 bool is_root(const fx::PathStr& p)
 {
-    if (p.size() == 3 && p[1] == FX_T(':') && p[2] == FX_T('\\'))
+    if (!fx::kDrivePaths)
+        return p.size() == 1 && p[0] == fx::kSep;   // "/"
+    if (p.size() == 3 && p[1] == FX_T(':') && p[2] == fx::kSep)
         return true;
     if (p.compare(0, 2, FX_T("\\\\")) == 0) {   // "\\server\share"
-        const size_t share = p.find(FX_T('\\'), 2);
-        return share == fx::PathStr::npos || p.find(FX_T('\\'), share + 1) == fx::PathStr::npos;
+        const size_t share = p.find(fx::kSep, 2);
+        return share == fx::PathStr::npos || p.find(fx::kSep, share + 1) == fx::PathStr::npos;
     }
     return false;
 }
@@ -1085,7 +1087,8 @@ fx::PathStr clean_path(const fx::PathStr& in, const fx::PathStr& base = fx::Path
     s.erase(0, lead);
     if (s.empty() || shellfolder::is_shell(s))
         return s;
-    if (s.find(FX_T('%')) != fx::PathStr::npos)
+    // (Where a path starts at "/": "~" and "$HOME", as a shell writes them.)
+    if (s.find(FX_T('%')) != fx::PathStr::npos || (!fx::kDrivePaths && (s[0] == FX_T('~') || s.find(FX_T('$')) != fx::PathStr::npos)))
         os::expand_env(s);
     // "\\?\C:\x", "\\?\UNC\server\share": the plain path (long_path puts the
     // prefix back where the disk is asked) -- kept, it was cut into the crumbs
@@ -1094,21 +1097,23 @@ fx::PathStr clean_path(const fx::PathStr& in, const fx::PathStr& base = fx::Path
         s = FX_T("\\\\") + s.substr(8);
     else if (s.compare(0, 4, FX_T("\\\\?\\")) == 0 && s.size() >= 6 && s[5] == FX_T(':'))
         s.erase(0, 4);
-    if (s.size() == 2 && s[1] == FX_T(':'))
-        s += FX_T('\\');
-    if (!base.empty() && !shellfolder::is_shell(base) && !s.empty() && !(s.size() >= 2 && s[1] == FX_T(':'))) {
-        const bool rooted = s[0] == FX_T('\\') || s[0] == FX_T('/');
-        const bool unc    = s.size() >= 2 && rooted && (s[1] == FX_T('\\') || s[1] == FX_T('/'));
+    if (fx::kDrivePaths && s.size() == 2 && s[1] == FX_T(':'))
+        s += fx::kSep;
+    if (!base.empty() && !shellfolder::is_shell(base) && !s.empty() && !(fx::kDrivePaths && s.size() >= 2 && s[1] == FX_T(':'))) {
+        const bool rooted = s[0] == fx::kSep || s[0] == FX_T('/');
+        const bool unc    = fx::kDrivePaths && s.size() >= 2 && rooted && (s[1] == fx::kSep || s[1] == FX_T('/'));
         if (!rooted) {
             s = join(base, s.data(), (int)s.size());
         } else if (!unc) {
             // "\Windows": on the base's own drive (or share).
             fx::PathStr root;
-            if (base.size() >= 2 && base[1] == FX_T(':'))
+            if (!fx::kDrivePaths)
+                ;   // "/etc": from the one root there is
+            else if (base.size() >= 2 && base[1] == FX_T(':'))
                 root = base.substr(0, 2);
             else if (base.compare(0, 2, FX_T("\\\\")) == 0) {
-                const size_t server = base.find(FX_T('\\'), 2);
-                const size_t share  = server == fx::PathStr::npos ? server : base.find(FX_T('\\'), server + 1);
+                const size_t server = base.find(fx::kSep, 2);
+                const size_t share  = server == fx::PathStr::npos ? server : base.find(fx::kSep, server + 1);
                 root                = base.substr(0, share);
             }
             s = root + s;
@@ -1120,10 +1125,10 @@ fx::PathStr clean_path(const fx::PathStr& in, const fx::PathStr& base = fx::Path
         if (!full.empty())
             s = std::move(full);
     }
-    while (s.size() > 1 && s.back() == FX_T('\\') && !is_root(s))
+    while (s.size() > 1 && s.back() == fx::kSep && !is_root(s))
         s.pop_back();
     // "\\server\" (is_root takes it for a share's root): the server.
-    if (s.size() > 3 && s.back() == FX_T('\\') && is_server(s.substr(0, s.size() - 1)))
+    if (s.size() > fx::kRootLen && s.back() == fx::kSep && is_server(s.substr(0, s.size() - 1)))
         s.pop_back();
     return s;
 }
@@ -1132,26 +1137,38 @@ fx::PathStr parent_of(const fx::PathStr& p)
 {
     if (is_root(p))
         return fx::PathStr();
-    const size_t cut = p.find_last_of(FX_T('\\'));
+    const size_t cut = p.find_last_of(fx::kSep);
     if (cut == fx::PathStr::npos)
         return fx::PathStr();
     fx::PathStr up = p.substr(0, cut);
-    if (up.size() == 2 && up[1] == FX_T(':'))
-        up += FX_T('\\');
+    if (!fx::kDrivePaths) {
+        if (up.empty())
+            up += fx::kSep;   // "/home" is in "/"
+    } else if (up.size() == 2 && up[1] == FX_T(':'))
+        up += fx::kSep;
     return up;
 }
 
 fx::PathStr join(const fx::PathStr& dir, const fx::Char* name, int len)
 {
     fx::PathStr p = dir;
-    if (!p.empty() && p.back() != FX_T('\\'))
-        p += FX_T('\\');
+    if (!p.empty() && p.back() != fx::kSep)
+        p += fx::kSep;
     p.append(name, (size_t)len);
     return p;
 }
 
 // Whether Overview (the drives as tiles, This PC's first row) is on.
 bool overview_on() { return cfg::b("tree.overview"); }
+
+// What is above every drive: Overview, or This PC when Overview is off --
+// nothing ("") where the system has no such place and Overview is off.
+fx::PathStr top_place()
+{
+    if (overview_on())
+        return fx::PathStr(shellfolder::kOverview);
+    return os::caps().shellPlaces ? fx::PathStr(shellfolder::kThisPC) : fx::PathStr();
+}
 
 // Where Up goes from `p`: a folder's parent; from a drive, Overview (This PC
 // when Overview is off); from a place the shell shows, the place it is in.
@@ -1163,7 +1180,7 @@ fx::PathStr up_of(const fx::PathStr& p)
         const fx::PathStr up = mtp::up(p);
         if (!up.empty())
             return up;
-        return fx::PathStr(overview_on() ? shellfolder::kOverview : shellfolder::kThisPC);
+        return top_place();
     }
     if (shellfolder::is_shell(p)) {
         if (p == shellfolder::kThisPC || p == shellfolder::kOverview)
@@ -1178,11 +1195,11 @@ fx::PathStr up_of(const fx::PathStr& p)
     if (is_server(p))
         return fx::PathStr(shellfolder::kNetwork);
     if (p.compare(0, 2, FX_T("\\\\")) == 0 && p.size() > 2 && p[2] != FX_T('?') && p[2] != FX_T('.')) {
-        const size_t cut = p.find(FX_T('\\'), 2);
+        const size_t cut = p.find(fx::kSep, 2);
         if (cut != fx::PathStr::npos && cut > 2)
             return p.substr(0, cut);
     }
-    return fx::PathStr(overview_on() ? shellfolder::kOverview : shellfolder::kThisPC);
+    return top_place();
 }
 
 // "D:", "dev", "project"; on a share, the server and the share are
@@ -1192,15 +1209,19 @@ std::vector<fx::PathStr> crumbs_of(const fx::PathStr& p)
 {
     std::vector<fx::PathStr> out;
     size_t at = 0;
-    if (p.compare(0, 2, FX_T("\\\\")) == 0) {
-        const size_t server = p.find(FX_T('\\'), 2);
+    // Where there is one tree: its root is the first crumb, "/".
+    if (!fx::kDrivePaths) {
+        if (!p.empty() && p[0] == fx::kSep)
+            out.push_back(fx::PathStr(1, fx::kSep));
+    } else if (p.compare(0, 2, FX_T("\\\\")) == 0) {
+        const size_t server = p.find(fx::kSep, 2);
         out.push_back(p.substr(0, server));
         if (server == fx::PathStr::npos)
             return out;
         at = server + 1;
     }
     while (at <= p.size()) {
-        const size_t next = p.find(FX_T('\\'), at);
+        const size_t next = p.find(fx::kSep, at);
         const fx::PathStr part = p.substr(at, next == fx::PathStr::npos ? next : next - at);
         if (!part.empty())
             out.push_back(part);
@@ -1225,11 +1246,11 @@ fx::PathStr real_case(const fx::PathStr& p)
     if (out.size() == 2 && out[1] == FX_T(':')) {
         if (out[0] >= FX_T('a') && out[0] <= FX_T('z'))
             out[0] = (fx::Char)(out[0] - FX_T('a') + FX_T('A'));
-        out += FX_T('\\');
+        out += fx::kSep;
     }
     for (size_t i = 1; i < parts.size(); ++i) {
-        if (out.back() != FX_T('\\'))
-            out += FX_T('\\');
+        if (out.back() != fx::kSep)
+            out += fx::kSep;
         fx::PathStr spelled;
         out += os::spelled_name(long_path(out + parts[i]), spelled) ? spelled : parts[i];
     }
@@ -1263,10 +1284,10 @@ void say_place(Pane& p)
         crumbs = crumbs_of(p.path);
         fx::PathStr to;
         for (size_t i = 0; i < crumbs.size(); ++i) {
-            if (i > 0)
-                to += FX_T('\\');
+            if (i > 0 && to.back() != fx::kSep)   // ("/" is its own separator)
+                to += fx::kSep;
             to += crumbs[i];
-            p.crumb_paths.push_back(to.size() == 2 && to[1] == FX_T(':') ? to + FX_T('\\') : to);
+            p.crumb_paths.push_back(to.size() == 2 && to[1] == FX_T(':') ? to + fx::kSep : to);
         }
     }
     p.st.crumbs.clear();
@@ -1833,8 +1854,8 @@ bool staging(const Listing& l, const Entry& e)
     if (!Listing::is_dir(e))
         return false;
     for (const fx::Char* prefix : { FX_T(".filo-extract-") }) {
-        const int n = (int)wcslen(prefix);
-        if (e.len > n && std::wmemcmp(l.name(e), prefix, (size_t)n) == 0)
+        const int n = (int)fx::tlen(prefix);
+        if (e.len > n && fx::tmemcmp(l.name(e), prefix, (size_t)n) == 0)
             return true;
     }
     return false;
@@ -2247,7 +2268,7 @@ uint32_t upsert(Pane& p, const Listing& from, const Entry& src, Changes& ch)
         return index;
     }
     Entry&     e       = l.entries[at];
-    const bool renamed = std::wmemcmp(l.name(e), name, src.len) != 0;   // a change of case
+    const bool renamed = fx::tmemcmp(l.name(e), name, src.len) != 0;   // a change of case
     const bool was_dir = Listing::is_dir(e), now_dir = Listing::is_dir(src);
     Entry      now     = src;
     if (was_dir && now_dir) {
@@ -3588,7 +3609,7 @@ void devices_changed()
         mtp::Device d;
         if (!w.device.empty() && !mtp::present(w.device)) {
             // Unplugged: to where the drives are, saying so.
-            navigate(p, fx::PathStr(overview_on() ? shellfolder::kOverview : shellfolder::kThisPC), false);
+            navigate(p, top_place(), false);
             note(p.id, "The device was disconnected", 6000);
             continue;
         }
@@ -3611,10 +3632,10 @@ fx::PathStr moved_path(const fx::PathStr& path, const fx::PathStr& from, const f
     if (from.empty() || to.empty() || !path_within(path, from))
         return fx::PathStr();
     size_t f = from.size();
-    while (f > 0 && from[f - 1] == FX_T('\\'))
+    while (f > 0 && from[f - 1] == fx::kSep)
         --f;
     fx::PathStr out = to;
-    while (out.size() > 3 && out.back() == FX_T('\\'))
+    while (out.size() > fx::kRootLen && out.back() == fx::kSep)
         out.pop_back();
     return out + path.substr(f);
 }
@@ -3744,7 +3765,7 @@ void watch_failed_then(Pane& p, bool there, const fx::PathStr& up)
     // still there. None (its drive went: a stick pulled out) is where the
     // drives are -- the tiles when they are on, as up_of() and a phone
     // unplugged go; it was This PC whatever the setting.
-    navigate(p, up.empty() ? fx::PathStr(overview_on() ? shellfolder::kOverview : shellfolder::kThisPC) : up, false);
+    navigate(p, up.empty() ? top_place() : up, false);
 }
 
 // ---- the subfolder search's results follow the disk ----------------------------
@@ -3765,7 +3786,7 @@ fx::PathStr found_key(const Listing& l, uint32_t i)
 {
     fx::PathStr k = l.in.size() > i && l.in[i] < l.under.size() ? l.under[l.in[i]] : fx::PathStr();
     if (!k.empty())
-        k += FX_T('\\');
+        k += fx::kSep;
     k.append(l.name(l.entries[i]), l.entries[i].len);
     fold(k);
     return k;
@@ -3812,8 +3833,8 @@ void on_subfound(int id, uint32_t gen, const fx::PathStr& rel, const std::shared
     bool added = false;
     for (size_t i = 0; i < f->entries.size(); ++i) {
         const fx::PathStr&  sub = f->dirs[f->dir_of[i]];
-        const fx::PathStr   dir = sub.empty() ? rel : rel + FX_T("\\") + sub;
-        fx::PathStr         k   = dir + FX_T("\\");
+        const fx::PathStr   dir = sub.empty() ? rel : rel + FX_SEP + sub;
+        fx::PathStr         k   = dir + FX_SEP;
         k.append(from.name(f->entries[i]), f->entries[i].len);
         fold(k);
         if (p->found_at.count(k))
@@ -3933,7 +3954,7 @@ void apply_found(Pane& p, const watch::Batch& b)
     auto in_staging = [](const fx::PathStr& rel) {
         for (const fx::Char* prefix : { FX_T(".filo-extract-") }) {
             const size_t at = rel.find(prefix);
-            if (at != fx::PathStr::npos && (at == 0 || rel[at - 1] == FX_T('\\')))
+            if (at != fx::PathStr::npos && (at == 0 || rel[at - 1] == fx::kSep))
                 return true;
         }
         return false;
@@ -3944,7 +3965,7 @@ void apply_found(Pane& p, const watch::Batch& b)
     auto present = [&](const Listing& from, const Entry& e, const fx::PathStr& dir, uint32_t under) {
         fx::PathStr rel = dir;
         if (!rel.empty())
-            rel += FX_T('\\');
+            rel += fx::kSep;
         rel.append(from.name(e), e.len);
         if (in_staging(rel))
             return;
@@ -4007,8 +4028,8 @@ void apply_found(Pane& p, const watch::Batch& b)
             fx::PathStr f = l.under[u];
             fold(f);
             bool hit = !f.empty() && went.count(f) != 0;
-            for (size_t cut = f.find_last_of(FX_T('\\')); !hit && cut != fx::PathStr::npos && cut > 0;
-                 cut = f.find_last_of(FX_T('\\'), cut - 1))
+            for (size_t cut = f.find_last_of(fx::kSep); !hit && cut != fx::PathStr::npos && cut > 0;
+                 cut = f.find_last_of(fx::kSep, cut - 1))
                 hit = went.count(f.substr(0, cut)) != 0;
             dir_went[u] = hit ? 1 : 0;
         }
@@ -4613,11 +4634,11 @@ void open_hash_box(Pane& p, uint32_t at)
 bool in_pane_folder(const Pane& p, const fx::PathStr& path, size_t cut)
 {
     fx::PathStr dir = p.path;
-    while (dir.size() > 3 && dir.back() == FX_T('\\'))
+    while (dir.size() > fx::kRootLen && dir.back() == fx::kSep)
         dir.pop_back();
     fx::PathStr parent = path.substr(0, cut);
-    if (dir.size() == 3 && dir[1] == FX_T(':') && dir[2] == FX_T('\\'))
-        dir.pop_back();   // "C:\" -> "C:", as a root's file "C:\a" gives
+    if (fx::kDrivePaths ? dir.size() == 3 && dir[1] == FX_T(':') && dir[2] == fx::kSep : dir.size() == 1 && dir[0] == fx::kSep)
+        dir.pop_back();   // "C:\" -> "C:", as a root's file "C:\a" gives ("/" -> "", as "/a" gives)
     return folded(parent) == folded(dir);
 }
 
@@ -4782,7 +4803,7 @@ void flush_hashes(Pane& p)
     if (l.hashes.size() < l.entries.size())
         l.hashes.resize(l.entries.size());
     for (const auto& r : p.hash_ready) {
-        const size_t cut = r.path.find_last_of(FX_T('\\'));
+        const size_t cut = r.path.find_last_of(fx::kSep);
         if (cut == fx::PathStr::npos || !in_pane_folder(p, r.path, cut))
             continue;   // (another folder's: a same-named file here is not it)
         const uint32_t at = lookup(p, r.path.data() + cut + 1, (int)(r.path.size() - cut - 1));
@@ -5280,7 +5301,7 @@ void read(Pane& p)
         // FILO_TEST_SLOW_READ=<ms>: every read starts that much later, as with a drive waking up.
         static const uint32_t s_slow = [] {
             const fx::PathStr v = os::env(FX_T("FILO_TEST_SLOW_READ"));
-            return v.empty() ? 0u : (uint32_t)_wtoi(v.c_str());
+            return v.empty() ? 0u : (uint32_t)fx::ttoi(v.c_str());
         }();
         if (s_slow)
             os::sleep_ms(s_slow);
@@ -5501,7 +5522,8 @@ void load_view(Pane& p)
     if (how == 1 && p.path.size() >= 3 && p.path[1] == FX_T(':')) {
         const uint32_t kind = os::drive_type(p.path.substr(0, 3));
         p.thumbs_ok         = kind == os::kDriveFixed || kind == os::kDriveRemovable || kind == os::kDriveRam;
-    }
+    } else if (how == 1 && !fx::kDrivePaths)
+        p.thumbs_ok = sizes::drive_kind(p.path) != 3;   // (not a network folder)
     // A device's: the pictures it keeps itself, by their own setting.
     if (mtp::is_mtp(p.path))
         p.thumbs_ok = how != 2 && cfg::b("view.deviceThumbnails");
@@ -5683,7 +5705,7 @@ std::vector<ui::DriveRow> device_rows()
             ui::DriveRow r;
             const fx::PathStr root = mtp::path_of(dev.key, s.id);
             r.root  = narrow(root);
-            r.label = narrow(dev.storages.size() == 1 ? dev.name : dev.name + FX_T(" \x2014 ") + s.description);
+            r.label = narrow(dev.storages.size() == 1 ? dev.name : dev.name + FX_T(" \u2014 ") + s.description);
             r.icon  = icons_on ? icons::for_item(root) : std::string();   // one storage: the device's picture
             if (s.capacity > 0) {
                 r.free = format_size((int64_t)s.free) + " free of " + format_size((int64_t)s.capacity);
@@ -5857,7 +5879,7 @@ void refresh_drives()
                 continue;
             ui::DriveRow r;
             r.root  = narrow(d);
-            r.label = narrow(fx::PathStr(kind_name(type))) + " (" + narrow(d.data(), 2) + ")";
+            r.label = narrow(sys::root_label(d, kind_name(type)));
             ask->rows.push_back(std::move(r));
             types.push_back(type);
         }
@@ -5893,7 +5915,7 @@ void refresh_drives()
                 const fx::PathStr name = has && !label.empty() ? label : fx::PathStr(kind_name(type));
                 ui::DriveRow r;
                 r.root  = narrow(d);
-                r.label = narrow(name) + " (" + narrow(d.data(), 2) + ")";
+                r.label = narrow(sys::root_label(d, name));
                 // (Its picture whether or not it says how full it is: a card
                 // reader or a disc drive with nothing in it had none.)
                 r.icon = icons_on ? icons::for_item(d) : std::string();
@@ -5975,6 +5997,7 @@ void push_caps()
     ui::Caps::set_cloudPin(c.cloudPin);
     ui::Caps::set_attributes(c.attributes);
     ui::Caps::set_permissions(c.permissions);
+    ui::Caps::set_setCreated(c.setCreated);
     ui::Caps::set_trash(c.trash);
     ui::Caps::set_trashPerVolume(c.trashPerVolume);
     ui::Caps::set_devices(c.devices);
@@ -6040,14 +6063,7 @@ void push_settings()
     const std::string family = which >= 0 && which < 9 ? std::string(fonts[which]) : cfg::s("ui.fontOther");
     dil::font::set_app_font(family.c_str(), 0.0f);
     dil::font::set_default_family(family.empty() ? "sans-serif" : family.c_str());
-    // Letters by DIL's own rasteriser or by DirectWrite (dil_font_dwrite.cpp).
-    const int render = cfg::i("ui.textRender");
-    const dil::font::Raster raster = render == 1 ? dil::font::Raster::DWrite
-                                   : render == 2 ? dil::font::Raster::DWriteClearType : dil::font::Raster::Stb;
-    if (raster != dil::font::raster()) {
-        dil::font::set_raster(raster);
-        dil::repaint_all();   // every text drawn again, with the new glyphs
-    }
+    sys::set_text_render(cfg::i("ui.textRender"));
     ui::Cfg::set_theme(cfg::i("theme"));
     ui::Cfg::set_showStorage(cfg::b("tree.storage"));
     ui::Cfg::set_searchOnTop(cfg::i("search.position") == 1);
@@ -6064,7 +6080,8 @@ void push_settings()
     ui::Cfg::set_menuFolder(cfg::s("menu.folder"));
     ui::Cfg::set_hashAlgorithm(cfg::i("hashes.algorithm"));
     ui::Cfg::set_typeToFilter(cfg::b("search.typeToFilter"));
-    ui::Cfg::set_recycle(cfg::b("ops.recycle"));
+    // (Where there is no bin, the Delete key is Shift+Delete: for good, asked first.)
+    ui::Cfg::set_recycle(cfg::b("ops.recycle") && os::caps().trash);
     // Filo's own copy engine's speed limit, for the copies already running too.
     fastops::set_speed_limit((uint64_t)std::max(0, cfg::i("ops.speedLimit")) << 20);
     ui::Cfg::set_confirmDelete(cfg::b("ops.confirmDelete"));
@@ -6182,7 +6199,7 @@ void settings_changed(const std::string& key)
     if ((all || key == "tree.overview") && !overview_on())
         for (auto& it : g_panes)
             if (!it.second->closed && it.second->path == shellfolder::kOverview)
-                navigate(*it.second, shellfolder::kThisPC, false);
+                navigate(*it.second, os::caps().shellPlaces ? fx::PathStr(shellfolder::kThisPC) : sys::home_path(), false);
     // The Hash column's size limit or kinds of drive: what it shows looked at again.
     if (all || key.compare(0, 7, "hashes.") == 0)
         for (auto& it : g_panes)
@@ -6337,7 +6354,7 @@ fx::PathStr usable_start(fx::PathStr f)
         // The window goes there and its read says why it cannot be shown.
         bool remote = f.compare(0, 2, FX_T("\\\\")) == 0;
         if (!remote && f.size() >= 2 && f[1] == FX_T(':')) {
-            const fx::Char root[4] = { f[0], FX_T(':'), FX_T('\\'), 0 };
+            const fx::Char root[4] = { f[0], FX_T(':'), fx::kSep, 0 };
             remote                = os::drive_type(root) == os::kDriveRemote;
         }
         if (remote)
@@ -6456,8 +6473,11 @@ fx::PathStr argument_path()
 // Filo ends. It stops being the Filo a new one hands its window to at once,
 // so a Filo started meanwhile opens its own. Jobs still running are told to
 // stop (the window asked first, when there were any).
+bool g_quit_done = false;   // quit() ran: the threads are ended and Filo is no longer the instance
+
 void quit()
 {
+    g_quit_done = true;
     marks::flush();   // (a mark made in the last moment, by a Filo kept for its jobs too)
     for (auto& it : g_storage_walks)
         it.second->store(true);   // a storage's size walk stops at its next folder
@@ -6470,6 +6490,20 @@ void quit()
 }
 
 } // namespace
+
+void ended()
+{
+    if (g_quit_done)
+        return;
+    g_quit_done = true;
+    marks::flush();
+    for (auto& it : g_storage_walks)
+        it.second->store(true);
+    jobs::shutdown();
+    devclip::shutdown();
+    mtp::shutdown();
+    sys::stop_listening();
+}
 
 // As the list writes sizes, with a unit always: the list's bytes format is a
 // bare "12,345,678" under its Size heading, which in a sentence said nothing.
@@ -6668,7 +6702,7 @@ bool start()
     // A device's item set aside by a copy over it that broke off (unplugged,
     // Filo killed): put back when its folder is next listed, and said in the
     // windows on that folder (else the one in front).
-    mtp::keep_asides(cfg::folder() + FX_T("\\device-asides.txt"), [](unsigned long pid) { return jobs::filo_alive(pid); },
+    mtp::keep_asides(cfg::folder() + FX_SEP FX_T("device-asides.txt"), [](unsigned long pid) { return jobs::filo_alive(pid); },
                      [](const fx::PathStr& folder, const fx::PathStr& text) {
                          dil::post([folder, text] {
                              bool told = false;
@@ -6694,7 +6728,7 @@ bool start()
     // meanwhile still serves the windows: see devclip render_waiting()).
     devclip::set_renderer([](const std::vector<fx::PathStr>& paths, fx::PathStr& folder) {
         static std::atomic<int> s_n{ 0 };
-        folder = device_temp_root() + FX_T("\\clip-") + std::to_wstring(++s_n);
+        folder = device_temp_root() + FX_SEP FX_T("clip-") + fx::to_text(++s_n);
         os::make_dir(long_path(device_temp_root()));
         if (!os::make_dir(long_path(folder)))
             return false;
@@ -6978,7 +7012,7 @@ std::string placed_request(const fx::PathStr& path, const session::Geo& g, bool 
 {
     const int id = ++g_placed_next;
     g_placed[id] = { path, g, minimized, front };
-    return narrow(kPlaced + std::to_wstring(id));
+    return narrow(kPlaced + fx::to_text(id));
 }
 
 void request_placed(const fx::PathStr& path, const session::Geo& g, bool minimized, bool front)
@@ -7033,9 +7067,9 @@ int new_pane(const std::string& path)
     bool         given_front = false;
     fx::PathStr  given_path;
     session::Geo given_geo;
-    const size_t pre = wcslen(kPlaced);
+    const size_t pre = fx::tlen(kPlaced);
     if (asked.compare(0, pre, kPlaced) == 0) {
-        const auto it = g_placed.find(_wtoi(asked.c_str() + pre));
+        const auto it = g_placed.find(fx::ttoi(asked.c_str() + pre));
         if (it != g_placed.end()) {
             given               = true;
             given_path          = it->second.path;
@@ -7212,7 +7246,7 @@ void go_device_relative(Pane& p, const fx::PathStr& rel, const std::string& type
     {
         fx::PathStr part;
         for (size_t i = 0; i <= rel.size(); ++i) {
-            if (i == rel.size() || rel[i] == FX_T('\\') || rel[i] == FX_T('/')) {
+            if (i == rel.size() || rel[i] == fx::kSep || rel[i] == FX_T('/')) {
                 parts.push_back(part);
                 part.clear();
             } else
@@ -7346,7 +7380,8 @@ void go(int pane, const std::string& path)
             }
         // A device's path as shown ("Pixel 8\DCIM"): that device's folder.
         // Not when it is a drive path or a relative path of the window's own disk folder.
-        const bool absolute = typed.size() >= 2 && (typed[1] == FX_T(':') || (typed[0] == FX_T('\\') && typed[1] == FX_T('\\')));
+        const bool absolute = fx::kDrivePaths ? typed.size() >= 2 && (typed[1] == FX_T(':') || (typed[0] == fx::kSep && typed[1] == fx::kSep))
+                                              : !typed.empty() && (typed[0] == fx::kSep || typed[0] == FX_T('~'));
         if (!absolute) {
             const fx::PathStr device = mtp::parse_display(typed);
             if (!device.empty() && !shellfolder::is_shell(p->path)) {
@@ -7431,7 +7466,7 @@ void go(int pane, const std::string& path)
             dest = real_case(dest);
             // A file's path shows its folder, the file selected.
             if (attrs != os::kAttrNone && !(attrs & os::kAttrDir)) {
-                const size_t cut = dest.find_last_of(FX_T('\\'));
+                const size_t cut = dest.find_last_of(fx::kSep);
                 if (cut != fx::PathStr::npos)
                     file = dest.substr(cut + 1);
                 dest = parent_of(dest);
@@ -7654,7 +7689,7 @@ void came_back(Pane& p, const fx::PathStr& from)
         name.clear();   // a drive in This PC, a place: the list names them otherwise
                         // (a share in its server's list goes by its name: below)
     } else {
-        const size_t cut = name.find_last_of(FX_T('\\'));
+        const size_t cut = name.find_last_of(fx::kSep);
         name             = cut == fx::PathStr::npos ? fx::PathStr() : name.substr(cut + 1);
     }
     // The folder come from is not the item the keys were on when this one was
@@ -8257,7 +8292,7 @@ namespace {
 
 bool is_link(const fx::PathStr& path)
 {
-    return path.size() > 4 && os::same_text(path.c_str() + path.size() - 4, 4, FX_T(".lnk"), 4);
+    return path.size() > 4 && os::same_ext(path.c_str() + path.size() - 4, 4, FX_T(".lnk"), 4);
 }
 
 using sys::link_target;
@@ -8267,7 +8302,7 @@ using sys::link_target;
 // the next start).
 fx::PathStr device_temp_root()
 {
-    return temp_folder() + FX_T("Filo-mtp-") + std::to_wstring(os::pid());
+    return temp_folder() + FX_T("Filo-mtp-") + fx::to_text(os::pid());
 }
 
 // True when all of it went (a file still open in a program stays).
@@ -8297,7 +8332,7 @@ bool remove_folder_tree(const fx::PathStr& dir)
         os::list_dir(long_path(join(at, FX_T("*"), 1)), 0, [&](const os::DirItem& f) {
             if (f.name[0] == FX_T('.') && (f.name[1] == 0 || (f.name[1] == FX_T('.') && f.name[2] == 0)))
                 return true;
-            fx::PathStr sub = join(at, f.name, (int)wcslen(f.name));
+            fx::PathStr sub = join(at, f.name, (int)fx::tlen(f.name));
             // (A link to a folder is removed itself, never followed.)
             if ((f.attrs & os::kAttrDir) && !(f.attrs & os::kAttrLink))
                 to_walk.push_back(std::move(sub));
@@ -8326,14 +8361,14 @@ void clean_device_temps()
         // Filo's own folders. (The prefix's length is measured, not written
         // out: the pid is read from right after it.)
         for (const fx::Char* prefix : { FX_T("Filo-mtp-") }) {
-            const size_t prefix_n = wcslen(prefix);
+            const size_t prefix_n = fx::tlen(prefix);
             os::list_dir(long_path(temp + prefix + FX_T("*")), 0, [&](const os::DirItem& f) {
                 if (!(f.attrs & os::kAttrDir) || (f.attrs & os::kAttrLink))
                     return true;
                 // Only "<prefix><digits>": anything else of that start is not Filo's.
                 const fx::Char* digits = f.name + prefix_n;
                 fx::Char*      end    = nullptr;
-                const uint32_t    pid    = (uint32_t)wcstoul(digits, &end, 10);
+                const uint32_t    pid    = (uint32_t)fx::ttoul(digits, &end, 10);
                 if (!pid || end == digits || *end != 0 || pid == os::pid())
                     return true;
                 if (!filo_alive(pid))
@@ -8506,7 +8541,7 @@ void open_device_file(Pane& p, const fx::PathStr& file)
 void copy_and_open(int pane, const fx::PathStr& file, const mtp::Info& info)
 {
     static int        s_next = 0;
-    const fx::PathStr  dir   = device_temp_root() + FX_T("\\") + std::to_wstring(++s_next);
+    const fx::PathStr  dir   = device_temp_root() + FX_SEP + fx::to_text(++s_next);
     fx::PathStr        key   = file;
     fold(key);
     os::make_dir(long_path(device_temp_root()));
@@ -8691,7 +8726,7 @@ void set_filter(int pane, const std::string& text)
             const fx::PathStr under = e < l.in.size() && l.in[e] < l.under.size() ? l.under[l.in[e]] : fx::PathStr();
             if (under.empty())
                 return fx::PathStr(l.name(l.entries[e]), l.entries[e].len);
-            const size_t cut = under.find(FX_T('\\'));
+            const size_t cut = under.find(fx::kSep);
             return cut == fx::PathStr::npos ? under : under.substr(0, cut);
         };
         for (uint32_t e : held.entries)
@@ -9246,7 +9281,7 @@ ops::Done after(int pane, fx::PathStr name, bool then_rename, fx::PathStr full =
 
 fx::PathStr leaf_name(const fx::PathStr& path)
 {
-    const size_t cut = path.find_last_of(FX_T('\\'));
+    const size_t cut = path.find_last_of(fx::kSep);
     return cut == fx::PathStr::npos ? path : path.substr(cut + 1);
 }
 
@@ -9300,15 +9335,15 @@ void prune_found(const std::vector<fx::PathStr>& gone)
                 return dir_hit[u] == 1;
             fx::PathStr f = root;
             if (!l.under[u].empty()) {
-                if (f.back() != FX_T('\\'))
-                    f += FX_T('\\');
+                if (f.back() != fx::kSep)
+                    f += fx::kSep;
                 fx::PathStr sub = l.under[u];
                 fold(sub);
                 f += sub;
             }
             bool hit = set.count(f) != 0;
-            for (size_t cut = f.find_last_of(FX_T('\\')); !hit && cut != fx::PathStr::npos && cut > 2;
-                 cut = f.find_last_of(FX_T('\\'), cut - 1))
+            for (size_t cut = f.find_last_of(fx::kSep); !hit && cut != fx::PathStr::npos && cut > 2;
+                 cut = f.find_last_of(fx::kSep, cut - 1))
                 hit = set.count(f.substr(0, cut)) != 0;
             dir_hit[u] = hit ? 1 : 0;
             return hit;
@@ -9318,7 +9353,7 @@ void prune_found(const std::vector<fx::PathStr>& gone)
         // path made and folded, on the frame thread, at every delete).
         std::vector<uint8_t> hit(l.entries.size(), 0);
         ensure_found_index(p);
-        const fx::PathStr prefix = !root.empty() && root.back() == FX_T('\\') ? root : root + FX_T('\\');
+        const fx::PathStr prefix = !root.empty() && root.back() == fx::kSep ? root : root + fx::kSep;
         for (const fx::PathStr& g : set)
             if (g.size() > prefix.size() && g.compare(0, prefix.size(), prefix) == 0) {
                 const auto at = p.found_at.find(g.substr(prefix.size()));
@@ -9427,7 +9462,7 @@ void transfer_into(int pane, const std::vector<fx::PathStr>& paths, const fx::Pa
     // engine refused it with a dialog of its own).
     for (const fx::PathStr& p : paths)
         if (is_within(dest, p)) {
-            const size_t cut  = p.find_last_of(FX_T('\\'));
+            const size_t cut  = p.find_last_of(fx::kSep);
             const fx::PathStr name = cut == fx::PathStr::npos ? p : p.substr(cut + 1);
             note(pane, "\"" + narrow(name) + "\" cannot go into itself, nor into a folder inside it", 6000);
             if (then)
@@ -9500,9 +9535,9 @@ void new_item(int pane, bool folder)
         stem.erase(dot);
     }
     const fx::PathStr dir = p->path;
-    dil::log_info("filo", "new %s asked in %ls", folder ? "folder" : "file", dir.c_str());
+    dil::log_info("filo", "new %s asked in %s", folder ? "folder" : "file", narrow(dir).c_str());
     ops::new_free_item(dir, stem, ext, folder, [pane, dir, folder](bool ok, const fx::PathStr& name) {
-        dil::log_info("filo", "new item %ls: %s", name.c_str(), ok ? "made" : "failed");
+        dil::log_info("filo", "new item %s: %s", narrow(name).c_str(), ok ? "made" : "failed");
         if (ok) {
             journal::Step s;
             s.what      = journal::What::NewItem;
@@ -9681,7 +9716,7 @@ void restore_whole(int pane)
         return;
     // The deleted folder the window is in (or is): put back whole by the bin,
     // and the window goes back to the bin, the folder shown being gone.
-    const fx::PathStr entry = bin::entry_of(p->path + FX_T("\\_"));
+    const fx::PathStr entry = bin::entry_of(p->path + FX_SEP FX_T("_"));
     if (entry.empty())
         return;
     // Out of the folder first: the window's watch holds a handle inside it,
@@ -9806,7 +9841,7 @@ void drag_on(int pane, int zone, int row)
     // FILO_TRACE_DRAG=1: what the window says is under a drag, in the log.
     static const bool trace = os::env_set(FX_T("FILO_TRACE_DRAG"));
     if (trace)
-        dil::log_info("filo", "drag on: zone %d row %d at %.0f,%.0f -> %ls", zone, row, p->st.dragX, p->st.dragY, to.c_str());
+        dil::log_info("filo", "drag on: zone %d row %d at %.0f,%.0f -> %s", zone, row, p->st.dragX, p->st.dragY, narrow(to).c_str());
     p->drop_to     = to;
     p->st.dropRow  = list_row;
     p->st.dropTree = tree_row;
@@ -10185,7 +10220,7 @@ int row_of_path(int pane, const std::string& path, int hint)
         return hint;
     // The rows moved since (something came or went above it): found by its
     // name first, its whole path only for the rows of that name.
-    const size_t       cut  = want.find_last_of(FX_T('\\'));
+    const size_t       cut  = want.find_last_of(fx::kSep);
     const fx::PathStr name = cut == fx::PathStr::npos ? want : want.substr(cut + 1);
     for (int row = 0; row < (int)p->order.size(); ++row) {
         const Entry& e = l.entries[p->order[(size_t)row]];
@@ -10364,9 +10399,9 @@ void paths_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& in)
     std::unordered_map<fx::PathStr, fx::PathStr> to_of;     // folded old path -> where it is now
     for (const auto& pr : pairs) {
         fx::PathStr k = folded(pr.first);
-        while (k.size() > 3 && k.back() == FX_T('\\'))
+        while (k.size() > fx::kRootLen && k.back() == fx::kSep)
             k.pop_back();
-        if (k.size() > 3)
+        if (k.size() > fx::kRootLen)
             to_of[k] = pr.second;
     }
     if (to_of.empty())
@@ -10383,7 +10418,7 @@ void paths_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& in)
                     now = t->second + key.substr(cut);
                     break;
                 }
-                const size_t up = key.find_last_of(FX_T('\\'), cut - 1);
+                const size_t up = key.find_last_of(fx::kSep, cut - 1);
                 if (up == fx::PathStr::npos)
                     break;
                 cut = up;
@@ -10407,7 +10442,7 @@ void items_renamed(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs
     // "2", then "2" -> "3": the window in "1" ended in "3"), and both windows
     // of a ring ("a" <-> "b") into one folder.
     auto trim = [](fx::PathStr s) {
-        while (s.size() > 3 && s.back() == FX_T('\\'))
+        while (s.size() > fx::kRootLen && s.back() == fx::kSep)
             s.pop_back();
         return s;
     };
@@ -10416,7 +10451,7 @@ void items_renamed(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs
         if (pr.first.empty() || pr.second.empty() || mtp::is_mtp(pr.first) || shellfolder::is_shell(pr.first))
             continue;
         fx::PathStr k = folded(trim(pr.first));
-        if (k.size() > 3)
+        if (k.size() > fx::kRootLen)
             to_of[std::move(k)] = trim(pr.second);
     }
     // Where `path` is now: its deepest folder (or it) that was renamed, with
@@ -10428,7 +10463,7 @@ void items_renamed(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs
             const auto t = to_of.find(key.substr(0, cut));
             if (t != to_of.end())
                 return t->second + path.substr(cut);
-            const size_t up = key.find_last_of(FX_T('\\'), cut - 1);
+            const size_t up = key.find_last_of(fx::kSep, cut - 1);
             if (up == fx::PathStr::npos)
                 break;
             cut = up;
@@ -10508,6 +10543,11 @@ void ask_undo(int pane, const std::string& what, int count)
                         (count == 1 ? std::string("1 item is deleted from the device")
                                     : std::to_string(count) + " items are deleted from the device") +
                         " for good: a phone or camera has no Recycle Bin.";
+    // (Where there is no bin for anything: said of what it is, not of a device.)
+    if (!os::caps().trash)
+        p->st.undoAskText = "Undo the " + what + "? " +
+                            (count == 1 ? std::string("1 item is deleted") : std::to_string(count) + " items are deleted") +
+                            " for good: there is no trash on this system to put them in yet.";
     ++p->st.undoAskSerial;
 }
 
@@ -10796,7 +10836,7 @@ fx::PathStr zip_base(Pane& p, const std::vector<int>& rows, const std::vector<fx
         if (dot != fx::PathStr::npos && dot > 0)
             base.erase(dot);
     }
-    if (base.empty() || base.back() == FX_T(':') || base.back() == FX_T('\\'))
+    if (base.empty() || base.back() == FX_T(':') || base.back() == fx::kSep)
         base = FX_T("Archive");
     return base;
 }
@@ -11012,15 +11052,15 @@ bool drop_files(int pane, const std::vector<fx::PathStr>& paths, const fx::PathS
 bool path_within(const fx::PathStr& path, const fx::PathStr& folder)
 {
     size_t f = folder.size(), n = path.size();
-    while (f > 0 && folder[f - 1] == FX_T('\\'))
+    while (f > 0 && folder[f - 1] == fx::kSep)
         --f;
-    while (n > 0 && path[n - 1] == FX_T('\\'))
+    while (n > 0 && path[n - 1] == fx::kSep)
         --n;
     if (f == 0 || n < f)
         return false;
     if (!os::same_text(path.data(), (int)f, folder.data(), (int)f))
         return false;
-    return n == f || path[f] == FX_T('\\');
+    return n == f || path[f] == fx::kSep;
 }
 
 } // namespace bridge

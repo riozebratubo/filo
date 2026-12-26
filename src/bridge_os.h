@@ -44,7 +44,7 @@ struct Events
     // Drive `letter` ('E') was asked to go and stays after all: its watches
     // were let go of (watch::hold_drive), and the windows on it are to be
     // watched again.
-    void (*rewatch)(wchar_t letter) = nullptr;
+    void (*rewatch)(Char letter) = nullptr;
 };
 
 // From here on `e` is told: a second Filo's path, drives and devices, and each
@@ -91,6 +91,10 @@ std::vector<PathStr> roots();
 // or a share that is gone: a thread of its own.
 bool drive_facts(const PathStr& root, PathStr& label, bool& sized, uint64_t& avail, uint64_t& total);
 
+// A root as the drives' list names it, `name` being its label or its kind:
+// "Local Disk (C:)" where roots are drives; the name alone elsewhere.
+PathStr root_label(const PathStr& root, const PathStr& name);
+
 // What the system calls a kind of file ("PNG File"), by its extension as
 // `key` (".png", lower case), or a folder (`dir`). The file is never touched.
 // "" when the system has no name for it. Any thread.
@@ -113,6 +117,11 @@ PathStr link_target(const PathStr& file);
 // owned by `owner` (native_window()). Runs a loop of its own: not the frame
 // thread. "" when it was cancelled.
 PathStr pick_folder(void* owner, const Char* title, const PathStr& dir);
+
+// The letters drawn by DIL's own rasteriser (0) or the system's (1; 2: with
+// its sub-pixel smoothing), where the system has one of its own to choose
+// (the setting ui.textRender); every text is drawn again when it changes.
+void set_text_render(int render);
 
 // ---- windows and keys ---------------------------------------------------------------
 

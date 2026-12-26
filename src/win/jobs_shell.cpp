@@ -507,6 +507,9 @@ void thread_end(bool begun)
         ::CoUninitialize();
 }
 
+// (Windows' engine asks in its own name, through the job's owner window.)
+void thread_job(Job&) {}
+
 } // namespace sys
 
 } // namespace impl
@@ -549,6 +552,9 @@ bool filo_alive(unsigned long pid)
     return name == own || name == L"FILO.EXE";
 }
 
+
+// (Windows' engine asks about its own failures: there is no such window to answer.)
+void fail_answer(int) {}
 
 } // namespace jobs
 } // namespace fx

@@ -30,17 +30,17 @@ std::atomic<bool> g_oem_names{ true };
 fx::PathStr leaf(const fx::PathStr& p)
 {
     fx::PathStr s = p;
-    while (s.size() > 3 && s.back() == FX_T('\\'))
+    while (s.size() > fx::kRootLen && s.back() == fx::kSep)
         s.pop_back();
-    const size_t cut = s.find_last_of(FX_T('\\'));
+    const size_t cut = s.find_last_of(fx::kSep);
     return cut == fx::PathStr::npos ? s : s.substr(cut + 1);
 }
 
 fx::PathStr join(const fx::PathStr& dir, const fx::PathStr& name)
 {
-    if (dir.empty() || dir.back() == FX_T('\\'))
+    if (dir.empty() || dir.back() == fx::kSep)
         return dir + name;
-    return dir + FX_T('\\') + name;
+    return dir + fx::kSep + name;
 }
 
 // A date as the records hold it (FILETIME ticks) and as miniz takes it.
@@ -62,14 +62,14 @@ bool compressed_kind(const fx::PathStr& path)
         FX_T("zip"), FX_T("7z"), FX_T("rar"), FX_T("gz"), FX_T("tgz"), FX_T("bz2"), FX_T("xz"), FX_T("zst"), FX_T("lz4"), FX_T("lzma"), FX_T("cab"), FX_T("zipx"),
         FX_T("docx"), FX_T("xlsx"), FX_T("pptx"), FX_T("odt"), FX_T("ods"), FX_T("odp"), FX_T("epub"), FX_T("jar"), FX_T("apk"), FX_T("aab"), FX_T("msix"), FX_T("appx"), FX_T("nupkg"),
     };
-    const size_t slash = path.find_last_of(FX_T('\\'));
+    const size_t slash = path.find_last_of(fx::kSep);
     const size_t dot   = path.find_last_of(FX_T('.'));
     if (dot == fx::PathStr::npos || (slash != fx::PathStr::npos && dot < slash) || dot + 1 >= path.size())
         return false;
     const fx::Char* ext = path.c_str() + dot + 1;
     const int      len = (int)(path.size() - dot - 1);
     for (const fx::Char* k : kinds)
-        if ((int)wcslen(k) == len && os::same_text(ext, len, k, len))
+        if ((int)fx::tlen(k) == len && os::same_ext(ext, len, k, len))
             return true;
     return false;
 }
@@ -105,7 +105,7 @@ std::string item_name(const std::vector<Root>& roots, const Item& it)
 {
     fx::PathStr n = roots[it.root].top + it.rel;
     for (fx::Char& ch : n)
-        if (ch == FX_T('\\'))
+        if (ch == fx::kSep)
             ch = FX_T('/');
     std::string s = narrow(n);
     if (it.dir)
@@ -199,7 +199,7 @@ void gather(const std::vector<Root>& roots, uint32_t ri, std::vector<Item>& out,
             continue;
         if (!c.keep_going())
             break;
-        const fx::PathStr rel = top.rel + FX_T("\\") + f.name;
+        const fx::PathStr rel = top.rel + FX_SEP + f.name;
         // (`top` is not used past here: start() may move the stack.)
         if (put(rel, f.attrs, (uint64_t)f.size, f.mtime))
             start(rel);
@@ -344,7 +344,7 @@ std::vector<fx::PathStr> parts_of(const mz_zip_archive_file_stat& st)
     };
     for (size_t i = 0; i < name.size(); ++i) {
         fx::Char ch = name[i];
-        if (ch == FX_T('/') || ch == FX_T('\\')) {
+        if (ch == FX_T('/') || ch == fx::kSep) {
             flush();
             continue;
         }
@@ -352,7 +352,7 @@ std::vector<fx::PathStr> parts_of(const mz_zip_archive_file_stat& st)
             part.clear();
             continue;
         }
-        if (ch < 32 || wcschr(FX_T("<>:\"|?*"), ch))
+        if ((unsigned)ch < 32 || fx::tchr(FX_T("<>:\"|?*"), ch))
             ch = FX_T('_');
         part += ch;
     }
@@ -523,7 +523,7 @@ void configure(int level, bool oem_names)
 
 bool is_zip(const fx::PathStr& path)
 {
-    return path.size() > 4 && os::same_text(path.c_str() + path.size() - 4, 4, FX_T(".zip"), 4);
+    return path.size() > 4 && os::same_ext(path.c_str() + path.size() - 4, 4, FX_T(".zip"), 4);
 }
 
 bool compress(const std::vector<fx::PathStr>& sources, const fx::PathStr& zip_path, Control& c, fx::PathStr& error,
@@ -551,7 +551,7 @@ bool compress(const std::vector<fx::PathStr>& sources, const fx::PathStr& zip_pa
             const fx::PathStr  stem = ext ? name.substr(0, dot) : name;
             const fx::PathStr tail = ext ? name.substr(dot) : fx::PathStr();
             for (int n = 2;; ++n) {
-                top = stem + FX_T(" (") + std::to_wstring(n) + FX_T(")") + tail;
+                top = stem + FX_T(" (") + fx::to_text(n) + FX_T(")") + tail;
                 key = top;
                 fold(key);
                 if (tops.insert(key).second)
@@ -680,11 +680,20 @@ bool compress(const std::vector<fx::PathStr>& sources, const fx::PathStr& zip_pa
         }
     } end_pool{ pool, workers, packed };
 
+    // Where items have a mode (os::caps().permissions): each one's, by its
+    // name in the archive, written into the archive's list at the end.
+    const bool                                perms = os::caps().permissions;
+    std::unordered_map<std::string, uint32_t> modes;
     uint64_t done = 0;
     for (size_t i = 0; ok && i < items.size(); ++i) {
         const Item&        it   = items[i];
         time_t             t    = to_time(it.time);
         const std::string  name = item_name(roots, it);
+        if (perms) {
+            os::Info inf;   // (through a link: what the archive holds is what it names)
+            if (os::stat_target(long_path(item_path(roots, it)), inf))
+                modes[name] = (inf.mode & 07777) | (it.dir ? 0040000u : 0100000u);
+        }
         if (it.dir) {
             ok = mz_zip_writer_add_mem_ex_v2(&z, name.c_str(), nullptr, 0, nullptr, 0, 0, 0, 0, &t, nullptr, 0, nullptr, 0) != 0;
             if (!ok)
@@ -739,7 +748,7 @@ bool compress(const std::vector<fx::PathStr>& sources, const fx::PathStr& zip_pa
             const bool grew = ok && p.state == 1 && p.grew;
             free_packed(p);
             if (grew) {
-                const fx::PathStr why = FX_T("it grew while it was read: only its first ") + std::to_wstring(it.size) +
+                const fx::PathStr why = FX_T("it grew while it was read: only its first ") + fx::to_text(it.size) +
                                          FX_T(" bytes are in the archive");
                 if (!skipped) {
                     error = path + FX_T(": ") + why;
@@ -793,7 +802,7 @@ bool compress(const std::vector<fx::PathStr>& sources, const fx::PathStr& zip_pa
         }
         r.file.close();
         if (grew) {
-            const fx::PathStr why = FX_T("it grew while it was read: only its first ") + std::to_wstring(it.size) +
+            const fx::PathStr why = FX_T("it grew while it was read: only its first ") + fx::to_text(it.size) +
                                      FX_T(" bytes are in the archive");
             if (!skipped) {
                 error = path + FX_T(": ") + why;
@@ -829,6 +838,36 @@ bool compress(const std::vector<fx::PathStr>& sources, const fx::PathStr& zip_pa
         if (!w.file.truncate(z.m_archive_size)) {
             ok    = false;
             error = os::error_text(os::last_error());
+        }
+    }
+    // The modes, into the archive's list of what it holds (its central
+    // directory, which miniz writes as a DOS program would): each entry said
+    // to be made on Unix (3, the high byte of "version made by"), its mode in
+    // the high half of its external attributes -- where unzip and every
+    // archiver on Linux and macOS look for it. One that cannot be written
+    // leaves an archive that is whole, without them.
+    if (ok && !modes.empty()) {
+        uint64_t at = z.m_central_directory_file_ofs;
+        for (mz_uint i = 0; i < z.m_total_files; ++i) {
+            uint8_t  head[46];
+            uint32_t got = 0, put = 0;
+            if (!w.file.read_at(at, head, sizeof head, got) || got != sizeof head || head[0] != 0x50 || head[1] != 0x4b ||
+                head[2] != 0x01 || head[3] != 0x02)
+                break;
+            const uint32_t name_len = head[28] | (head[29] << 8), extra_len = head[30] | (head[31] << 8),
+                           note_len = head[32] | (head[33] << 8);
+            std::string name(name_len, 0);
+            if (name_len && (!w.file.read_at(at + sizeof head, &name[0], name_len, got) || got != name_len))
+                break;
+            const auto it = modes.find(name);
+            if (it != modes.end()) {
+                const uint8_t  by = 3;
+                const uint32_t ext = (it->second << 16) | (head[38] | (head[39] << 8));
+                const uint8_t  e[4] = { (uint8_t)ext, (uint8_t)(ext >> 8), (uint8_t)(ext >> 16), (uint8_t)(ext >> 24) };
+                if (!w.file.write_at(at + 5, &by, 1, put) || !w.file.write_at(at + 38, e, 4, put))
+                    break;
+            }
+            at += sizeof head + name_len + extra_len + note_len;
         }
     }
     mz_zip_writer_end(&z);
@@ -886,13 +925,13 @@ bool extract(const fx::PathStr& zip_path, const fx::PathStr& dest, bool strip_to
         fold(k);
         if (written.insert(k).second)
             return path;
-        const size_t slash = path.find_last_of(FX_T('\\'));
+        const size_t slash = path.find_last_of(fx::kSep);
         const size_t dot   = path.find_last_of(FX_T('.'));
         const bool   ext   = dot != fx::PathStr::npos && dot > slash + 1;
         const fx::PathStr  stem = ext ? path.substr(0, dot) : path;
         const fx::PathStr tail = ext ? path.substr(dot) : fx::PathStr();
         for (int n = 2;; ++n) {
-            fx::PathStr p = stem + FX_T(" (") + std::to_wstring(n) + FX_T(")") + tail;
+            fx::PathStr p = stem + FX_T(" (") + fx::to_text(n) + FX_T(")") + tail;
             k              = p;
             fold(k);
             if (written.insert(k).second)
@@ -927,7 +966,7 @@ bool extract(const fx::PathStr& zip_path, const fx::PathStr& dest, bool strip_to
             };
             fx::PathStr want = join(real, parts[i]);
             for (int m = 2; taken(want) && m < 10000; ++m)
-                want = join(real, parts[i] + FX_T(" (") + std::to_wstring(m) + FX_T(")"));
+                want = join(real, parts[i] + FX_T(" (") + fx::to_text(m) + FX_T(")"));
             fx::PathStr wk = want;
             fold(wk);
             written.insert(std::move(wk));
@@ -936,7 +975,7 @@ bool extract(const fx::PathStr& zip_path, const fx::PathStr& dest, bool strip_to
         }
         return real;
     };
-    auto leaf_of = [](const fx::PathStr& p) { return p.substr(p.find_last_of(FX_T('\\')) + 1); };
+    auto leaf_of = [](const fx::PathStr& p) { return p.substr(p.find_last_of(fx::kSep) + 1); };
     // One entry that could not be written: left out and said (a full disk
     // ends it all: every entry after it would fail the same way).
     auto give_up = [&](const fx::PathStr& path, const fx::PathStr& why, uint32_t code) {
@@ -961,6 +1000,7 @@ bool extract(const fx::PathStr& zip_path, const fx::PathStr& dest, bool strip_to
         fx::PathStr  path;
         uint64_t     size = 0;
         time_t       time = 0;
+        uint32_t     mode = 0;       // its mode, from an archive made where files have one (0: none said)
         bool         top  = false;   // a file at the top: in `made` once it is written
     };
     std::vector<Task> tasks;
@@ -1001,6 +1041,8 @@ bool extract(const fx::PathStr& zip_path, const fx::PathStr& dest, bool strip_to
         t.path  = path;
         t.size  = st.m_uncomp_size;
         t.time  = st.m_time;
+        if ((st.m_version_made_by >> 8) == 3)   // made on Unix: the mode is in the high half
+            t.mode = (st.m_external_attr >> 16) & 07777;
         t.top   = parts.size() == 1;
         tasks.push_back(std::move(t));
     }
@@ -1048,6 +1090,9 @@ bool extract(const fx::PathStr& zip_path, const fx::PathStr& dest, bool strip_to
             if (ok && t.time)
                 s.file.set_mtime(to_ticks(t.time));
             s.file.close();
+            // (Who may read, write and run it: never the bits above those.)
+            if (ok && t.mode && os::caps().permissions)
+                os::set_mode(long_path(t.path), t.mode & 0777);
             if (ok) {
                 whole[k] = 1;
                 continue;

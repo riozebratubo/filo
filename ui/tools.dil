@@ -329,6 +329,24 @@ BatchWindow : Window {
     }
 }
 
+// One of the mode's bits in the properties editor: as the items have it (partly
+// checked where they differ) until it is clicked; `on` / `off` are its bit
+// when it was clicked on / off, else 0.
+ModeBox : CheckBox {
+    id: mb
+    property int  bit: 0
+    property bool touched: false
+    readonly property int on: mb.touched && mb.checkState == Dil.Checked ? mb.bit : 0
+    readonly property int off: mb.touched && mb.checkState == Dil.Unchecked ? mb.bit : 0
+    tristate: Props.bitState(Props.modeOn, Props.modeMixed, mb.bit) == 2
+    onClicked: { mb.touched = true }
+    function reset() {
+        mb.touched = false
+        let s = Props.bitState(Props.modeOn, Props.modeMixed, mb.bit)
+        mb.checkState = s == 1 ? Dil.Checked : s == 2 ? Dil.PartiallyChecked : Dil.Unchecked
+    }
+}
+
 // ---- the properties editor ---------------------------------------------------------
 // Each date changes only when its switch is on (typing in it, a date picked
 // with the calendar button beside it -- Now is in there -- or a copy from
@@ -472,6 +490,11 @@ PropsWindow : Window {
         ew.encTouched = false
         ew.pinTouched = false
         deepBox.checked = false
+        urBox.reset(); uwBox.reset(); uxBox.reset()
+        grBox.reset(); gwBox.reset(); gxBox.reset()
+        orBox.reset(); owBox.reset(); oxBox.reset()
+        ownerField.text = Props.owner
+        groupField.text = Props.group
     }
 
     // Applied as the Apply button does it -- a tick later, so a box that had
@@ -486,6 +509,11 @@ PropsWindow : Window {
         interval: 1
         onTriggered: {
             if !ew.datesOk { return }
+            if Caps.permissions {
+                Props.access(urBox.on + uwBox.on + uxBox.on + grBox.on + gwBox.on + gxBox.on + orBox.on + owBox.on + oxBox.on,
+                             urBox.off + uwBox.off + uxBox.off + grBox.off + gwBox.off + gxBox.off + orBox.off + owBox.off + oxBox.off,
+                             ownerField.text, groupField.text)
+            }
             Props.apply(setCreated.checked, createdField.text, setModified.checked, modifiedField.text,
                         setAccessed.checked, accessedField.text,
                         ew.wanted(roBox.checkState, ew.roTouched), ew.wanted(hiddenBox.checkState, ew.hiddenTouched),
@@ -765,6 +793,7 @@ PropsWindow : Window {
 
         // ---- the dates: a switch, the date, Now, and a copy of another date ----
         HorizontalLayout {
+            visible: Caps.setCreated   // (where the system lets no one set it, it is not offered)
             width: fill
             height: ew.rowH
             spacing: 8
@@ -898,6 +927,36 @@ PropsWindow : Window {
                      ? " " + dTr("For a folder, the folder itself: tick \"Also apply to everything inside\" for its files.") : "")
             font.pixelSize: Cfg.fontSize - 3
             color: Theme.textTertiary
+        }
+
+        // ---- who may do what (Linux and macOS) ----
+        Grid {
+            visible: Caps.permissions
+            columns: 4
+            columnSpacing: 20
+            rowSpacing: 2
+            Text { height: urBox.height; verticalAlignment: Text.AlignVCenter; text: dTr("Owner"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            ModeBox { id: urBox; bit: 256; text: dTr("Read") }
+            ModeBox { id: uwBox; bit: 128; text: dTr("Write") }
+            ModeBox { id: uxBox; bit: 64; text: dTr("Run / enter") }
+            Text { height: urBox.height; verticalAlignment: Text.AlignVCenter; text: dTr("Group"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            ModeBox { id: grBox; bit: 32; text: dTr("Read") }
+            ModeBox { id: gwBox; bit: 16; text: dTr("Write") }
+            ModeBox { id: gxBox; bit: 8; text: dTr("Run / enter") }
+            Text { height: urBox.height; verticalAlignment: Text.AlignVCenter; text: dTr("Others"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            ModeBox { id: orBox; bit: 4; text: dTr("Read") }
+            ModeBox { id: owBox; bit: 2; text: dTr("Write") }
+            ModeBox { id: oxBox; bit: 1; text: dTr("Run / enter") }
+        }
+        HorizontalLayout {
+            visible: Caps.permissions
+            width: fill
+            height: ew.rowH
+            spacing: 8
+            Text { anchors.verticalCenter: parent.verticalCenter; text: dTr("Owner"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            TextField { id: ownerField; stretch: 1; placeholderText: dTr("(they differ)") }
+            Text { anchors.verticalCenter: parent.verticalCenter; text: dTr("Group"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
+            TextField { id: groupField; stretch: 1; placeholderText: dTr("(they differ)") }
         }
 
         Rectangle { width: fill; height: 1; color: Theme.dividerStroke }

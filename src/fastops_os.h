@@ -89,6 +89,16 @@ Hr copy_file(const PathStr& src, const PathStr& dst, bool fresh, bool restartabl
 // taken off for it and put back when `to` stays.
 Hr move_into_place(const PathStr& from, const PathStr& to, bool replace);
 
+// A link inside a folder is copied by copy_file() as the link it is. False:
+// the folder goes to the system's engine whole (making a link is not every
+// user's to do there).
+bool copies_links();
+
+// What a folder has beyond its attributes given to its copy, once the copy is
+// filled: its mode, dates and extended attributes where a folder's are the
+// user's to set (nothing on Windows, where a folder's attributes are all).
+void carry_folder(const PathStr& original, const PathStr& copy);
+
 // The same bytes in both, `b` read from the disk itself (past the cache).
 // `cancelled` is asked between pieces.
 bool same_bytes(const PathStr& a, const PathStr& b, const std::function<bool()>& cancelled);

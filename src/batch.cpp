@@ -93,6 +93,13 @@ fx::PathStr upper(fx::PathStr s)
     return s;
 }
 
+// A name or a path as names are told apart: what the sets and maps here go by.
+fx::PathStr key_of(fx::PathStr s)
+{
+    os::name_key(s);
+    return s;
+}
+
 fx::PathStr lower(fx::PathStr s)
 {
     os::lower(s);
@@ -101,7 +108,7 @@ fx::PathStr lower(fx::PathStr s)
 
 fx::PathStr leaf(const fx::PathStr& p)
 {
-    const size_t cut = p.find_last_of(FX_T('\\'));
+    const size_t cut = p.find_last_of(fx::kSep);
     return cut == fx::PathStr::npos ? p : p.substr(cut + 1);
 }
 
@@ -113,14 +120,14 @@ bool list_names(const fx::PathStr& dir, std::unordered_set<fx::PathStr>& out,
     out.clear();
     shorts.clear();
     fx::PathStr pattern = dir;
-    if (pattern.empty() || pattern.back() != FX_T('\\'))
-        pattern += FX_T('\\');
+    if (pattern.empty() || pattern.back() != fx::kSep)
+        pattern += fx::kSep;
     pattern += FX_T('*');
     bool           opened = false;
     const uint32_t e      = os::list_dir(long_path(pattern), os::kListShortNames, [&](const os::DirItem& f) {
-        out.insert(upper(f.name));
+        out.insert(key_of(f.name));
         if (f.short_name[0]) {
-            fx::PathStr alt = upper(f.short_name);
+            fx::PathStr alt = key_of(f.short_name);
             out.insert(alt);
             shorts.emplace(std::move(alt), f.name);
         }
@@ -139,7 +146,7 @@ bool list_names(const fx::PathStr& dir, std::unordered_set<fx::PathStr>& out,
 bool exists(const fx::PathStr& key, const fx::PathStr& path, fx::PathStr* short_owner = nullptr)
 {
     // (Upper case keeps the length: the folder ends at the same place in both.)
-    const size_t cut = key.find_last_of(FX_T('\\'));
+    const size_t cut = key.find_last_of(fx::kSep);
     if (cut != fx::PathStr::npos && cut < path.size()) {
         const fx::PathStr  folder = key.substr(0, cut);
         auto               f      = g_folders.find(folder);
@@ -158,7 +165,7 @@ bool exists(const fx::PathStr& key, const fx::PathStr& path, fx::PathStr* short_
                 return false;
             if (short_owner) {
                 const auto s = f->second.shorts.find(name);
-                if (s != f->second.shorts.end() && upper(s->second) != name)
+                if (s != f->second.shorts.end() && key_of(s->second) != name)
                     *short_owner = s->second;
             }
             return true;
@@ -177,7 +184,7 @@ bool exists(const fx::PathStr& key, const fx::PathStr& path, fx::PathStr* short_
 fx::PathStr two(int n, int width)
 {
     fx::Char buf[16];
-    swprintf(buf, 16, FX_T("%0*d"), width, n);
+    FX_SPRINTF(buf, 16, FX_T("%0*d"), width, n);
     return buf;
 }
 
@@ -207,7 +214,7 @@ fx::PathStr fill(const fx::PathStr& pattern, const Item& it, long long n, int di
                     out += it.ext;
                 else if (t == FX_T("C")) {
                     fx::Char buf[32];
-                    swprintf(buf, 32, FX_T("%0*lld"), digits < 1 ? 1 : digits, n);
+                    FX_SPRINTF(buf, 32, FX_T("%0*lld"), digits < 1 ? 1 : digits, n);
                     out += buf;
                 } else if (t == FX_T("YMD"))
                     out += two(st.year, 4) + two(st.month, 2) + two(st.day, 2);
@@ -313,7 +320,7 @@ void open(int pane, const std::vector<fx::PathStr>& paths, const std::vector<int
         const fx::PathStr& p = paths[i];
         Item it;
         it.path = p;
-        const size_t cut = p.find_last_of(FX_T('\\'));
+        const size_t cut = p.find_last_of(fx::kSep);
         it.dir  = cut == fx::PathStr::npos ? fx::PathStr() : p.substr(0, cut);
         const fx::PathStr name = leaf(p);
         // As the list has them: the disk was asked about every item here, on
@@ -342,7 +349,7 @@ void open(int pane, const std::vector<fx::PathStr>& paths, const std::vector<int
     g_relisting    = false;   // (one on its way belongs to the last window: dropped when it comes)
     g_there_asking = false;   // (the same)
     for (const Item& it : g_items) {
-        g_upper_paths.push_back(upper(it.path));
+        g_upper_paths.push_back(key_of(it.path));
         g_ours.insert(g_upper_paths.back());
     }
     // The items' folders listed on a worker, once each: what "already there"
@@ -354,7 +361,7 @@ void open(int pane, const std::vector<fx::PathStr>& paths, const std::vector<int
         for (const Item& it : g_items) {
             if (it.dir.empty())
                 continue;
-            fx::PathStr key = upper(it.dir);
+            fx::PathStr key = key_of(it.dir);
             if (seen.insert(key).second)
                 dirs->push_back({ std::move(key), it.dir });
         }
@@ -458,8 +465,8 @@ void set(const std::string& pattern, const std::string& ext_pattern, int start, 
         fx::PathStr full = ext.empty() ? name : name + FX_T(".") + ext;
         full              = cased_name(replaced(full, f, r, use_re ? &re : nullptr, replace), case_mode, it.folder);
         n += step;
-        g_new.push_back(it.dir + FX_T("\\") + full);
-        keys.push_back(upper(g_new.back()));
+        g_new.push_back(it.dir + FX_SEP + full);
+        keys.push_back(key_of(g_new.back()));
         const fx::PathStr was = leaf(it.path);
         ui::BatchRow row;
         row.from    = narrow(was);
@@ -477,7 +484,7 @@ void set(const std::string& pattern, const std::string& ext_pattern, int start, 
     first.reserve(rows.size());
     auto control = [](const fx::PathStr& s) {
         for (fx::Char ch : s)
-            if (ch < 32)
+            if ((unsigned)ch < 32)   // (as a number: a byte of a letter past ASCII is none)
                 return true;   // a tab or a line break (pasted, or from an expression): never in a name
         return false;
     };
@@ -570,7 +577,7 @@ void recheck()
                     for (size_t i = 0; i < dirs->size(); ++i) {
                         if (!(*got)[i].listed)
                             continue;   // not listed this time: what it had stays
-                        const auto f = g_folders.find(upper((*dirs)[i]));
+                        const auto f = g_folders.find(key_of((*dirs)[i]));
                         if (f == g_folders.end() || f->second.names == (*got)[i].names)
                             continue;
                         f->second.names.swap((*got)[i].names);
@@ -598,7 +605,7 @@ void recheck()
     };
     std::vector<Ask> now;
     for (const fx::PathStr& path : g_new) {
-        fx::PathStr key = upper(path);
+        fx::PathStr key = key_of(path);
         if (g_there.count(key))
             now.push_back(Ask{ std::move(key), path, false });
     }
@@ -671,10 +678,10 @@ bool apply()
             // Which one did not go: the first of them, by name.
             std::unordered_set<fx::PathStr> went;
             for (const auto& r : done)
-                went.insert(upper(r.first));
+                went.insert(key_of(r.first));
             fx::PathStr stuck;
             for (const fx::PathStr& p : sources)
-                if (!went.count(upper(p))) {
+                if (!went.count(key_of(p))) {
                     stuck = leaf(p);
                     break;
                 }
