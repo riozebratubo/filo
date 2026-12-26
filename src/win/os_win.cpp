@@ -32,6 +32,20 @@ static_assert(err::not_found == ERROR_FILE_NOT_FOUND && err::path_not_found == E
               err::name_too_long == ERROR_FILENAME_EXCED_RANGE && err::aborted == ERROR_OPERATION_ABORTED &&
               err::cancelled == ERROR_CANCELLED,
               "os.h: the error names");
+static_assert(kAttrNormal == FILE_ATTRIBUTE_NORMAL && kAttrTemporary == FILE_ATTRIBUTE_TEMPORARY &&
+              kAttrNotIndexed == FILE_ATTRIBUTE_NOT_CONTENT_INDEXED && kAttrPinned == FILE_ATTRIBUTE_PINNED &&
+              kAttrUnpinned == FILE_ATTRIBUTE_UNPINNED,
+              "os.h: the attribute names");
+static_assert(err::none == ERROR_SUCCESS && err::bad_function == ERROR_INVALID_FUNCTION && err::bad_drive == ERROR_INVALID_DRIVE &&
+              err::no_more == ERROR_NO_MORE_FILES && err::failure == ERROR_GEN_FAILURE && err::end_of_file == ERROR_HANDLE_EOF &&
+              err::handle_full == ERROR_HANDLE_DISK_FULL && err::bad_net_path == ERROR_BAD_NETPATH &&
+              err::no_device == ERROR_DEV_NOT_EXIST && err::net_error == ERROR_UNEXP_NET_ERR &&
+              err::net_name_gone == ERROR_NETNAME_DELETED && err::bad_net_name == ERROR_BAD_NET_NAME &&
+              err::bad_path == ERROR_BAD_PATHNAME && err::busy == ERROR_BUSY && err::more_data == ERROR_MORE_DATA &&
+              err::no_more_items == ERROR_NO_MORE_ITEMS && err::not_a_folder == ERROR_DIRECTORY &&
+              err::pending == ERROR_IO_PENDING && err::unplugged == ERROR_DEVICE_NOT_CONNECTED &&
+              err::net_unreachable == ERROR_NETWORK_UNREACHABLE && err::over_quota == ERROR_DISK_QUOTA_EXCEEDED,
+              "os.h: the error names");
 
 bool read_file(const PathStr& path, std::string& out, int64_t limit, unsigned flags, uint32_t* error, bool* whole)
 {

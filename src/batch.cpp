@@ -10,11 +10,6 @@
 #include "dil/runtime/dil_after.h"
 #include "dil/runtime/dil_regex.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -32,7 +27,7 @@ namespace {
 struct Item
 {
     std::wstring path, dir, stem, ext;   // ext without its dot
-    FILETIME     modified{};
+    int64_t      modified = 0;   // FILETIME ticks, UTC
     bool         folder = false;
 };
 
@@ -94,15 +89,13 @@ std::vector<int> g_clash_rows;   // the rows that cannot be renamed so, in order
 
 std::wstring upper(std::wstring s)
 {
-    if (!s.empty())
-        ::CharUpperBuffW(&s[0], (DWORD)s.size());
+    os::upper(s);
     return s;
 }
 
 std::wstring lower(std::wstring s)
 {
-    if (!s.empty())
-        ::CharLowerBuffW(&s[0], (DWORD)s.size());
+    os::lower(s);
     return s;
 }
 
@@ -119,29 +112,26 @@ bool list_names(const std::wstring& dir, std::unordered_set<std::wstring>& out,
 {
     out.clear();
     shorts.clear();
-    WIN32_FIND_DATAW f;
-    std::wstring     pattern = dir;
+    std::wstring pattern = dir;
     if (pattern.empty() || pattern.back() != L'\\')
         pattern += L'\\';
     pattern += L'*';
-    const HANDLE h = ::FindFirstFileExW(long_path(pattern).c_str(), FindExInfoStandard, &f, FindExSearchNameMatch, nullptr,
-                                        FIND_FIRST_EX_LARGE_FETCH);
-    if (h == INVALID_HANDLE_VALUE)
-        return ::GetLastError() == ERROR_FILE_NOT_FOUND;   // (nothing in it)
-    do {
-        out.insert(upper(f.cFileName));
-        if (f.cAlternateFileName[0]) {
-            std::wstring alt = upper(f.cAlternateFileName);
+    bool           opened = false;
+    const uint32_t e      = os::list_dir(long_path(pattern), os::kListShortNames, [&](const os::DirItem& f) {
+        out.insert(upper(f.name));
+        if (f.short_name[0]) {
+            std::wstring alt = upper(f.short_name);
             out.insert(alt);
-            shorts.emplace(std::move(alt), f.cFileName);
+            shorts.emplace(std::move(alt), f.name);
         }
-    } while (::FindNextFileW(h, &f));
+        return true;
+    }, &opened);
+    if (!opened)
+        return e == os::err::not_found;   // (nothing in it)
     // (Stopped before its end -- a share gone for a moment: not listed, and
     // its names asked one by one. Taken whole, a name it had not given was
     // "free" in the preview.)
-    const bool whole = ::GetLastError() == ERROR_NO_MORE_FILES;
-    ::FindClose(h);
-    return whole;
+    return e == 0;
 }
 
 // Whether `path` (`key`: it upper case) is taken. `short_owner`: when it is
@@ -179,7 +169,7 @@ bool exists(const std::wstring& key, const std::wstring& path, std::wstring* sho
         return it->second;
     if (g_there.size() > 200000)
         g_there.clear();
-    const bool there = ::GetFileAttributesW(long_path(path).c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool there = os::attrs(long_path(path)) != os::kAttrNone;
     g_there.emplace(key, there);
     return there;
 }
@@ -202,7 +192,7 @@ bool has_date(const std::wstring& pattern)
 // The pattern with its tokens filled in for item `i` (counter value `n`).
 // `st`: the item's local time, as it was on that date (summer or winter
 // time), as the list shows it -- read only when the pattern has a date token.
-std::wstring fill(const std::wstring& pattern, const Item& it, long long n, int digits, const SYSTEMTIME& st)
+std::wstring fill(const std::wstring& pattern, const Item& it, long long n, int digits, const os::DateTime& st)
 {
     std::wstring out;
     for (size_t i = 0; i < pattern.size();) {
@@ -220,9 +210,9 @@ std::wstring fill(const std::wstring& pattern, const Item& it, long long n, int 
                     swprintf(buf, 32, L"%0*lld", digits < 1 ? 1 : digits, n);
                     out += buf;
                 } else if (t == L"YMD")
-                    out += two(st.wYear, 4) + two(st.wMonth, 2) + two(st.wDay, 2);
+                    out += two(st.year, 4) + two(st.month, 2) + two(st.day, 2);
                 else if (t == L"hms")
-                    out += two(st.wHour, 2) + two(st.wMinute, 2) + two(st.wSecond, 2);
+                    out += two(st.hour, 2) + two(st.minute, 2) + two(st.second, 2);
                 else if (t == L"P")
                     out += leaf(it.dir);
                 else
@@ -252,14 +242,12 @@ std::wstring cased(const std::wstring& s, int mode)
             // An apostrophe is inside a word ("don't", not "Don'T").
             if (ch == L'\'' || ch == 0x2019)
                 continue;
-            if (!::IsCharAlphaNumericW(ch)) {
+            if (!os::is_alnum(ch)) {
                 start = true;
                 continue;
             }
             if (start) {
-                wchar_t one[2] = { ch, 0 };
-                ::CharUpperW(one);
-                ch = one[0];
+                ch = os::upper_char(ch);
                 if (mode == 4)
                     return out;
             }
@@ -332,14 +320,13 @@ void open(int pane, const std::vector<std::wstring>& paths, const std::vector<in
         // the frame thread (a hundred thousand selected, or a share, and the
         // window stood still).
         if (i < modified.size() && i < folders.size()) {
-            it.modified.dwLowDateTime  = (DWORD)(uint64_t)modified[i];
-            it.modified.dwHighDateTime = (DWORD)((uint64_t)modified[i] >> 32);
-            it.folder                  = folders[i];
+            it.modified = modified[i];
+            it.folder   = folders[i];
         } else {
-            WIN32_FILE_ATTRIBUTE_DATA a{};
-            if (::GetFileAttributesExW(long_path(p).c_str(), GetFileExInfoStandard, &a)) {
-                it.modified = a.ftLastWriteTime;
-                it.folder   = (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            os::Info a;
+            if (os::stat(long_path(p), a)) {
+                it.modified = a.mtime;
+                it.folder   = (a.attrs & os::kAttrDir) != 0;
             }
         }
         const size_t dot = it.folder ? std::wstring::npos : name.find_last_of(L'.');
@@ -463,9 +450,9 @@ void set(const std::string& pattern, const std::string& ext_pattern, int start, 
     long long  n     = start;
     const bool dates = has_date(pat) || has_date(extp);
     for (const Item& it : g_items) {
-        SYSTEMTIME st{};
+        os::DateTime st;
         if (dates)
-            utc_to_local(it.modified, st);
+            os::utc_to_local(it.modified, st);
         std::wstring name = fill(pat, it, n, digits, st);
         std::wstring ext  = it.folder ? std::wstring() : fill(extp, it, n, digits, st);
         std::wstring full = ext.empty() ? name : name + L"." + ext;
@@ -626,7 +613,7 @@ void recheck()
     const uint64_t gen = g_gen;
     std::thread([asked, gen] {
         for (Ask& a : *asked)
-            a.there = ::GetFileAttributesW(long_path(a.path).c_str()) != INVALID_FILE_ATTRIBUTES;
+            a.there = os::attrs(long_path(a.path)) != os::kAttrNone;
         dil::post([asked, gen] {
             if (gen != g_gen)
                 return;   // the last window's (open() let the flag go)

@@ -42,32 +42,57 @@ const uint32_t kAttrHidden     = 0x0002;
 const uint32_t kAttrSystem     = 0x0004;
 const uint32_t kAttrDir        = 0x0010;
 const uint32_t kAttrArchive    = 0x0020;
+const uint32_t kAttrNormal     = 0x0080;   // none of the others
+const uint32_t kAttrTemporary  = 0x0100;
 const uint32_t kAttrLink       = 0x0400;   // a reparse point: a link, a junction, a cloud placeholder
 const uint32_t kAttrCompressed = 0x0800;
 const uint32_t kAttrOffline    = 0x1000;
+const uint32_t kAttrNotIndexed = 0x2000;
 const uint32_t kAttrEncrypted  = 0x4000;
+const uint32_t kAttrPinned     = 0x00080000;   // a cloud file kept on this device
+const uint32_t kAttrUnpinned   = 0x00100000;
 const uint32_t kAttrNone       = 0xFFFFFFFFu;   // INVALID_FILE_ATTRIBUTES: there is no such item
 
 // Listing::error and every other error number (ERROR_*).
 namespace err {
-const uint32_t none           = 0;
-const uint32_t not_found      = 2;      // ERROR_FILE_NOT_FOUND
-const uint32_t path_not_found = 3;      // ERROR_PATH_NOT_FOUND
-const uint32_t access_denied  = 5;      // ERROR_ACCESS_DENIED
-const uint32_t not_same_device = 17;    // ERROR_NOT_SAME_DEVICE
-const uint32_t write_protect  = 19;     // ERROR_WRITE_PROTECT
-const uint32_t not_ready      = 21;     // ERROR_NOT_READY
-const uint32_t in_use         = 32;     // ERROR_SHARING_VIOLATION
-const uint32_t not_supported  = 50;     // ERROR_NOT_SUPPORTED
-const uint32_t file_exists    = 80;     // ERROR_FILE_EXISTS
-const uint32_t bad_parameter  = 87;     // ERROR_INVALID_PARAMETER
-const uint32_t disk_full      = 112;    // ERROR_DISK_FULL
-const uint32_t bad_name       = 123;    // ERROR_INVALID_NAME
-const uint32_t not_empty      = 145;    // ERROR_DIR_NOT_EMPTY
-const uint32_t exists         = 183;    // ERROR_ALREADY_EXISTS
-const uint32_t name_too_long  = 206;    // ERROR_FILENAME_EXCED_RANGE
-const uint32_t aborted        = 995;    // ERROR_OPERATION_ABORTED
-const uint32_t cancelled      = 1223;   // ERROR_CANCELLED
+const uint32_t none            = 0;      // ERROR_SUCCESS
+const uint32_t bad_function    = 1;      // ERROR_INVALID_FUNCTION
+const uint32_t not_found       = 2;      // ERROR_FILE_NOT_FOUND
+const uint32_t path_not_found  = 3;      // ERROR_PATH_NOT_FOUND
+const uint32_t access_denied   = 5;      // ERROR_ACCESS_DENIED
+const uint32_t bad_drive       = 15;     // ERROR_INVALID_DRIVE
+const uint32_t not_same_device = 17;     // ERROR_NOT_SAME_DEVICE
+const uint32_t no_more         = 18;     // ERROR_NO_MORE_FILES
+const uint32_t write_protect   = 19;     // ERROR_WRITE_PROTECT
+const uint32_t not_ready       = 21;     // ERROR_NOT_READY
+const uint32_t failure         = 31;     // ERROR_GEN_FAILURE
+const uint32_t in_use          = 32;     // ERROR_SHARING_VIOLATION
+const uint32_t end_of_file     = 38;     // ERROR_HANDLE_EOF
+const uint32_t handle_full     = 39;     // ERROR_HANDLE_DISK_FULL
+const uint32_t not_supported   = 50;     // ERROR_NOT_SUPPORTED
+const uint32_t bad_net_path    = 53;     // ERROR_BAD_NETPATH
+const uint32_t no_device       = 55;     // ERROR_DEV_NOT_EXIST
+const uint32_t net_error       = 59;     // ERROR_UNEXP_NET_ERR
+const uint32_t net_name_gone   = 64;     // ERROR_NETNAME_DELETED
+const uint32_t bad_net_name    = 67;     // ERROR_BAD_NET_NAME
+const uint32_t file_exists     = 80;     // ERROR_FILE_EXISTS
+const uint32_t bad_parameter   = 87;     // ERROR_INVALID_PARAMETER
+const uint32_t disk_full       = 112;    // ERROR_DISK_FULL
+const uint32_t bad_name        = 123;    // ERROR_INVALID_NAME
+const uint32_t not_empty       = 145;    // ERROR_DIR_NOT_EMPTY
+const uint32_t bad_path        = 161;    // ERROR_BAD_PATHNAME
+const uint32_t busy            = 170;    // ERROR_BUSY
+const uint32_t exists          = 183;    // ERROR_ALREADY_EXISTS
+const uint32_t name_too_long   = 206;    // ERROR_FILENAME_EXCED_RANGE
+const uint32_t more_data       = 234;    // ERROR_MORE_DATA
+const uint32_t no_more_items   = 259;    // ERROR_NO_MORE_ITEMS
+const uint32_t not_a_folder    = 267;    // ERROR_DIRECTORY
+const uint32_t aborted         = 995;    // ERROR_OPERATION_ABORTED
+const uint32_t pending         = 997;    // ERROR_IO_PENDING
+const uint32_t unplugged       = 1167;   // ERROR_DEVICE_NOT_CONNECTED
+const uint32_t cancelled       = 1223;   // ERROR_CANCELLED
+const uint32_t net_unreachable = 1231;   // ERROR_NETWORK_UNREACHABLE
+const uint32_t over_quota      = 1295;   // ERROR_DISK_QUOTA_EXCEEDED
 } // namespace err
 
 // ---- the small helper ----------------------------------------------------------
@@ -185,6 +210,8 @@ std::vector<PathStr> drive_roots();
 // What the volume `path` is on can do (FILE_FILE_COMPRESSION, FILE_SUPPORTS_ENCRYPTION, ...:
 // GetVolumeInformation's flags); 0 when it cannot be asked.
 uint32_t volume_flags(const PathStr& path);
+const uint32_t kVolCompression = 0x00000010;   // FILE_FILE_COMPRESSION: a file can be compressed by itself
+const uint32_t kVolEncryption  = 0x00020000;   // FILE_SUPPORTS_ENCRYPTION
 
 // For the About page: the system's name and version ("Windows 11 Pro 25H2
 // (build 26300.1234)"), and the memory this process holds, in bytes (false

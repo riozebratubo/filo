@@ -3,7 +3,13 @@
 # A portability probe: what would sit behind a platform seam.
 #
 #   pwsh tools\winfns.ps1 [-Files jobs,bridge] [-All]
-param([string[]]$Files, [switch]$All)
+#   pwsh tools\winfns.ps1 -Files config -Lines        (the lines themselves)
+#   pwsh tools\winfns.ps1 -Dir src\win                (another folder's files)
+param([string[]]$Files, [switch]$All, [switch]$Lines, [string]$Dir)
+
+# With -Lines: what else marks a line as Windows' (types and constants).
+$more = '\b(DWORD|LARGE_INTEGER|ULARGE_INTEGER|WIN32_\w+|ERROR_[A-Z_]+|INVALID_[A-Z_]+|FILE_(ATTRIBUTE|SHARE|FLAG)_\w+|SYSTEMTIME|FILETIME|' +
+        'MAX_PATH|S_OK|SUCCEEDED|FAILED|PWSTR|LPCWSTR|ULONGLONG|WCHAR|BOOL|TRUE|FALSE|CSTR_EQUAL|GENERIC_(READ|WRITE)|OPEN_EXISTING)\b'
 
 $win = '\b(HANDLE|HWND|HRESULT|NTSTATUS|HKEY|HDROP|HGLOBAL|HICON|HBITMAP|HMENU|HMONITOR|' +
        'CreateFile\w*|CopyFile\w*|MoveFile\w*|DeleteFile\w*|RemoveDirectory\w*|CreateDirectory\w*|ReplaceFile\w*|' +
@@ -29,7 +35,7 @@ $win = '\b(HANDLE|HWND|HRESULT|NTSTATUS|HKEY|HDROP|HGLOBAL|HICON|HBITMAP|HMENU|H
        'GetSystemInfo|GlobalMemoryStatusEx|GetProcessMemoryInfo|SetThreadPriority|SetThreadExecutionState|' +
        'PropVariant\w+|InitPropVariant\w+|VariantClear|SysFreeString|SysAllocString)\b'
 
-$src = Join-Path $PSScriptRoot '..\src'
+$src = if ($Dir) { $Dir } else { Join-Path $PSScriptRoot '..\src' }
 $list = Get-ChildItem $src -Filter *.cpp
 if ($Files) { $Files = $Files | ForEach-Object { $_ -split ',' } }
 if ($Files) { $list = $list | Where-Object { $Files -contains $_.BaseName } }
@@ -52,13 +58,23 @@ foreach ($f in $list) {
             $in = $false
             $body = $l[($start + 1)..($i - 1)] -join "`n"
             $apis = [regex]::Matches($body, $win) | ForEach-Object { $_.Value } | Sort-Object -Unique
-            $fns += [pscustomobject]@{ Name = $name; Lines = $i - $start - 1; Apis = $apis }
+            $fns += [pscustomobject]@{ Name = $name; Lines = $i - $start - 1; Apis = $apis; From = $j + 1; To = $i + 1 }
         }
     }
     $w = $fns | Where-Object { $_.Apis.Count -gt 0 }
     "=== {0}: {1} functions, {2} use the Windows API ({3} of {4} body lines)" -f $f.BaseName, $fns.Count, $w.Count,
         ($w | Measure-Object Lines -Sum).Sum, ($fns | Measure-Object Lines -Sum).Sum
     $show = if ($All) { $fns } else { $w }
+    if ($Lines) {
+        # Only the lines that use the API, each with its number, under its function.
+        foreach ($fn in $w) {
+            "  {0}  ({1}..{2})" -f $fn.Name, $fn.From, $fn.To
+            for ($k = $fn.From; $k -lt $fn.To; $k++) {
+                if ($l[$k - 1] -match $win -or $l[$k - 1] -match $more) { "    {0,5}: {1}" -f $k, $l[$k - 1].Trim() }
+            }
+        }
+        continue
+    }
     foreach ($fn in ($show | Sort-Object Lines -Descending)) {
         "  {0,5}  {1}" -f $fn.Lines, $fn.Name
         if ($fn.Apis.Count) { "         -> " + (($fn.Apis | Select-Object -First 14) -join ' ') }
