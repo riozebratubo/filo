@@ -58,6 +58,7 @@ dil_app(
         src/mtp.cpp
         src/win/devclip.cpp
         src/win/commands_win.cpp
+        src/win/listing_win.cpp
         src/win/os_win.cpp
         src/win/sizes_win.cpp
         third_party/miniz/miniz.c
