@@ -13,12 +13,6 @@
 
 #include "dil/runtime/dil_after.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <shlobj.h>
-
 #include <algorithm>
 #include <atomic>
 #include <deque>
@@ -113,7 +107,7 @@ Tree* find(int pane)
 
 bool same(const std::wstring& a, const std::wstring& b)
 {
-    return a.size() == b.size() && ::CompareStringOrdinal(a.data(), (int)a.size(), b.data(), (int)b.size(), TRUE) == CSTR_EQUAL;
+    return a.size() == b.size() && os::same_text(a.data(), (int)a.size(), b.data(), (int)b.size());
 }
 
 // Whether `inner` is `outer` or under it.
@@ -121,7 +115,7 @@ bool within(const std::wstring& outer, const std::wstring& inner)
 {
     if (outer.empty() || inner.size() < outer.size())
         return false;
-    if (::CompareStringOrdinal(outer.data(), (int)outer.size(), inner.data(), (int)outer.size(), TRUE) != CSTR_EQUAL)
+    if (!os::same_text(outer.data(), (int)outer.size(), inner.data(), (int)outer.size()))
         return false;
     return inner.size() == outer.size() || outer.back() == L'\\' || inner[outer.size()] == L'\\';
 }
@@ -215,16 +209,6 @@ void remove_rows(Tree& t, int from, int to)
         t.storage_at -= to - from;
     else if (t.storage_at > from)
         t.storage_at = from;
-}
-
-std::wstring known(REFKNOWNFOLDERID id)
-{
-    PWSTR        raw = nullptr;
-    std::wstring out;
-    if (SUCCEEDED(::SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, nullptr, &raw)) && raw)
-        out = raw;
-    ::CoTaskMemFree(raw);
-    return out;
 }
 
 // The drives and how full they are, as the bridge last read them.
@@ -407,11 +391,8 @@ void fill(Tree& t)
         // Overview first: the drives as tiles in the list.
         if (cfg::b("tree.overview"))
             add(t, (int)t.nodes.size(), Place, 1, L"This PC", shellfolder::kOverview, false, false, false);
-        wchar_t     all[512];
-        const DWORD n = ::GetLogicalDriveStringsW(511, all);
-        for (const wchar_t* d = all; n > 0 && n < 512 && *d; d += wcslen(d) + 1)
-            if (::GetDriveTypeW(d) != DRIVE_NO_ROOT_DIR)
-                add(t, (int)t.nodes.size(), Drive, 1, std::wstring(d, 2), d, true);
+        for (const std::wstring& d : os::drive_roots())
+            add(t, (int)t.nodes.size(), Drive, 1, d.substr(0, 2), d, true);
     }
     // Phones and cameras (src/mtp.h): the heading only while one is connected.
     if (cfg::b("tree.devices") && !mtp::devices().empty()) {
@@ -526,8 +507,8 @@ void loaded(int pane, const std::wstring& path, const std::shared_ptr<std::vecto
         return;
     static uint64_t tick           = 0;
     t->nodes[(size_t)row].loading = false;
-    const bool hard = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND || error == ERROR_ACCESS_DENIED ||
-                      error == ERROR_DIRECTORY;
+    const bool hard = error == os::err::not_found || error == os::err::path_not_found || error == os::err::access_denied ||
+                      error == os::err::not_a_folder;
     if (error != 0 && !hard && names->empty()) {
         // Could not be read just now: the row stays as it is (open with what
         // it shows, or closed with its arrow). Not read again for a change
@@ -787,7 +768,7 @@ void read_task(const ReadTask& task)
                 enumerate(path, l, never);
             else {
                 l.dir   = path;
-                l.error = ERROR_SHARING_VIOLATION;
+                l.error = os::err::in_use;
             }
         }
         // Folders only, and not the hidden or system ones.
@@ -802,7 +783,7 @@ void read_task(const ReadTask& task)
             const Entry& e = l.entries[i];
             if (!Listing::is_dir(e))
                 continue;
-            if (all || !(e.attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) {
+            if (all || !(e.attrs & (os::kAttrHidden | os::kAttrSystem))) {
                 dirs.entries.push_back(e);
                 from.push_back(i);
             } else {
@@ -1033,7 +1014,7 @@ bool changes_folders(const Tree& t, int row, const watch::Batch& b)
     for (const Entry& e : b.present.entries) {
         if (!Listing::is_dir(e))
             continue;
-        const bool         wanted = all || !(e.attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM));
+        const bool         wanted = all || !(e.attrs & (os::kAttrHidden | os::kAttrSystem));
         const std::wstring name(b.present.name(e), e.len);
         asked[folded(name)] = { wanted ? 1 : 2, name };   // (here now wins over gone)
     }
@@ -1077,25 +1058,20 @@ void check_empty(const std::wstring& key, const std::wstring& path)
         if (pattern.back() != L'\\')
             pattern += L'\\';
         pattern += L'*';
-        bool             any = false;
-        WIN32_FIND_DATAW f;
+        bool any = false;
         // Not under a folder Filo is renaming, moving or deleting right now
         // (watch::hold_off), as read_task(): this look's handle made Windows
         // refuse it. Refused: no arrow now; the folder's next batch asks again.
         const watch::Reading reading(path);
-        const HANDLE     h = !reading.ok() ? INVALID_HANDLE_VALUE
-                                           : ::FindFirstFileExW(long_path(pattern).c_str(), FindExInfoBasic, &f,
-                                                                FindExSearchLimitToDirectories, nullptr, FIND_FIRST_EX_LARGE_FETCH);
-        if (h != INVALID_HANDLE_VALUE) {
-            do {
-                if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
-                    (f.cFileName[0] == L'.' && (f.cFileName[1] == 0 || (f.cFileName[1] == L'.' && f.cFileName[2] == 0))))
-                    continue;
-                if (all || !(f.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+        if (reading.ok())
+            os::list_dir(long_path(pattern), os::kListFolders, [&](const os::DirItem& f) {
+                if (!(f.attrs & os::kAttrDir) ||
+                    (f.name[0] == L'.' && (f.name[1] == 0 || (f.name[1] == L'.' && f.name[2] == 0))))
+                    return true;
+                if (all || !(f.attrs & (os::kAttrHidden | os::kAttrSystem)))
                     any = true;
-            } while (!any && ::FindNextFileW(h, &f));
-            ::FindClose(h);
-        }
+                return !any;
+            });
         dil::post([key, any] {
             g_checking.erase(key);
             if (!any)
@@ -1259,12 +1235,7 @@ void sync_drives(Tree& t)
     // The drives start after Overview, when it is there.
     if (head + 1 < (int)t.nodes.size() && t.nodes[(size_t)head + 1].path == shellfolder::kOverview)
         ++head;
-    std::vector<std::wstring> drives;
-    wchar_t                   all[512];
-    const DWORD               n = ::GetLogicalDriveStringsW(511, all);
-    for (const wchar_t* d = all; n > 0 && n < 512 && *d; d += wcslen(d) + 1)
-        if (::GetDriveTypeW(d) != DRIVE_NO_ROOT_DIR)
-            drives.push_back(d);
+    const std::vector<std::wstring> drives = os::drive_roots();
     // Those shown, from the last: out when no longer there.
     std::vector<std::pair<int, int>> shown;
     for (int i = head + 1; i < (int)t.nodes.size() && t.model.rows()[(size_t)i].kind != Section;) {
