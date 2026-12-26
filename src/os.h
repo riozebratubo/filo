@@ -267,6 +267,13 @@ public:
     bool set_mtime(int64_t ticks);
 
     void* native() const { return h_; }   // the system's own handle
+    // A handle the system gave by another way (open_temp_file()), held and
+    // closed as this file from here on; what was open is closed first.
+    void adopt(void* native)
+    {
+        close();
+        h_ = native;
+    }
 
 private:
     static void* none() { return (void*)(intptr_t)-1; }
@@ -341,6 +348,8 @@ DateTime local_now();
 // zone's rules for that year, and back. False when it cannot be turned.
 bool utc_to_local(int64_t ticks, DateTime& local);
 bool local_to_utc(const DateTime& local, int64_t& ticks);
+// A moment written as UTC, in FILETIME ticks. False for a date there is none of.
+bool utc_ticks(const DateTime& utc, int64_t& ticks);
 // A local moment as the user's settings write a short date and a time without
 // seconds, a space between ("26/12/2026 14:05"). False when the system cannot.
 bool short_date_time(const DateTime& local, std::string& out);

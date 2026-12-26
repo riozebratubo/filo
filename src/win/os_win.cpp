@@ -539,6 +539,19 @@ bool local_to_utc(const DateTime& local, int64_t& ticks)
     return true;
 }
 
+bool utc_ticks(const DateTime& utc, int64_t& ticks)
+{
+    SYSTEMTIME t{};
+    t.wYear = (WORD)utc.year, t.wMonth = (WORD)utc.month, t.wDay = (WORD)utc.day;
+    t.wHour = (WORD)utc.hour, t.wMinute = (WORD)utc.minute, t.wSecond = (WORD)utc.second;
+    t.wMilliseconds = (WORD)utc.ms;
+    FILETIME ft{};
+    if (!::SystemTimeToFileTime(&t, &ft))
+        return false;
+    ticks = ticks_of(ft);
+    return true;
+}
+
 Char upper_char(Char c)
 {
     wchar_t one[2] = { c, 0 };
