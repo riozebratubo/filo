@@ -18,12 +18,12 @@
 namespace fx {
 namespace mtp {
 
-const wchar_t* const kRoot = L"::mtp";
+const fx::Char* const kRoot = FX_T("::mtp");
 
 // FILO_MTP_TRACE=1: what the engine does, on stderr.
 bool trace_on()
 {
-    static const bool on = os::env_set(L"FILO_MTP_TRACE");
+    static const bool on = os::env_set(FX_T("FILO_MTP_TRACE"));
     return on;
 }
 
@@ -111,12 +111,12 @@ struct In
         at += 8;
         return v;
     }
-    std::wstring str()
+    fx::PathStr str()
     {
         const uint8_t chars = u8();   // with the terminating zero
         if (!chars || !has((size_t)chars * 2))
-            return std::wstring();
-        std::wstring s((size_t)chars, L'\0');
+            return fx::PathStr();
+        fx::PathStr s((size_t)chars, FX_T('\0'));
         memcpy(&s[0], p + at, (size_t)chars * 2);
         at += (size_t)chars * 2;
         while (!s.empty() && s.back() == 0)
@@ -186,7 +186,7 @@ struct Out
         for (int i = 0; i < 4; ++i)
             b.push_back((uint8_t)(v >> (8 * i)));
     }
-    void str(const std::wstring& s)
+    void str(const fx::PathStr& s)
     {
         if (s.empty()) {
             u8(0);
@@ -206,17 +206,17 @@ struct Out
 
 // "20261118T143005", ".0", "Z" or "+0100": FILETIME ticks UTC. Without a zone
 // it is the device's local time (Android's), taken as this PC's.
-int64_t parse_date(const std::wstring& s)
+int64_t parse_date(const fx::PathStr& s)
 {
     if (s.size() < 15)
         return 0;
     auto num = [&](size_t at, size_t len) {
         int v = 0;
         for (size_t i = 0; i < len; ++i) {
-            const wchar_t c = s[at + i];
-            if (c < L'0' || c > L'9')
+            const fx::Char c = s[at + i];
+            if (c < FX_T('0') || c > FX_T('9'))
                 return -1;
-            v = v * 10 + (c - L'0');
+            v = v * 10 + (c - FX_T('0'));
         }
         return v;
     };
@@ -226,18 +226,18 @@ int64_t parse_date(const std::wstring& s)
         return 0;
     st.year = y, st.month = mo, st.day = d, st.hour = h, st.minute = mi, st.second = std::min(se, 59);
     size_t at = 15;
-    if (at < s.size() && s[at] == L'.')
-        while (++at < s.size() && s[at] >= L'0' && s[at] <= L'9') {
+    if (at < s.size() && s[at] == FX_T('.'))
+        while (++at < s.size() && s[at] >= FX_T('0') && s[at] <= FX_T('9')) {
         }
     int64_t t = 0;
-    if (at < s.size() && (s[at] == L'Z' || s[at] == L'+' || s[at] == L'-')) {
+    if (at < s.size() && (s[at] == FX_T('Z') || s[at] == FX_T('+') || s[at] == FX_T('-'))) {
         if (!os::utc_ticks(st, t))
             return 0;
-        if (s[at] != L'Z' && at + 5 <= s.size()) {
+        if (s[at] != FX_T('Z') && at + 5 <= s.size()) {
             const int zh = num(at + 1, 2), zm = num(at + 3, 2);
             if (zh >= 0 && zm >= 0) {
                 const int64_t off = ((int64_t)zh * 60 + zm) * 60 * 10000000LL;
-                t += s[at] == L'+' ? -off : off;
+                t += s[at] == FX_T('+') ? -off : off;
             }
         }
         return t;
@@ -247,50 +247,50 @@ int64_t parse_date(const std::wstring& s)
     return t;
 }
 
-std::wstring format_date(int64_t ticks)
+fx::PathStr format_date(int64_t ticks)
 {
     if (ticks <= 0)
-        return std::wstring();
+        return fx::PathStr();
     os::DateTime local;
     if (!os::utc_to_local(ticks, local))
-        return std::wstring();
-    wchar_t buf[32];
-    swprintf(buf, 32, L"%04d%02d%02dT%02d%02d%02d", local.year, local.month, local.day, local.hour, local.minute,
+        return fx::PathStr();
+    fx::Char buf[32];
+    swprintf(buf, 32, FX_T("%04d%02d%02dT%02d%02d%02d"), local.year, local.month, local.day, local.hour, local.minute,
              local.second);
     return buf;
 }
 
-bool same_name(const std::wstring& a, const std::wstring& b)
+bool same_name(const fx::PathStr& a, const fx::PathStr& b)
 {
     return a.size() == b.size() && os::same_text(a.data(), (int)a.size(), b.data(), (int)b.size());
 }
 
-std::wstring hex8(uint32_t v)
+fx::PathStr hex8(uint32_t v)
 {
-    wchar_t buf[16];
-    swprintf(buf, 16, L"%08X", v);
+    fx::Char buf[16];
+    swprintf(buf, 16, FX_T("%08X"), v);
     return buf;
 }
 
-std::wstring resp_text(uint32_t code)
+fx::PathStr resp_text(uint32_t code)
 {
     switch (code) {
-    case RespGeneralError: return L"The device reported an error";
-    case RespNotSupported: return L"The device cannot do that";
-    case RespInvalidHandle: return L"The item is no longer on the device";
-    case RespStoreFull: return L"The device's storage is full";
-    case RespObjectProtected: return L"The item is protected on the device";
-    case RespStoreReadOnly: return L"The device's storage is read-only";
-    case RespAccessDenied: return L"The device refused access";
-    case RespStoreNotAvail: return L"The device's storage is not available (is the phone locked?)";
-    case RespDeviceBusy: return L"The device is busy";
-    case RespInvalidParent: return L"The folder is no longer on the device";
-    case RespInvalidParameter: return L"The device refused the request";
-    case RespIncompleteXfer: return L"The transfer did not complete";
-    case RespCancelled: return L"Cancelled";
+    case RespGeneralError: return FX_T("The device reported an error");
+    case RespNotSupported: return FX_T("The device cannot do that");
+    case RespInvalidHandle: return FX_T("The item is no longer on the device");
+    case RespStoreFull: return FX_T("The device's storage is full");
+    case RespObjectProtected: return FX_T("The item is protected on the device");
+    case RespStoreReadOnly: return FX_T("The device's storage is read-only");
+    case RespAccessDenied: return FX_T("The device refused access");
+    case RespStoreNotAvail: return FX_T("The device's storage is not available (is the phone locked?)");
+    case RespDeviceBusy: return FX_T("The device is busy");
+    case RespInvalidParent: return FX_T("The folder is no longer on the device");
+    case RespInvalidParameter: return FX_T("The device refused the request");
+    case RespIncompleteXfer: return FX_T("The transfer did not complete");
+    case RespCancelled: return FX_T("Cancelled");
     default: {
-        wchar_t buf[64];
-        swprintf(buf, 64, L"The device answered 0x%04X", code);
+        fx::Char buf[64];
+        swprintf(buf, 64, FX_T("The device answered 0x%04X"), code);
         return buf;
     }
     }
@@ -298,7 +298,7 @@ std::wstring resp_text(uint32_t code)
 
 } // namespace
 
-std::wstring sys::Resp::text() const { return !sys::ok(hr) ? sys::hr_text(hr) : resp_text(code); }
+fx::PathStr sys::Resp::text() const { return !sys::ok(hr) ? sys::hr_text(hr) : resp_text(code); }
 
 namespace {
 
@@ -321,7 +321,7 @@ struct Node
     bool                  unreadable = false; // a walk could not list it (Android/data): its size is a floor
     uint64_t              size    = 0;
     int64_t               mtime = 0, ctime = 0;
-    std::wstring          name;
+    fx::PathStr           name;
     std::vector<uint32_t> kids;              // handles
     // What subtree_bytes() found for a folder, while nothing kept changed
     // since (Dev.gen): a listing of a walked storage adds up nothing again.
@@ -353,7 +353,7 @@ Node meta_of(const Node& n)
 // looked each one's path up: N x N compares).
 struct FolderIndex
 {
-    std::unordered_map<std::wstring, uint32_t> by;
+    std::unordered_map<fx::PathStr, uint32_t> by;
     bool                                       dups = false;   // two names of one spelling but for case
 };
 
@@ -369,7 +369,7 @@ enum Prio { Interactive = 0, Walking = 1, Transfer = 2, Thumbs = 3, kPrios = 4 }
 
 struct Dev
 {
-    std::wstring pnp;                 // the system's id for it (sys::open)
+    fx::PathStr  pnp;                 // the system's id for it (sys::open)
     Device       info;                // under g_lock (the copy devices() hands out)
 
     // Only on the device's thread.
@@ -418,9 +418,9 @@ std::mutex                             g_lock;
 std::vector<std::shared_ptr<Dev>>      g_devs;          // in the order they came
 // WPD ids seen and not taken (USB disks, devices that speak neither MTP nor
 // PTP), lower case: not opened again at every device change.
-std::unordered_set<std::wstring>       g_refused;
+std::unordered_set<fx::PathStr>        g_refused;
 std::function<void()>                  g_changed;
-std::function<void(const std::wstring&)> g_folder;
+std::function<void(const fx::PathStr&)> g_folder;
 
 // The manager's thread: finds devices.
 std::thread             g_manager;
@@ -428,7 +428,7 @@ std::mutex              g_mm;
 std::condition_variable g_mcv;
 bool                    g_rescan = false, g_quit = false;
 
-std::shared_ptr<Dev> find_dev(const std::wstring& key)
+std::shared_ptr<Dev> find_dev(const fx::PathStr& key)
 {
     std::lock_guard<std::mutex> g(g_lock);
     for (auto& d : g_devs)
@@ -443,7 +443,7 @@ void tell_devices()
         g_changed();
 }
 
-void tell_folder(const std::wstring& path)
+void tell_folder(const fx::PathStr& path)
 {
     if (g_folder)
         g_folder(path);
@@ -616,7 +616,7 @@ struct Props
     uint16_t     format = 0, protection = 0;
     uint64_t     size = 0;
     bool         has_size = false;
-    std::wstring file, name, modified, created;
+    fx::PathStr  file, name, modified, created;
 };
 
 // A GetObjectPropList dataset into props by handle (in the order they came).
@@ -754,7 +754,7 @@ void big_size(Dev& d, uint32_t h, Props& p)
 
 // The device's objects in folder `key` (handles), with their properties.
 // False: it could not be listed (`error`).
-bool fetch_children(Dev& d, uint64_t key, std::vector<std::pair<uint32_t, Props>>& out, std::wstring& error, uint32_t& code)
+bool fetch_children(Dev& d, uint64_t key, std::vector<std::pair<uint32_t, Props>>& out, fx::PathStr& error, uint32_t& code)
 {
     out.clear();
     code = 0;
@@ -936,9 +936,9 @@ bool fetch_one(Dev& d, uint32_t handle, Props& p)
     return true;
 }
 
-std::wstring folded(const std::wstring& s)
+fx::PathStr folded(const fx::PathStr& s)
 {
-    std::wstring k = s;
+    fx::PathStr k = s;
     os::upper(k);
     return k;
 }
@@ -954,7 +954,7 @@ void reindex(Dev& d, uint64_t key)
 
 // Item `h`, named `name`, is new among folder `key`'s kids (cm held): added to
 // the folder's name index as it is, when it has one.
-void index_add(Dev& d, uint64_t key, uint32_t h, const std::wstring& name)
+void index_add(Dev& d, uint64_t key, uint32_t h, const fx::PathStr& name)
 {
     ++d.gen;
     const auto ix = d.index.find(key);
@@ -971,7 +971,7 @@ void index_add(Dev& d, uint64_t key, uint32_t h, const std::wstring& name)
 // -- a delete of 1,000 photos out of a DCIM of 30,000 (each next one looked up
 // by name) made it 1,000 times. (With two names of one spelling the index is
 // not trusted anyway: kid_named() scans.)
-void unindex(Dev& d, uint64_t key, uint32_t h, const std::wstring& name)
+void unindex(Dev& d, uint64_t key, uint32_t h, const fx::PathStr& name)
 {
     ++d.gen;
     const auto ix = d.index.find(key);
@@ -983,7 +983,7 @@ void unindex(Dev& d, uint64_t key, uint32_t h, const std::wstring& name)
 }
 
 // Item `h` of folder `key` renamed from `was` to `now` (cm held).
-void index_rename(Dev& d, uint64_t key, uint32_t h, const std::wstring& was, const std::wstring& now)
+void index_rename(Dev& d, uint64_t key, uint32_t h, const fx::PathStr& was, const fx::PathStr& now)
 {
     if (was == now) {
         ++d.gen;
@@ -993,7 +993,7 @@ void index_rename(Dev& d, uint64_t key, uint32_t h, const std::wstring& was, con
     index_add(d, key, h, now);
 }
 
-uint32_t kid_by_scan(Dev& d, const Node& f, const std::wstring& name)
+uint32_t kid_by_scan(Dev& d, const Node& f, const fx::PathStr& name)
 {
     for (uint32_t k : f.kids) {
         auto n = d.nodes.find(k);
@@ -1011,7 +1011,7 @@ uint32_t kid_by_scan(Dev& d, const Node& f, const std::wstring& name)
 // The kid of folder `key` named `name` (cm held), as written, else without
 // case; 0 for none. Through the folder's name index, made at the first
 // lookup and kept until its kids change.
-uint32_t kid_named(Dev& d, uint64_t key, const std::wstring& name)
+uint32_t kid_named(Dev& d, uint64_t key, const fx::PathStr& name)
 {
     auto f = d.nodes.find(key);
     if (f == d.nodes.end())
@@ -1087,7 +1087,7 @@ void unwalk_up(Dev& d, uint64_t key)
 
 void recover_asides(Dev& d, uint64_t key);
 
-bool list_into_cache_only(Dev& d, uint64_t key, std::wstring& error, uint32_t& code)
+bool list_into_cache_only(Dev& d, uint64_t key, fx::PathStr& error, uint32_t& code)
 {
     std::vector<std::pair<uint32_t, Props>> kids;
     if (!fetch_children(d, key, kids, error, code))
@@ -1165,7 +1165,7 @@ bool list_into_cache_only(Dev& d, uint64_t key, std::wstring& error, uint32_t& c
 
 // Folder `key` listed into the cache, and an item a broken copy left set
 // aside in it put back (recover_asides()).
-bool list_into_cache(Dev& d, uint64_t key, std::wstring& error, uint32_t& code)
+bool list_into_cache(Dev& d, uint64_t key, fx::PathStr& error, uint32_t& code)
 {
     if (!list_into_cache_only(d, key, error, code))
         return false;
@@ -1175,18 +1175,18 @@ bool list_into_cache(Dev& d, uint64_t key, std::wstring& error, uint32_t& code)
 
 // ---- paths into keys -------------------------------------------------------------------
 
-bool split_path(const std::wstring& path, Where& w)
+bool split_path(const fx::PathStr& path, Where& w)
 {
     w = Where();
     if (path.size() < 5 || !os::same_text(path.data(), 5, kRoot, 5))
         return false;
-    if (path.size() > 5 && path[5] != L'\\')
+    if (path.size() > 5 && path[5] != FX_T('\\'))
         return false;
-    std::vector<std::wstring> parts;
+    std::vector<fx::PathStr> parts;
     size_t at = 6;
     while (at < path.size()) {
-        size_t next = path.find(L'\\', at);
-        if (next == std::wstring::npos)
+        size_t next = path.find(FX_T('\\'), at);
+        if (next == fx::PathStr::npos)
             next = path.size();
         if (next > at)
             parts.push_back(path.substr(at, next - at));
@@ -1207,10 +1207,10 @@ bool split_path(const std::wstring& path, Where& w)
 
 // The key of path's object (listing folders on the way that are not yet).
 // On the device's thread. 0 when it is not there.
-uint64_t resolve(Dev& d, const Where& w, std::wstring& error, uint32_t& code, bool allow_list = true)
+uint64_t resolve(Dev& d, const Where& w, fx::PathStr& error, uint32_t& code, bool allow_list = true)
 {
     uint64_t key = root_key(w.storage);
-    for (const std::wstring& part : w.parts) {
+    for (const fx::PathStr& part : w.parts) {
         bool listed;
         {
             std::lock_guard<std::mutex> g(d.cm);
@@ -1228,7 +1228,7 @@ uint64_t resolve(Dev& d, const Where& w, std::wstring& error, uint32_t& code, bo
         // As written first, then without case.
         const uint64_t found = kid_named(d, key, part);
         if (!found) {
-            error = L"Not found on the device";
+            error = FX_T("Not found on the device");
             code  = RespInvalidHandle;
             return 0;
         }
@@ -1238,9 +1238,9 @@ uint64_t resolve(Dev& d, const Where& w, std::wstring& error, uint32_t& code, bo
 }
 
 // The path of a key, from the cache.
-std::wstring path_of_key(Dev& d, uint64_t key)
+fx::PathStr path_of_key(Dev& d, uint64_t key)
 {
-    std::vector<std::wstring> parts;
+    std::vector<fx::PathStr>  parts;
     uint32_t                  storage = 0;
     for (int guard = 0; guard < 4096; ++guard) {
         if (is_root_key(key)) {
@@ -1249,10 +1249,10 @@ std::wstring path_of_key(Dev& d, uint64_t key)
         }
         auto it = d.nodes.find(key);
         if (it == d.nodes.end())
-            return std::wstring();
+            return fx::PathStr();
         parts.push_back(it->second.name);
         if (it->second.parent == key)
-            return std::wstring();   // never: a folder its own parent
+            return fx::PathStr();    // never: a folder its own parent
         key = it->second.parent;
     }
     std::reverse(parts.begin(), parts.end());
@@ -1296,7 +1296,7 @@ bool subtree_bytes(Dev& d, uint64_t key, uint64_t& bytes, bool& partial, int dep
     return true;
 }
 
-void entries_of(Dev& d, uint64_t key, const std::wstring& path, Listing& out)
+void entries_of(Dev& d, uint64_t key, const fx::PathStr& path, Listing& out)
 {
     out.dir = path;
     out.entries.clear();
@@ -1320,11 +1320,11 @@ void entries_of(Dev& d, uint64_t key, const std::wstring& path, Listing& out)
         e.name  = (uint32_t)out.names.size();
         e.len   = (uint16_t)std::min<size_t>(nd.name.size(), 0xFFFE);
         e.attrs = (nd.dir ? os::kAttrDir : os::kAttrNormal) |
-                  (nd.read_only ? os::kAttrReadOnly : 0) | (nd.name[0] == L'.' ? os::kAttrHidden : 0);
+                  (nd.read_only ? os::kAttrReadOnly : 0) | (nd.name[0] == FX_T('.') ? os::kAttrHidden : 0);
         e.ext   = e.len;
         if (!nd.dir)
             for (int i = e.len - 1; i > 0; --i)
-                if (nd.name[(size_t)i] == L'.') {
+                if (nd.name[(size_t)i] == FX_T('.')) {
                     e.ext = (uint16_t)i;
                     break;
                 }
@@ -1380,20 +1380,20 @@ std::vector<Storage> read_storages(Dev& d, uint32_t& code)
             s.free      = i.u64();
             i.u32();                          // free space in objects
             s.description = i.str();
-            const std::wstring volume = i.str();
+            const fx::PathStr volume = i.str();
             s.read_only = access == 1 || access == 2;
             if (s.description.empty())
                 s.description = volume;
         }
         if (s.description.empty())
-            s.description = L"Storage";
+            s.description = FX_T("Storage");
         out.push_back(s);
     }
     // Two of one description told apart.
     for (size_t i = 0; i < out.size(); ++i)
         for (size_t j = i + 1, n = 2; j < out.size(); ++j)
             if (same_name(out[i].description, out[j].description))
-                out[j].description += L" (" + std::to_wstring(n++) + L")";
+                out[j].description += FX_T(" (") + std::to_wstring(n++) + FX_T(")");
     return out;
 }
 
@@ -1417,10 +1417,10 @@ bool refresh_storages(Dev& d)
         for (size_t i = 0; !changed && i < s.size(); ++i)
             changed = was[i].id != s[i].id || was[i].free != s[i].free || was[i].capacity != s[i].capacity ||
                       was[i].description != s[i].description;
-        const std::wstring note =
-            s.empty() ? (d.info.kind == Kind::Phone ? L"Unlock the phone, and pick File transfer in its USB settings"
-                                                    : L"The device shows no storage")
-                      : std::wstring();
+        const fx::PathStr note =
+            s.empty() ? (d.info.kind == Kind::Phone ? FX_T("Unlock the phone, and pick File transfer in its USB settings")
+                                                    : FX_T("The device shows no storage"))
+                      : fx::PathStr();
         changed = changed || note != d.info.note;
         d.info.storages = s;
         d.info.note     = note;
@@ -1448,17 +1448,17 @@ bool refresh_storages(Dev& d)
 
 // ---- events -------------------------------------------------------------------------------
 
-uint32_t handle_of_id(const wchar_t* id)
+uint32_t handle_of_id(const fx::Char* id)
 {
     // Microsoft's MTP driver: "o<hex>" an object, "s<hex>" a storage.
-    if (!id || (id[0] != L'o' && id[0] != L'O') || !id[1])
+    if (!id || (id[0] != FX_T('o') && id[0] != FX_T('O')) || !id[1])
         return 0;
-    wchar_t* end = nullptr;
+    fx::Char* end = nullptr;
     const unsigned long v = wcstoul(id + 1, &end, 16);
     return end && !*end ? (uint32_t)v : 0;
 }
 
-void on_event(const std::shared_ptr<Dev>& dp, sys::Event what, const std::wstring& id, const std::wstring& parent_id);
+void on_event(const std::shared_ptr<Dev>& dp, sys::Event what, const fx::PathStr& id, const fx::PathStr& parent_id);
 
 void post(Dev& d, int prio, std::function<void()> fn)
 {
@@ -1475,7 +1475,7 @@ void post(Dev& d, int prio, std::function<void()> fn)
 
 void device_gone(const std::shared_ptr<Dev>& d);
 
-void on_event(const std::shared_ptr<Dev>& dp, sys::Event what, const std::wstring& id, const std::wstring& parent_id)
+void on_event(const std::shared_ptr<Dev>& dp, sys::Event what, const fx::PathStr& id, const fx::PathStr& parent_id)
 {
     Dev& d = *dp;
     if (what == sys::Event::DeviceGone) {
@@ -1489,13 +1489,13 @@ void on_event(const std::shared_ptr<Dev>& dp, sys::Event what, const std::wstrin
                 : what == sys::Event::Updated ? "updated" : "other",
                 narrow(id).c_str(), narrow(parent_id).c_str());
     if (what == sys::Event::Removed) {
-        std::wstring folder;
+        fx::PathStr folder;
         {
             std::lock_guard<std::mutex> g(d.cm);
             auto it = d.nodes.find(h);
             if (h && it != d.nodes.end()) {
                 const uint64_t     parent = it->second.parent;
-                const std::wstring name   = it->second.name;
+                const fx::PathStr  name   = it->second.name;
                 folder                    = path_of_key(d, parent);
                 forget_under(d, h);
                 d.nodes.erase(h);
@@ -1507,7 +1507,7 @@ void on_event(const std::shared_ptr<Dev>& dp, sys::Event what, const std::wstrin
         }
         if (!folder.empty())
             tell_folder(folder);
-        else if (!id.empty() && (id[0] == L's' || id[0] == L'S'))
+        else if (!id.empty() && (id[0] == FX_T('s') || id[0] == FX_T('S')))
             post(d, Interactive, [dp] {
                 if (refresh_storages(*dp))
                     tell_devices();
@@ -1537,13 +1537,13 @@ void on_event(const std::shared_ptr<Dev>& dp, sys::Event what, const std::wstrin
             if (!fetch_one(d, h, p))
                 return;
             const uint64_t parent = parent_key_of(p);
-            std::wstring   folder, left;   // the folder it is in now; the one it left (moved)
+            fx::PathStr    folder, left;   // the folder it is in now; the one it left (moved)
             {
                 std::lock_guard<std::mutex> g(d.cm);
                 // Moved out of `from`: no longer among that folder's items (it
                 // showed there, and a delete or rename there acted on it), and
                 // that folder's windows told.
-                auto drop_from = [&](uint64_t from, const std::wstring& was_named) {
+                auto drop_from = [&](uint64_t from, const fx::PathStr& was_named) {
                     auto op = d.nodes.find(from);
                     if (op != d.nodes.end())
                         op->second.kids.erase(std::remove(op->second.kids.begin(), op->second.kids.end(), h),
@@ -1557,7 +1557,7 @@ void on_event(const std::shared_ptr<Dev>& dp, sys::Event what, const std::wstrin
                     auto it = d.nodes.find(h);
                     if (it != d.nodes.end()) {
                         const uint64_t     was_in   = it->second.parent;
-                        const std::wstring was_name = it->second.name;
+                        const fx::PathStr  was_name = it->second.name;
                         auto kids = std::move(it->second.kids);
                         const bool listed = it->second.listed, walked = it->second.walked;
                         fill_node(it->second, p, parent);
@@ -1574,12 +1574,12 @@ void on_event(const std::shared_ptr<Dev>& dp, sys::Event what, const std::wstrin
                     auto kids = std::move(n.kids);
                     const bool listed = n.listed, walked = n.walked;
                     const uint64_t     old_parent = n.parent;
-                    const std::wstring old_name   = n.name;
+                    const fx::PathStr  old_name   = n.name;
                     fill_node(n, p, parent);
                     n.kids   = std::move(kids);
                     n.listed = listed, n.walked = walked && n.dir;
                     const bool         is_dir = n.dir;
-                    const std::wstring name   = n.name;
+                    const fx::PathStr  name   = n.name;
                     if (had && old_parent != parent)
                         drop_from(old_parent, old_name);
                     touch(d);   // (its size or date may be another: the memoised sizes)
@@ -1611,26 +1611,26 @@ void on_event(const std::shared_ptr<Dev>& dp, sys::Event what, const std::wstrin
 
 // ---- the device's thread -------------------------------------------------------------------
 
-std::wstring sanitize_key(const std::wstring& s)
+fx::PathStr sanitize_key(const fx::PathStr& s)
 {
-    std::wstring k;
-    for (wchar_t c : s)
-        if ((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || c == L'-' || c == L'_')
+    fx::PathStr k;
+    for (fx::Char c : s)
+        if ((c >= FX_T('0') && c <= FX_T('9')) || (c >= FX_T('a') && c <= FX_T('z')) || (c >= FX_T('A') && c <= FX_T('Z')) || c == FX_T('-') || c == FX_T('_'))
             k += c;
     if (k.size() > 40)
         k.resize(40);
     return k;
 }
 
-std::wstring hash_key(const std::wstring& s)
+fx::PathStr hash_key(const fx::PathStr& s)
 {
     uint64_t h = 1469598103934665603ull;
-    for (wchar_t c : s) {
+    for (fx::Char c : s) {
         h ^= (uint64_t)(towlower(c));
         h *= 1099511628211ull;
     }
-    wchar_t buf[24];
-    swprintf(buf, 24, L"d%016llx", (unsigned long long)h);
+    fx::Char buf[24];
+    swprintf(buf, 24, FX_T("d%016llx"), (unsigned long long)h);
     return buf;
 }
 
@@ -1642,14 +1642,14 @@ bool open_device(Dev& d, bool& not_ours)
     d.link = sys::open(d.pnp, &d.gone, facts, not_ours);
     if (!d.link)
         return false;
-    std::wstring serial = facts.serial, manufacturer = facts.manufacturer, model = facts.model;
-    const std::wstring friendly = facts.friendly;
+    fx::PathStr serial = facts.serial, manufacturer = facts.manufacturer, model = facts.model;
+    const fx::PathStr friendly = facts.friendly;
 
     // What it can do (GetDeviceInfo): also tells that raw commands work.
     std::vector<uint8_t> info;
     Resp r = cmd_read_all(d, OpGetDeviceInfo, {}, info);
     d.raw  = r.ok();
-    std::wstring ext;
+    fx::PathStr ext;
     if (d.raw) {
         In in(info.data(), info.size());
         in.u16();   // standard version
@@ -1664,8 +1664,8 @@ bool open_device(Dev& d, bool& not_ours)
             in.a16();   // device properties
             in.a16();   // capture formats
             in.a16();   // playback formats
-            const std::wstring man = in.str();
-            const std::wstring mod = in.str();
+            const fx::PathStr man = in.str();
+            const fx::PathStr mod = in.str();
             in.str();   // device version
             serial = in.str();
             if (manufacturer.empty())
@@ -1674,13 +1674,13 @@ bool open_device(Dev& d, bool& not_ours)
                 model = mod;
         }
     }
-    d.android   = ext.find(L"android.com") != std::wstring::npos || d.ops.count(OpGetPartial64);
+    d.android   = ext.find(FX_T("android.com")) != fx::PathStr::npos || d.ops.count(OpGetPartial64);
     d.partial64 = d.raw && d.ops.count(OpGetPartial64) != 0;
 
-    std::wstring key = sanitize_key(serial);
+    fx::PathStr key = sanitize_key(serial);
     if (key.empty())
         key = hash_key(d.pnp);
-    std::wstring name = friendly.empty() ? (model.empty() ? std::wstring(L"Device") : model) : friendly;
+    fx::PathStr name = friendly.empty() ? (model.empty() ? fx::PathStr(FX_T("Device")) : model) : friendly;
     {
         std::lock_guard<std::mutex> g(g_lock);
         // A key or a name another device has: told apart.
@@ -1690,16 +1690,16 @@ bool open_device(Dev& d, bool& not_ours)
                 clash = clash || (o.get() != &d && !o->gone && o->info.key == key);
             if (!clash)
                 break;
-            key = sanitize_key(serial.empty() ? hash_key(d.pnp) : serial) + L"-" + std::to_wstring(n);
+            key = sanitize_key(serial.empty() ? hash_key(d.pnp) : serial) + FX_T("-") + std::to_wstring(n);
         }
-        std::wstring shown = name;
+        fx::PathStr shown = name;
         for (int n = 2;; ++n) {
             bool clash = false;
             for (auto& o : g_devs)
                 clash = clash || (o.get() != &d && !o->gone && same_name(o->info.name, shown));
             if (!clash)
                 break;
-            shown = name + L" (" + std::to_wstring(n) + L")";
+            shown = name + FX_T(" (") + std::to_wstring(n) + FX_T(")");
         }
         d.info.key          = key;
         d.info.name         = shown;
@@ -1710,7 +1710,7 @@ bool open_device(Dev& d, bool& not_ours)
         d.info.partial_read  = d.raw && (d.ops.count(OpGetPartial64) || d.ops.count(OpGetPartialObject));
         d.info.partial_write = d.raw && d.ops.count(OpSendPartial) && d.ops.count(OpBeginEdit) && d.ops.count(OpEndEdit);
         if (!d.raw)
-            d.info.note = L"Filo cannot speak to this device";
+            d.info.note = FX_T("Filo cannot speak to this device");
     }
     return true;
 }
@@ -1736,9 +1736,9 @@ void device_loop(std::shared_ptr<Dev> dp)
             // Neither MTP nor PTP: not opened again at the next device change
             // (one that could not be opened now is tried again then).
             if (not_ours) {
-                std::wstring k = d.pnp;
+                fx::PathStr k = d.pnp;
                 for (auto& c : k)
-                    c = (wchar_t)towlower(c);
+                    c = (fx::Char)towlower(c);
                 g_refused.insert(k);
             }
         }
@@ -1753,7 +1753,7 @@ void device_loop(std::shared_ptr<Dev> dp)
         d.info.ready = true;
     }
     // Events.
-    sys::listen(d.link, [weak = std::weak_ptr<Dev>(dp)](sys::Event what, const std::wstring& id, const std::wstring& parent) {
+    sys::listen(d.link, [weak = std::weak_ptr<Dev>(dp)](sys::Event what, const fx::PathStr& id, const fx::PathStr& parent) {
         if (auto dev = weak.lock())
             on_event(dev, what, id, parent);
     });
@@ -1841,7 +1841,7 @@ void device_gone(const std::shared_ptr<Dev>& d)
 
 void scan_now()
 {
-    std::vector<std::wstring> now;
+    std::vector<fx::PathStr> now;
     if (!sys::list_devices(now))
         return;
 
@@ -1850,7 +1850,7 @@ void scan_now()
         std::lock_guard<std::mutex> g(g_lock);
         for (auto& d : g_devs) {
             bool there = false;
-            for (const std::wstring& id : now)
+            for (const fx::PathStr& id : now)
                 there = there || same_name(id, d->pnp);
             if (!there)
                 went.push_back(d);
@@ -1859,12 +1859,12 @@ void scan_now()
     for (auto& d : went)
         device_gone(d);
     // Ids seen already and not taken (USB disks, not MTP/PTP) are not opened again.
-    for (const std::wstring& id : now) {
-        std::wstring k = id;
+    for (const fx::PathStr& id : now) {
+        fx::PathStr k = id;
         for (auto& c : k)
-            c = (wchar_t)towlower(c);
+            c = (fx::Char)towlower(c);
         // WPD's file-system devices (USB disks: "SWD\WPDBUSENUM\{...}") are drives already.
-        const bool           disk = k.find(L"wpdbusenum") != std::wstring::npos;
+        const bool           disk = k.find(FX_T("wpdbusenum")) != fx::PathStr::npos;
         std::shared_ptr<Dev> d;
         {
             std::lock_guard<std::mutex> g(g_lock);
@@ -1968,7 +1968,7 @@ bool reads_in_chunks(const Dev& d, uint64_t size)
     return d.info.partial_read && (d.partial64 || size <= 0xFFFFFFFFull);
 }
 
-std::wstring long_name(const std::wstring& p) { return long_path(p); }
+fx::PathStr long_name(const fx::PathStr& p) { return long_path(p); }
 
 // Which device and object a path is (on the caller's thread: resolves on the device's).
 struct Ref
@@ -1979,15 +1979,15 @@ struct Ref
     Node                 node;
 };
 
-bool find_ref(const std::wstring& path, Ref& r, std::wstring& error, const std::atomic<bool>* cancel = nullptr)
+bool find_ref(const fx::PathStr& path, Ref& r, fx::PathStr& error, const std::atomic<bool>* cancel = nullptr)
 {
     if (!split_path(path, r.w) || r.w.device.empty() || !r.w.storage) {
-        error = L"Not a device item";
+        error = FX_T("Not a device item");
         return false;
     }
     r.d = find_dev(r.w.device);
     if (!r.d) {
-        error = L"The device is not connected";
+        error = FX_T("The device is not connected");
         return false;
     }
     uint32_t code = 0;
@@ -2003,7 +2003,7 @@ bool find_ref(const std::wstring& path, Ref& r, std::wstring& error, const std::
         }
     }, cancel);
     if (!ok && error.empty())
-        error = L"The device is not connected";
+        error = FX_T("The device is not connected");
     return ok && r.key;
 }
 
@@ -2038,7 +2038,7 @@ void freshen(Ref& r)
     r.node.size = p.size;
     if (mtime)
         r.node.mtime = mtime;
-    std::wstring folder;
+    fx::PathStr folder;
     {
         std::lock_guard<std::mutex> g(r.d->cm);
         auto it = r.d->nodes.find(r.key);
@@ -2066,7 +2066,7 @@ void note_made(Dev& d, uint64_t parent, uint32_t handle)
                 p.storage, p.format, (unsigned long long)p.size);
     if (!got)
         return;
-    std::wstring folder;
+    fx::PathStr folder;
     {
         std::lock_guard<std::mutex> g(d.cm);
         const auto now = Clock::now();
@@ -2078,14 +2078,14 @@ void note_made(Dev& d, uint64_t parent, uint32_t handle)
         Node& n = d.nodes[handle];
         const bool         known    = !n.name.empty();
         const uint64_t     was_in   = n.parent;
-        const std::wstring was_name = n.name;
+        const fx::PathStr  was_name = n.name;
         auto kids = std::move(n.kids);
         const bool listed = n.listed;
         fill_node(n, p, parent);
         n.kids   = std::move(kids);
         n.listed = listed;
         const bool         is_dir = n.dir;
-        const std::wstring name   = n.name;
+        const fx::PathStr  name   = n.name;
         touch(d);
         if (known) {
             // Renamed or moved: the names of the folder(s) it is and was in,
@@ -2120,14 +2120,14 @@ void note_made(Dev& d, uint64_t parent, uint32_t handle)
 
 void note_removed(Dev& d, uint32_t handle)
 {
-    std::wstring folder;
+    fx::PathStr folder;
     {
         std::lock_guard<std::mutex> g(d.cm);
         auto it = d.nodes.find(handle);
         if (it == d.nodes.end())
             return;
         const uint64_t     parent = it->second.parent;
-        const std::wstring name   = it->second.name;
+        const fx::PathStr  name   = it->second.name;
         forget_under(d, handle);
         d.nodes.erase(handle);
         auto p = d.nodes.find(parent);
@@ -2143,7 +2143,7 @@ uint32_t parent_param(uint64_t key) { return is_root_key(key) ? kAll : (uint32_t
 
 // A new object in folder `parent` (on the device's thread): SendObjectInfo,
 // then SendObject of `size` bytes from `source` (none for a folder).
-Resp send_object(Dev& d, uint32_t storage, uint64_t parent, const std::wstring& name, bool folder, uint64_t size,
+Resp send_object(Dev& d, uint32_t storage, uint64_t parent, const fx::PathStr& name, bool folder, uint64_t size,
                  int64_t mtime, uint32_t& made, const std::function<bool(uint8_t*, uint32_t)>& source)
 {
     made = 0;
@@ -2160,9 +2160,9 @@ Resp send_object(Dev& d, uint32_t storage, uint64_t parent, const std::wstring& 
     o.u32(0);
     o.u32(0);                                              // sequence
     o.str(name);
-    o.str(std::wstring());                                 // created
+    o.str(fx::PathStr());                                  // created
     o.str(format_date(mtime));                             // modified
-    o.str(std::wstring());                                 // keywords
+    o.str(fx::PathStr());                                  // keywords
     Resp r = cmd_write_bytes(d, OpSendObjectInfo, { storage, parent_param(parent) }, o.b);
     if (!r.ok())
         return r;
@@ -2179,7 +2179,7 @@ Resp send_object(Dev& d, uint32_t storage, uint64_t parent, const std::wstring& 
 }
 
 // The kept child of `parent` named `name`, 0 for none (takes the cache lock).
-uint32_t child_named(Dev& d, uint64_t parent, const std::wstring& name)
+uint32_t child_named(Dev& d, uint64_t parent, const fx::PathStr& name)
 {
     std::lock_guard<std::mutex> g(d.cm);
     return kid_named(d, parent, name);
@@ -2197,7 +2197,7 @@ void ensure_listed(Dev& d, uint64_t key)
         listed  = it != d.nodes.end() && it->second.listed;
     }
     if (!listed) {
-        std::wstring e;
+        fx::PathStr  e;
         uint32_t     code = 0;
         list_into_cache(d, key, e, code);
     }
@@ -2205,18 +2205,18 @@ void ensure_listed(Dev& d, uint64_t key)
 
 // An item's name changed on the device (on its thread); the cache and the
 // windows on its folder follow.
-bool set_name(Dev& d, uint32_t h, const std::wstring& name)
+bool set_name(Dev& d, uint32_t h, const fx::PathStr& name)
 {
     Out o;
     o.str(name);
     if (!cmd_write_bytes(d, OpSetObjectPropValue, { h, PropFileName }, o.b).ok())
         return false;
-    std::wstring folder;
+    fx::PathStr folder;
     {
         std::lock_guard<std::mutex> g(d.cm);
         auto it = d.nodes.find(h);
         if (it != d.nodes.end()) {
-            const std::wstring was = std::move(it->second.name);
+            const fx::PathStr was = std::move(it->second.name);
             it->second.name        = name;
             index_rename(d, it->second.parent, h, was, name);
             folder = path_of_key(d, it->second.parent);
@@ -2239,9 +2239,9 @@ bool set_name(Dev& d, uint32_t h, const std::wstring& name)
 
 struct AsideRec
 {
-    std::wstring folder;      // the folder's device path ("::mtp\<device>\<storage>\DCIM")
-    std::wstring name;        // the item's own name
-    std::wstring aside;       // its name while set aside
+    fx::PathStr folder;       // the folder's device path ("::mtp\<device>\<storage>\DCIM")
+    fx::PathStr name;         // the item's own name
+    fx::PathStr  aside;       // its name while set aside
     int64_t      size = -1;   // the new item's whole size (-1: not known)
     bool         done = false;  // the new one is whole: the old one is only to be deleted
     unsigned long pid = 0;    // the Filo that set it aside
@@ -2252,12 +2252,12 @@ struct AsideRec
 };
 
 std::mutex                                                      g_aside_m;
-std::wstring                                                    g_aside_file;   // keep_asides(); "" kept in memory only
+fx::PathStr                                                     g_aside_file;   // keep_asides(); "" kept in memory only
 std::function<bool(unsigned long)>                              g_aside_alive;
-std::function<void(const std::wstring&, const std::wstring&)>   g_aside_said;
+std::function<void(const fx::PathStr&, const fx::PathStr&)>     g_aside_said;
 std::vector<AsideRec>                                           g_asides;        // under g_aside_m
-std::unordered_set<std::wstring>                                g_aside_live;    // this Filo's, in use now (aside_key)
-std::unordered_set<std::wstring>                                g_aside_dropped; // another Filo's, settled here
+std::unordered_set<fx::PathStr>                                 g_aside_live;    // this Filo's, in use now (aside_key)
+std::unordered_set<fx::PathStr>                                 g_aside_dropped; // another Filo's, settled here
 std::atomic<bool>                                               g_aside_any{ false };
 // The file holds records this Filo has since forgotten (a copy that ended
 // clean): written with the next change, or at shutdown -- not at the end of
@@ -2281,9 +2281,9 @@ int64_t aside_file_time()
     return a.mtime;
 }
 
-std::wstring aside_key(const AsideRec& r)
+fx::PathStr aside_key(const AsideRec& r)
 {
-    return folded(r.folder) + L"|" + folded(r.aside) + L"|" + std::to_wstring(r.pid);
+    return folded(r.folder) + FX_T("|") + folded(r.aside) + FX_T("|") + std::to_wstring(r.pid);
 }
 
 // One line an item: pid, done, size, mtime, made, folder, name, aside name --
@@ -2372,7 +2372,7 @@ void write_asides()
         return;
     }
     // (A name with a tab or a line break in it -- MTP allows them -- is kept in memory only.)
-    auto plain = [](const std::wstring& s) { return s.find_first_of(L"\t\r\n") == std::wstring::npos; };
+    auto plain = [](const fx::PathStr& s) { return s.find_first_of(FX_T("\t\r\n")) == fx::PathStr::npos; };
     std::string text;
     for (const AsideRec& r : g_asides)
         if (plain(r.folder) && plain(r.name) && plain(r.aside))
@@ -2402,7 +2402,7 @@ void aside_begin(const AsideRec& r)
 void aside_made(const AsideRec& r, uint32_t made)
 {
     std::lock_guard<std::mutex> g(g_aside_m);
-    const std::wstring key = aside_key(r);
+    const fx::PathStr key = aside_key(r);
     for (AsideRec& x : g_asides)
         if (aside_key(x) == key) {
             x.made = made;
@@ -2417,7 +2417,7 @@ void aside_made(const AsideRec& r, uint32_t made)
 void aside_end(const AsideRec& r, bool clean, bool done)
 {
     std::lock_guard<std::mutex> g(g_aside_m);
-    const std::wstring key = aside_key(r);
+    const fx::PathStr key = aside_key(r);
     g_aside_live.erase(key);
     for (auto it = g_asides.begin(); it != g_asides.end(); ++it)
         if (aside_key(*it) == key) {
@@ -2464,7 +2464,7 @@ void recover_asides(Dev& d, uint64_t key)
     }
     if (may.empty())
         return;
-    std::wstring folder;
+    fx::PathStr folder;
     {
         std::lock_guard<std::mutex> g(d.cm);
         folder = path_of_key(d, key);
@@ -2478,7 +2478,7 @@ void recover_asides(Dev& d, uint64_t key)
     if (todo.empty())
         return;
     std::vector<AsideRec> settled;
-    std::vector<std::wstring> said;
+    std::vector<fx::PathStr> said;
     for (const AsideRec& r : todo) {
         uint32_t old = 0, now = 0;
         uint64_t now_size  = 0;
@@ -2519,21 +2519,21 @@ void recover_asides(Dev& d, uint64_t key)
         if (!now) {
             settled.push_back(r);
             if (set_name(d, old, r.name))
-                said.push_back(L"\"" + r.name + L"\" was put back: a copy over it had broken off");
+                said.push_back(FX_T("\"") + r.name + FX_T("\" was put back: a copy over it had broken off"));
             else
                 // Refused (it was retried at every listing of the folder, unsaid): said once, and left so.
-                said.push_back(L"\"" + r.aside + L"\" is the old \"" + r.name +
-                               L"\", set aside by a copy over it that broke off -- the device would not give it its name back");
+                said.push_back(FX_T("\"") + r.aside + FX_T("\" is the old \"") + r.name +
+                               FX_T("\", set aside by a copy over it that broke off -- the device would not give it its name back"));
             continue;
         }
         // Something of its name there that may be whole: both kept, and said once.
         settled.push_back(r);
-        said.push_back(L"\"" + r.aside + L"\" is the old \"" + r.name + L"\", set aside by a copy over it that broke off");
+        said.push_back(FX_T("\"") + r.aside + FX_T("\" is the old \"") + r.name + FX_T("\", set aside by a copy over it that broke off"));
     }
     {
         std::lock_guard<std::mutex> g(g_aside_m);
         for (const AsideRec& r : settled) {
-            const std::wstring k = aside_key(r);
+            const fx::PathStr k = aside_key(r);
             if (r.pid != own)
                 g_aside_dropped.insert(k);
             g_asides.erase(std::remove_if(g_asides.begin(), g_asides.end(),
@@ -2544,7 +2544,7 @@ void recover_asides(Dev& d, uint64_t key)
             write_asides();
     }
     if (g_aside_said)
-        for (const std::wstring& s : said)
+        for (const fx::PathStr& s : said)
             g_aside_said(folder, s);
 }
 
@@ -2554,15 +2554,15 @@ void recover_asides(Dev& d, uint64_t key)
 struct Aside
 {
     uint32_t     old = 0;    // the item put aside; 0: none was there (or it is gone)
-    std::wstring name;       // its own name, given back when the new one failed
+    fx::PathStr  name;       // its own name, given back when the new one failed
     AsideRec     rec;        // ...as remembered meanwhile
 };
 
-std::wstring aside_name(const std::wstring& name, uint32_t h)
+fx::PathStr aside_name(const fx::PathStr& name, uint32_t h)
 {
-    std::wstring s = L"~" + name + L".filo-old";
+    fx::PathStr s = FX_T("~") + name + FX_T(".filo-old");
     if (s.size() > 250)
-        s = L"~filo-old-" + hex8(h);
+        s = FX_T("~filo-old-") + hex8(h);
     return s;
 }
 
@@ -2571,8 +2571,8 @@ std::wstring aside_name(const std::wstring& name, uint32_t h)
 // new one cut short by it); `mtime`: the source's modified time the new one is
 // given (0 not known: tells it from another item of that name). False: one is
 // there and could be neither renamed nor deleted.
-bool put_aside(Dev& d, uint64_t parent, const std::wstring& name, uint32_t except, int64_t size, int64_t mtime, Aside& a,
-               std::wstring& error)
+bool put_aside(Dev& d, uint64_t parent, const fx::PathStr& name, uint32_t except, int64_t size, int64_t mtime, Aside& a,
+               fx::PathStr& error)
 {
     a      = Aside();
     a.name = name;
@@ -2589,7 +2589,7 @@ bool put_aside(Dev& d, uint64_t parent, const std::wstring& name, uint32_t excep
     rec.aside = aside_name(name, old);
     // One of that name left by an earlier broken copy (still to be put back): another name.
     if (child_named(d, parent, rec.aside))
-        rec.aside = L"~filo-old-" + hex8(old);
+        rec.aside = FX_T("~filo-old-") + hex8(old);
     rec.size        = size;
     rec.mtime       = mtime;
     rec.pid         = os::pid();
@@ -2608,7 +2608,7 @@ bool put_aside(Dev& d, uint64_t parent, const std::wstring& name, uint32_t excep
         note_removed(d, old);
         return true;
     }
-    error = L"The item there could not be replaced";
+    error = FX_T("The item there could not be replaced");
     return false;
 }
 
@@ -2646,10 +2646,10 @@ bool settle_on(Dev& d, const Aside& a, bool done)
 }
 
 // What a failed copy adds to its error when the item it replaced stays set aside.
-std::wstring kept_note(const Aside& a)
+fx::PathStr kept_note(const Aside& a)
 {
-    return L" -- the old \"" + a.name + L"\" is kept on the device as \"" + a.rec.aside +
-           L"\", and is put back when its folder is next opened";
+    return FX_T(" -- the old \"") + a.name + FX_T("\" is kept on the device as \"") + a.rec.aside +
+           FX_T("\", and is put back when its folder is next opened");
 }
 
 // Whether put_bytes() sends a file of `size` in chunks (each its own
@@ -2661,8 +2661,8 @@ bool writes_in_chunks(const Dev& d, uint64_t size) { return d.info.partial_write
 // two), else in one SendObject. `made` the new handle. On the job's thread.
 // `on_made`: told the new handle as soon as the device gives it, before the
 // chunks (chunked only: a one-transaction send leaves no partial object).
-bool put_bytes(Dev& d, uint32_t storage, uint64_t parent, const std::wstring& name, uint64_t size, int64_t mtime, Control& c,
-               const std::function<bool(uint64_t, uint8_t*, uint32_t)>& fill, uint32_t& made, std::wstring& error,
+bool put_bytes(Dev& d, uint32_t storage, uint64_t parent, const fx::PathStr& name, uint64_t size, int64_t mtime, Control& c,
+               const std::function<bool(uint64_t, uint8_t*, uint32_t)>& fill, uint32_t& made, fx::PathStr& error,
                const std::function<void(uint32_t)>& on_made = nullptr)
 {
     made = 0;
@@ -2690,7 +2690,7 @@ bool put_bytes(Dev& d, uint32_t storage, uint64_t parent, const std::wstring& na
         });
         ok = r.ok() && filled && made;
         if (!ok)
-            error = !filled ? L"The file could not be read" : !keep_going(c) ? L"Cancelled" : r.text();
+            error = !filled ? FX_T("The file could not be read") : !keep_going(c) ? FX_T("Cancelled") : r.text();
     } else {
         Resp r;
         run_on(d, Transfer, [&] { r = send_object(d, storage, parent, name, false, 0, mtime, made, [](uint8_t*, uint32_t) { return true; }); });
@@ -2714,13 +2714,13 @@ bool put_bytes(Dev& d, uint32_t storage, uint64_t parent, const std::wstring& na
         bufs[0].resize(std::max<uint32_t>(n, 1));
         if (ok && !fill(0, bufs[0].data(), n)) {
             ok    = false;
-            error = L"The file could not be read";
+            error = FX_T("The file could not be read");
         }
         Lane sender;   // one helper for every chunk of the file
         while (ok && at < size) {
             if (!keep_going(c)) {
                 ok    = false;
-                error = L"Cancelled";
+                error = FX_T("Cancelled");
                 break;
             }
             const uint32_t this_n = n;
@@ -2764,7 +2764,7 @@ bool put_bytes(Dev& d, uint32_t storage, uint64_t parent, const std::wstring& na
             n   = next_n;
             if (!read_ok) {
                 ok    = false;
-                error = L"The file could not be read";
+                error = FX_T("The file could not be read");
             }
         }
         if (editing)
@@ -2789,7 +2789,7 @@ bool put_bytes(Dev& d, uint32_t storage, uint64_t parent, const std::wstring& na
 // Bytes of a device file, in chunks, to `sink` (offset, data, n -> false on an
 // error). The next chunk is asked while the sink writes the last.
 bool get_bytes(Dev& d, uint32_t handle, uint64_t size, Control& c,
-               const std::function<bool(uint64_t, const uint8_t*, uint32_t)>& sink, std::wstring& error)
+               const std::function<bool(uint64_t, const uint8_t*, uint32_t)>& sink, fx::PathStr& error)
 {
     TransferMark mark(d);
     if (!reads_in_chunks(d, size)) {
@@ -2810,13 +2810,13 @@ bool get_bytes(Dev& d, uint32_t handle, uint64_t size, Control& c,
             });
         });
         if (!r.ok() || !sunk) {
-            error = !sunk ? L"The file could not be written" : r.text();
+            error = !sunk ? FX_T("The file could not be written") : r.text();
             return false;
         }
         // Not as many bytes as the file has (it changed on the device while it
         // was read): not a whole copy.
         if (at != size) {
-            error = L"The file changed on the device while it was copied";
+            error = FX_T("The file changed on the device while it was copied");
             return false;
         }
         return true;
@@ -2832,7 +2832,7 @@ bool get_bytes(Dev& d, uint32_t handle, uint64_t size, Control& c,
             break;
         if (!keep_going(c)) {
             ok    = false;
-            error = L"Cancelled";
+            error = FX_T("Cancelled");
             break;
         }
         const uint32_t n = (uint32_t)std::min<uint64_t>(size - at, d.chunk.load());
@@ -2843,19 +2843,19 @@ bool get_bytes(Dev& d, uint32_t handle, uint64_t size, Control& c,
         const bool ran = run_on(d, Transfer, [&] { r = read_chunk(d, handle, at, n, bufs[cur].data(), got); });
         if (!ran || !r.ok()) {
             ok    = false;
-            error = ran ? r.text() : L"The device is not connected";
+            error = ran ? r.text() : FX_T("The device is not connected");
             break;
         }
         adapt(d, got, std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
         writer.wait();
         if (!write_ok) {
             ok    = false;
-            error = L"The file could not be written";
+            error = FX_T("The file could not be written");
             break;
         }
         if (got == 0) {
             ok    = false;
-            error = L"The device sent less than the file's size";
+            error = FX_T("The device sent less than the file's size");
             break;
         }
         const uint64_t this_at = at;
@@ -2869,7 +2869,7 @@ bool get_bytes(Dev& d, uint32_t handle, uint64_t size, Control& c,
     writer.wait();
     if (ok && !write_ok) {
         ok    = false;
-        error = L"The file could not be written";
+        error = FX_T("The file could not be written");
     }
     return ok;
 }
@@ -2878,33 +2878,33 @@ bool get_bytes(Dev& d, uint32_t handle, uint64_t size, Control& c,
 
 // ---- paths ------------------------------------------------------------------------------
 
-bool is_mtp(const std::wstring& path)
+bool is_mtp(const fx::PathStr& path)
 {
     return path.size() >= 5 && os::same_text(path.data(), 5, kRoot, 5) &&
-           (path.size() == 5 || path[5] == L'\\');
+           (path.size() == 5 || path[5] == FX_T('\\'));
 }
 
-bool split(const std::wstring& path, Where& out) { return split_path(path, out); }
+bool split(const fx::PathStr& path, Where& out) { return split_path(path, out); }
 
-std::wstring path_of(const std::wstring& device, uint32_t storage, const std::vector<std::wstring>& parts)
+fx::PathStr path_of(const fx::PathStr& device, uint32_t storage, const std::vector<fx::PathStr>& parts)
 {
-    std::wstring p = kRoot;
+    fx::PathStr p = kRoot;
     if (device.empty())
         return p;
-    p += L'\\';
+    p += FX_T('\\');
     p += device;
     if (!storage)
         return p;
-    p += L'\\';
+    p += FX_T('\\');
     p += hex8(storage);
-    for (const std::wstring& s : parts) {
-        p += L'\\';
+    for (const fx::PathStr& s : parts) {
+        p += FX_T('\\');
         p += s;
     }
     return p;
 }
 
-std::wstring open_path(const std::wstring& key)
+fx::PathStr open_path(const fx::PathStr& key)
 {
     Device d;
     if (!device(key, d))
@@ -2924,9 +2924,9 @@ const Storage* storage_in(const Device& d, uint32_t id)
 
 } // namespace
 
-std::vector<std::pair<std::wstring, std::wstring>> crumbs(const std::wstring& path)
+std::vector<std::pair<fx::PathStr, fx::PathStr>> crumbs(const fx::PathStr& path)
 {
-    std::vector<std::pair<std::wstring, std::wstring>> out;
+    std::vector<std::pair<fx::PathStr, fx::PathStr>> out;
     Where w;
     if (!split_path(path, w) || w.device.empty())
         return out;
@@ -2939,43 +2939,43 @@ std::vector<std::pair<std::wstring, std::wstring>> crumbs(const std::wstring& pa
         const Storage* s = known ? storage_in(d, w.storage) : nullptr;
         out.emplace_back(s ? s->description : hex8(w.storage), path_of(w.device, w.storage));
     }
-    std::vector<std::wstring> parts;
-    for (const std::wstring& p : w.parts) {
+    std::vector<fx::PathStr> parts;
+    for (const fx::PathStr& p : w.parts) {
         parts.push_back(p);
         out.emplace_back(p, path_of(w.device, w.storage, parts));
     }
     return out;
 }
 
-std::wstring display(const std::wstring& path)
+fx::PathStr display(const fx::PathStr& path)
 {
-    std::wstring s;
+    fx::PathStr s;
     for (auto& c : crumbs(path)) {
         if (!s.empty())
-            s += L'\\';
+            s += FX_T('\\');
         s += c.first;
     }
-    return s.empty() ? std::wstring(L"Devices") : s;
+    return s.empty() ? fx::PathStr(FX_T("Devices")) : s;
 }
 
-std::wstring leaf(const std::wstring& path)
+fx::PathStr leaf(const fx::PathStr& path)
 {
     Where w;
     if (split_path(path, w) && !w.device.empty()) {
         Device d;
         if (!device(w.device, d))
             // Not connected (a Recent row from another day): its folder's name, else "Device".
-            return w.parts.empty() ? std::wstring(L"Device") : w.parts.back();
+            return w.parts.empty() ? fx::PathStr(FX_T("Device")) : w.parts.back();
     }
     const auto c = crumbs(path);
-    return c.empty() ? std::wstring(L"Devices") : c.back().first;
+    return c.empty() ? fx::PathStr(FX_T("Devices")) : c.back().first;
 }
 
-std::wstring up(const std::wstring& path)
+fx::PathStr up(const fx::PathStr& path)
 {
     Where w;
     if (!split_path(path, w) || w.device.empty())
-        return std::wstring();
+        return fx::PathStr();
     if (!w.parts.empty()) {
         w.parts.pop_back();
         return path_of(w.device, w.storage, w.parts);
@@ -2985,31 +2985,31 @@ std::wstring up(const std::wstring& path)
         if (device(w.device, d) && d.storages.size() > 1)
             return path_of(w.device);
     }
-    return std::wstring();
+    return fx::PathStr();
 }
 
-std::wstring parse_display(const std::wstring& typed)
+fx::PathStr parse_display(const fx::PathStr& typed)
 {
-    std::wstring t = typed;
+    fx::PathStr t = typed;
     for (auto& c : t)
-        if (c == L'/')
-            c = L'\\';
-    while (!t.empty() && t.back() == L'\\')
+        if (c == FX_T('/'))
+            c = FX_T('\\');
+    while (!t.empty() && t.back() == FX_T('\\'))
         t.pop_back();
     if (t.empty())
-        return std::wstring();
+        return fx::PathStr();
     std::vector<Device> all = devices();
     for (const Device& d : all) {
         const size_t n = d.name.size();
         if (t.size() < n || !os::same_text(t.data(), (int)n, d.name.data(), (int)n) ||
-            (t.size() > n && t[n] != L'\\'))
+            (t.size() > n && t[n] != FX_T('\\')))
             continue;
-        std::wstring rest = t.size() > n ? t.substr(n + 1) : std::wstring();
-        std::vector<std::wstring> parts;
+        fx::PathStr rest = t.size() > n ? t.substr(n + 1) : fx::PathStr();
+        std::vector<fx::PathStr> parts;
         size_t at = 0;
         while (at < rest.size()) {
-            size_t next = rest.find(L'\\', at);
-            if (next == std::wstring::npos)
+            size_t next = rest.find(FX_T('\\'), at);
+            if (next == fx::PathStr::npos)
                 next = rest.size();
             if (next > at)
                 parts.push_back(rest.substr(at, next - at));
@@ -3024,32 +3024,32 @@ std::wstring parse_display(const std::wstring& typed)
                 parts.erase(parts.begin());
                 return path_of(d.key, s.id, parts);
             }
-        return std::wstring();
+        return fx::PathStr();
     }
-    return std::wstring();
+    return fx::PathStr();
 }
 
-bool is_shell_device(const std::wstring& shell_path)
+bool is_shell_device(const fx::PathStr& shell_path)
 {
-    std::wstring low = shell_path;
+    fx::PathStr low = shell_path;
     for (auto& c : low)
-        c = (wchar_t)towlower(c);
-    return low.find(L"{6ac27878-a6fa-4155-ba85-f98f491d4f33}") != std::wstring::npos;
+        c = (fx::Char)towlower(c);
+    return low.find(FX_T("{6ac27878-a6fa-4155-ba85-f98f491d4f33}")) != fx::PathStr::npos;
 }
 
-std::wstring from_shell(const std::wstring& shell_path)
+fx::PathStr from_shell(const fx::PathStr& shell_path)
 {
-    std::wstring low = shell_path;
+    fx::PathStr low = shell_path;
     for (auto& c : low)
-        c = (wchar_t)towlower(c);
+        c = (fx::Char)towlower(c);
     // The device's id is the part after This PC: "\\?\usb#...#{6ac27878-a6fa-4155-ba85-f98f491d4f33}".
-    const size_t mark = low.find(L"{6ac27878-a6fa-4155-ba85-f98f491d4f33}");
-    if (mark == std::wstring::npos)
-        return std::wstring();
-    const size_t start = low.rfind(L"\\\\?\\", mark);
-    if (start == std::wstring::npos)
-        return std::wstring();
-    const std::wstring id = shell_path.substr(start, mark + 38 - start);
+    const size_t mark = low.find(FX_T("{6ac27878-a6fa-4155-ba85-f98f491d4f33}"));
+    if (mark == fx::PathStr::npos)
+        return fx::PathStr();
+    const size_t start = low.rfind(FX_T("\\\\?\\"), mark);
+    if (start == fx::PathStr::npos)
+        return fx::PathStr();
+    const fx::PathStr id = shell_path.substr(start, mark + 38 - start);
     // (Found and copied under one hold of the lock.)
     Device d;
     bool   hit = false;
@@ -3063,10 +3063,10 @@ std::wstring from_shell(const std::wstring& shell_path)
             }
     }
     if (!hit || !d.ready || d.key.empty())
-        return std::wstring();   // still opening: asked again once it is (is_shell_device())
+        return fx::PathStr();    // still opening: asked again once it is (is_shell_device())
     // "\SID-{10001,...}": the storage.
-    const size_t sid = low.find(L"sid-{", mark);
-    if (sid != std::wstring::npos) {
+    const size_t sid = low.find(FX_T("sid-{"), mark);
+    if (sid != fx::PathStr::npos) {
         const uint32_t id32 = (uint32_t)wcstoul(low.c_str() + sid + 5, nullptr, 16);
         if (storage_in(d, id32))
             return path_of(d.key, id32);
@@ -3076,8 +3076,8 @@ std::wstring from_shell(const std::wstring& shell_path)
 
 // ---- devices ---------------------------------------------------------------------------------
 
-void keep_asides(const std::wstring& file, std::function<bool(unsigned long pid)> alive,
-                 std::function<void(const std::wstring& folder, const std::wstring& text)> said)
+void keep_asides(const fx::PathStr& file, std::function<bool(unsigned long pid)> alive,
+                 std::function<void(const fx::PathStr& folder, const fx::PathStr& text)> said)
 {
     std::lock_guard<std::mutex> g(g_aside_m);
     g_aside_file  = file;
@@ -3089,7 +3089,7 @@ void keep_asides(const std::wstring& file, std::function<bool(unsigned long pid)
     g_aside_seen_ok = true;
 }
 
-void start(std::function<void()> changed, std::function<void(const std::wstring& folder)> folder)
+void start(std::function<void()> changed, std::function<void(const fx::PathStr& folder)> folder)
 {
     g_changed = std::move(changed);
     g_folder  = std::move(folder);
@@ -3152,7 +3152,7 @@ std::vector<Device> devices()
     return out;
 }
 
-bool device(const std::wstring& key, Device& out)
+bool device(const fx::PathStr& key, Device& out)
 {
     std::lock_guard<std::mutex> g(g_lock);
     for (auto& d : g_devs)
@@ -3163,7 +3163,7 @@ bool device(const std::wstring& key, Device& out)
     return false;
 }
 
-bool present(const std::wstring& key)
+bool present(const fx::PathStr& key)
 {
     std::lock_guard<std::mutex> g(g_lock);
     for (auto& d : g_devs)
@@ -3172,7 +3172,7 @@ bool present(const std::wstring& key)
     return false;
 }
 
-bool device_of(const std::wstring& path, Device& out)
+bool device_of(const fx::PathStr& path, Device& out)
 {
     Where w;
     return split_path(path, w) && !w.device.empty() && device(w.device, out);
@@ -3203,7 +3203,7 @@ void storages_listing(const Device& d, Listing& out)
         out.names.insert(out.names.end(), s.description.begin(), s.description.begin() + e.len);
         out.entries.push_back(e);
         out.paths.push_back(path_of(d.key, s.id));
-        out.kinds.push_back(L"Storage");
+        out.kinds.push_back(FX_T("Storage"));
         ++out.dirs;
     }
 }
@@ -3221,14 +3221,14 @@ void devices_listing(Listing& out)
         out.names.insert(out.names.end(), d.name.begin(), d.name.begin() + e.len);
         out.entries.push_back(e);
         out.paths.push_back(open_path(d.key));
-        out.kinds.push_back(d.kind == Kind::Phone ? L"Phone" : d.kind == Kind::Camera ? L"Camera" : d.kind == Kind::Player ? L"Media player" : L"Device");
+        out.kinds.push_back(d.kind == Kind::Phone ? FX_T("Phone") : d.kind == Kind::Camera ? FX_T("Camera") : d.kind == Kind::Player ? FX_T("Media player") : FX_T("Device"));
         ++out.dirs;
     }
 }
 
 } // namespace
 
-bool list(const std::wstring& path, Listing& out, const std::atomic<bool>& cancel, bool fresh)
+bool list(const fx::PathStr& path, Listing& out, const std::atomic<bool>& cancel, bool fresh)
 {
     Where w;
     if (!split_path(path, w)) {
@@ -3262,7 +3262,7 @@ bool list(const std::wstring& path, Listing& out, const std::atomic<bool>& cance
         out.error = info.storages.empty() ? os::err::not_ready : os::err::path_not_found;
         return false;
     }
-    std::wstring error;
+    fx::PathStr  error;
     uint32_t     code = 0;
     bool         found = false;
     const bool   ran = run_on(*d, Interactive, [&] {
@@ -3276,7 +3276,7 @@ bool list(const std::wstring& path, Listing& out, const std::atomic<bool>& cance
             listed  = it != d->nodes.end() && it->second.listed;
             if (it != d->nodes.end() && !it->second.dir && !is_root_key(key)) {
                 code  = 0;
-                error = L"Not a folder";
+                error = FX_T("Not a folder");
                 return;
             }
         }
@@ -3296,9 +3296,9 @@ bool list(const std::wstring& path, Listing& out, const std::atomic<bool>& cance
         out       = Listing();
         out.dir   = path;
         out.error = code == RespStoreNotAvail ? os::err::not_ready
-                  : code == RespInvalidHandle || code == RespInvalidParent || error == L"Not found on the device"
+                  : code == RespInvalidHandle || code == RespInvalidParent || error == FX_T("Not found on the device")
                       ? os::err::path_not_found
-                  : error == L"Not a folder"                               ? os::err::not_a_folder
+                  : error == FX_T("Not a folder")                               ? os::err::not_a_folder
                   : code == RespAccessDenied || code == RespObjectProtected ? os::err::access_denied
                                                                             : os::err::failure;
         return false;
@@ -3306,7 +3306,7 @@ bool list(const std::wstring& path, Listing& out, const std::atomic<bool>& cance
     return true;
 }
 
-bool cached(const std::wstring& path, Listing& out)
+bool cached(const fx::PathStr& path, Listing& out)
 {
     Where w;
     if (!split_path(path, w))
@@ -3325,7 +3325,7 @@ bool cached(const std::wstring& path, Listing& out)
     }
     std::lock_guard<std::mutex> g(d->cm);
     uint64_t key = root_key(w.storage);
-    for (const std::wstring& part : w.parts) {
+    for (const fx::PathStr& part : w.parts) {
         auto it = d->nodes.find(key);
         if (it == d->nodes.end() || !it->second.listed)
             return false;
@@ -3341,7 +3341,7 @@ bool cached(const std::wstring& path, Listing& out)
     return true;
 }
 
-bool stat(const std::wstring& path, Info& out, const std::atomic<bool>* cancel)
+bool stat(const fx::PathStr& path, Info& out, const std::atomic<bool>* cancel)
 {
     out = Info();
     Where w;
@@ -3356,7 +3356,7 @@ bool stat(const std::wstring& path, Info& out, const std::atomic<bool>* cancel)
         return true;
     }
     Ref          r;
-    std::wstring error;
+    fx::PathStr  error;
     if (!find_ref(path, r, error, cancel))
         return false;
     out.dir   = r.node.dir;
@@ -3443,8 +3443,8 @@ bool fetch_all(Dev& d, uint32_t storage)
 
 } // namespace
 
-bool walk(const std::wstring& path, const std::atomic<bool>& cancel,
-          const std::function<void(const std::wstring& rel, const Listing& entries)>& found)
+bool walk(const fx::PathStr& path, const std::atomic<bool>& cancel,
+          const std::function<void(const fx::PathStr& rel, const Listing& entries)>& found)
 {
     Where w;
     if (!split_path(path, w) || w.device.empty() || !w.storage)
@@ -3452,7 +3452,7 @@ bool walk(const std::wstring& path, const std::atomic<bool>& cancel,
     auto d = find_dev(w.device);
     if (!d)
         return false;
-    std::wstring error;
+    fx::PathStr  error;
     uint32_t     code = 0;
     uint64_t     top  = 0;
     // A whole storage not kept yet: asked in one go when the device can.
@@ -3469,8 +3469,8 @@ bool walk(const std::wstring& path, const std::atomic<bool>& cancel,
     if (!run_on(*d, Interactive, [&] { top = resolve(*d, w, error, code); }, &cancel) || !top)
         return false;
     // Breadth first: each folder listed (unless kept), then handed over.
-    std::deque<std::pair<uint64_t, std::wstring>> todo;   // key, relative path
-    todo.emplace_back(top, std::wstring());
+    std::deque<std::pair<uint64_t, fx::PathStr>> todo;    // key, relative path
+    todo.emplace_back(top, fx::PathStr());
     bool ok = true;
     std::vector<uint64_t> done;
     while (!todo.empty()) {
@@ -3479,7 +3479,7 @@ bool walk(const std::wstring& path, const std::atomic<bool>& cancel,
             break;
         }
         const uint64_t     key = todo.front().first;
-        const std::wstring rel = todo.front().second;
+        const fx::PathStr  rel = todo.front().second;
         todo.pop_front();
         bool listed;
         {
@@ -3531,17 +3531,17 @@ bool walk(const std::wstring& path, const std::atomic<bool>& cancel,
             }
         }
         Listing l;
-        std::vector<std::pair<uint64_t, std::wstring>> sub;
+        std::vector<std::pair<uint64_t, fx::PathStr>> sub;
         {
             std::lock_guard<std::mutex> g(d->cm);
-            const std::wstring here = rel.empty() ? path : path + L"\\" + rel;
+            const fx::PathStr here = rel.empty() ? path : path + FX_T("\\") + rel;
             entries_of(*d, key, here, l);
             auto it = d->nodes.find(key);
             if (it != d->nodes.end())
                 for (uint32_t k : it->second.kids) {
                     auto n = d->nodes.find(k);
                     if (n != d->nodes.end() && n->second.dir)
-                        sub.emplace_back(k, rel.empty() ? n->second.name : rel + L"\\" + n->second.name);
+                        sub.emplace_back(k, rel.empty() ? n->second.name : rel + FX_T("\\") + n->second.name);
                 }
         }
         found(rel, l);
@@ -3573,7 +3573,7 @@ namespace {
 bool key_of_cached(Dev& d, const Where& w, uint64_t& key)
 {
     key = root_key(w.storage);
-    for (const std::wstring& part : w.parts) {
+    for (const fx::PathStr& part : w.parts) {
         auto it = d.nodes.find(key);
         if (it == d.nodes.end() || !it->second.listed)
             return false;
@@ -3587,7 +3587,7 @@ bool key_of_cached(Dev& d, const Where& w, uint64_t& key)
 
 } // namespace
 
-bool walked(const std::wstring& path)
+bool walked(const fx::PathStr& path)
 {
     Where w;
     if (!split_path(path, w) || w.device.empty() || !w.storage)
@@ -3603,7 +3603,7 @@ bool walked(const std::wstring& path)
     return it != d->nodes.end() && it->second.walked;
 }
 
-bool kept_size(const std::wstring& path, uint64_t& bytes)
+bool kept_size(const fx::PathStr& path, uint64_t& bytes)
 {
     bytes = 0;
     Where w;
@@ -3620,11 +3620,11 @@ bool kept_size(const std::wstring& path, uint64_t& bytes)
     return subtree_bytes(*d, key, bytes, partial);
 }
 
-std::vector<uint8_t> thumbnail(const std::wstring& path, const std::atomic<bool>* cancel)
+std::vector<uint8_t> thumbnail(const fx::PathStr& path, const std::atomic<bool>* cancel)
 {
     std::vector<uint8_t> out;
     Ref                  r;
-    std::wstring         error;
+    fx::PathStr          error;
     if (!find_ref(path, r, error, cancel) || r.node.dir || is_root_key(r.key) || !r.d->ops.count(OpGetThumb))
         return out;
     run_on(*r.d, Thumbs, [&] {
@@ -3638,27 +3638,27 @@ std::vector<uint8_t> thumbnail(const std::wstring& path, const std::atomic<bool>
 
 namespace {
 
-bool folder_ref(const std::wstring& dir, Ref& r, std::wstring& error)
+bool folder_ref(const fx::PathStr& dir, Ref& r, fx::PathStr& error)
 {
     if (!find_ref(dir, r, error))
         return false;
     if (!r.node.dir && !is_root_key(r.key)) {
-        error = L"Not a folder";
+        error = FX_T("Not a folder");
         return false;
     }
     return true;
 }
 
-const wchar_t* const kNameTaken = L"An item of that name is already there";
+const fx::Char* const kNameTaken = FX_T("An item of that name is already there");
 
-bool valid_name(const std::wstring& name, std::wstring& error)
+bool valid_name(const fx::PathStr& name, fx::PathStr& error)
 {
-    if (name.empty() || name == L"." || name == L".." || name.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos) {
-        error = L"That name cannot be used";
+    if (name.empty() || name == FX_T(".") || name == FX_T("..") || name.find_first_of(FX_T("\\/:*?\"<>|")) != fx::PathStr::npos) {
+        error = FX_T("That name cannot be used");
         return false;
     }
     if (name.size() > 250) {
-        error = L"That name is too long";
+        error = FX_T("That name is too long");
         return false;
     }
     return true;
@@ -3666,7 +3666,7 @@ bool valid_name(const std::wstring& name, std::wstring& error)
 
 } // namespace
 
-bool make_folder(const std::wstring& dir, const std::wstring& name, std::wstring& made, std::wstring& error)
+bool make_folder(const fx::PathStr& dir, const fx::PathStr& name, fx::PathStr& made, fx::PathStr& error)
 {
     made.clear();
     if (!valid_name(name, error))
@@ -3698,11 +3698,11 @@ bool make_folder(const std::wstring& dir, const std::wstring& name, std::wstring
         ok   = true;
     });
     if (ok && made.empty())
-        made = dir + L"\\" + name;
+        made = dir + FX_T("\\") + name;
     return ok;
 }
 
-bool make_file(const std::wstring& dir, const std::wstring& name, std::wstring& made, std::wstring& error)
+bool make_file(const fx::PathStr& dir, const fx::PathStr& name, fx::PathStr& made, fx::PathStr& error)
 {
     made.clear();
     if (!valid_name(name, error))
@@ -3731,11 +3731,11 @@ bool make_file(const std::wstring& dir, const std::wstring& name, std::wstring& 
     });
     // (As make_folder: the device made it, its path from the folder and the name.)
     if (ok && made.empty())
-        made = dir + L"\\" + name;
+        made = dir + FX_T("\\") + name;
     return ok;
 }
 
-bool rename(const std::wstring& path, const std::wstring& name, std::wstring& made, std::wstring& error)
+bool rename(const fx::PathStr& path, const fx::PathStr& name, fx::PathStr& made, fx::PathStr& error)
 {
     made.clear();
     if (!valid_name(name, error))
@@ -3744,7 +3744,7 @@ bool rename(const std::wstring& path, const std::wstring& name, std::wstring& ma
     if (!find_ref(path, r, error))
         return false;
     if (is_root_key(r.key)) {
-        error = L"A storage cannot be renamed";
+        error = FX_T("A storage cannot be renamed");
         return false;
     }
     bool ok = false;
@@ -3774,13 +3774,13 @@ bool rename(const std::wstring& path, const std::wstring& name, std::wstring& ma
     return ok;
 }
 
-bool remove(const std::wstring& path, std::wstring& error)
+bool remove(const fx::PathStr& path, fx::PathStr& error)
 {
     Ref r;
     if (!find_ref(path, r, error))
         return false;
     if (is_root_key(r.key)) {
-        error = L"A storage cannot be deleted";
+        error = FX_T("A storage cannot be deleted");
         return false;
     }
     bool ok = false;
@@ -3796,13 +3796,13 @@ bool remove(const std::wstring& path, std::wstring& error)
     return ok;
 }
 
-bool download(const std::wstring& src, const std::wstring& dest, Control& c, std::wstring& error)
+bool download(const fx::PathStr& src, const fx::PathStr& dest, Control& c, fx::PathStr& error)
 {
     Ref r;
     if (!find_ref(src, r, error))
         return false;
     if (r.node.dir || is_root_key(r.key)) {
-        error = L"A folder is not a file";
+        error = FX_T("A folder is not a file");
         return false;
     }
     freshen(r);   // its size now, not as listed: the copy is read to its real end
@@ -3826,8 +3826,8 @@ bool download(const std::wstring& src, const std::wstring& dest, Control& c, std
     return ok;
 }
 
-bool upload(const std::wstring& src, const std::wstring& dir, const std::wstring& name, Control& c, std::wstring& made,
-            std::wstring& error)
+bool upload(const fx::PathStr& src, const fx::PathStr& dir, const fx::PathStr& name, Control& c, fx::PathStr& made,
+            fx::PathStr& error)
 {
     made.clear();
     if (!valid_name(name, error))
@@ -3851,7 +3851,7 @@ bool upload(const std::wstring& src, const std::wstring& dir, const std::wstring
     if (!aside_ok) {
         f.close();
         if (error.empty())
-            error = L"The device is not connected";
+            error = FX_T("The device is not connected");
         return false;
     }
     uint32_t   h  = 0;
@@ -3872,14 +3872,14 @@ bool upload(const std::wstring& src, const std::wstring& dir, const std::wstring
     return ok;
 }
 
-bool same_storage(const std::wstring& a, const std::wstring& b)
+bool same_storage(const fx::PathStr& a, const fx::PathStr& b)
 {
     Where wa, wb;
     return split_path(a, wa) && split_path(b, wb) && !wa.device.empty() && wa.device == wb.device && wa.storage &&
            wa.storage == wb.storage;
 }
 
-bool moves_itself(const std::wstring& src, const std::wstring& dir)
+bool moves_itself(const fx::PathStr& src, const fx::PathStr& dir)
 {
     Where ws, wd;
     if (!split_path(src, ws) || !split_path(dir, wd) || ws.device.empty() || ws.device != wd.device)
@@ -3896,7 +3896,7 @@ namespace {
 // cannot get in between (they queued behind the send, which waited for
 // them: a copy that never ended), so the file is read whole first -- into
 // memory, a big one into a temporary file -- then written.
-bool pipe_buffered(Ref& from, Ref& to_dir, const std::wstring& name, Control& c, uint32_t& made, std::wstring& error)
+bool pipe_buffered(Ref& from, Ref& to_dir, const fx::PathStr& name, Control& c, uint32_t& made, fx::PathStr& error)
 {
     const uint64_t size = from.node.size;
     // Half the bytes counted while reading, the other half while writing.
@@ -3944,9 +3944,9 @@ bool pipe_buffered(Ref& from, Ref& to_dir, const std::wstring& name, Control& c,
     // (Made and opened in one step, gone when closed: open_temp_file.)
     unsigned long tmp_err = 0;
     os::File      f;
-    f.adopt(open_temp_file(L"fxm", &tmp_err));
+    f.adopt(open_temp_file(FX_T("fxm"), &tmp_err));
     if (!f.ok()) {
-        error = L"The file's temporary copy could not be made: " + sys::hr_text(sys::hr_of(tmp_err));
+        error = FX_T("The file's temporary copy could not be made: ") + sys::hr_text(sys::hr_of(tmp_err));
         return false;
     }
     bool ok = get_bytes(*from.d, (uint32_t)from.key, size, rc,
@@ -3967,7 +3967,7 @@ bool pipe_buffered(Ref& from, Ref& to_dir, const std::wstring& name, Control& c,
 }
 
 // Between devices, or on one that cannot copy by itself: through the PC, chunk by chunk.
-bool pipe_file(Ref& from, Ref& to_dir, const std::wstring& name, Control& c, uint32_t& made, std::wstring& error)
+bool pipe_file(Ref& from, Ref& to_dir, const fx::PathStr& name, Control& c, uint32_t& made, fx::PathStr& error)
 {
     freshen(from);   // its size now, not as listed
     const uint64_t size = from.node.size;
@@ -3981,7 +3981,7 @@ bool pipe_file(Ref& from, Ref& to_dir, const std::wstring& name, Control& c, uin
         std::deque<std::vector<uint8_t>>  full;
         bool                              ended = false, failed = false;
     } ring;
-    std::wstring   read_error;
+    fx::PathStr    read_error;
     std::thread    reader([&] {
         Control rc;
         rc.keep_going = c.keep_going;
@@ -4042,22 +4042,22 @@ bool pipe_file(Ref& from, Ref& to_dir, const std::wstring& name, Control& c, uin
         ring.cv.notify_all();
     }
     reader.join();
-    if (!ok && (error.empty() || error == L"The file could not be read") && !read_error.empty())
+    if (!ok && (error.empty() || error == FX_T("The file could not be read")) && !read_error.empty())
         error = read_error;
     return ok;
 }
 
-bool copy_inner(Ref& from, Ref& to, const std::wstring& name, Control& c, std::wstring& made, std::wstring& error);
+bool copy_inner(Ref& from, Ref& to, const fx::PathStr& name, Control& c, fx::PathStr& made, fx::PathStr& error);
 
 // A device folder copied file by file into another device folder.
-bool pipe_tree(Ref& from, Ref& to_dir, const std::wstring& name, Control& c, std::wstring& made, std::wstring& error)
+bool pipe_tree(Ref& from, Ref& to_dir, const fx::PathStr& name, Control& c, fx::PathStr& made, fx::PathStr& error)
 {
-    std::wstring sub;
-    const std::wstring dir_path = [&] {
+    fx::PathStr sub;
+    const fx::PathStr dir_path = [&] {
         std::lock_guard<std::mutex> g(to_dir.d->cm);
         return path_of_key(*to_dir.d, to_dir.key);
     }();
-    const std::wstring src_path = [&] {
+    const fx::PathStr src_path = [&] {
         std::lock_guard<std::mutex> g(from.d->cm);
         return path_of_key(*from.d, from.key);
     }();
@@ -4069,7 +4069,7 @@ bool pipe_tree(Ref& from, Ref& to_dir, const std::wstring& name, Control& c, std
     std::atomic<bool> never(false);
     if (!list(src_path, l, never)) {
         if (l.error == os::err::unplugged || from.d->gone) {
-            error = L"The device is not connected";
+            error = FX_T("The device is not connected");
             return false;
         }
         if (c.unread) {
@@ -4077,7 +4077,7 @@ bool pipe_tree(Ref& from, Ref& to_dir, const std::wstring& name, Control& c, std
             made.clear();
             return true;
         }
-        error = L"The folder could not be read: " + display(src_path);
+        error = FX_T("The folder could not be read: ") + display(src_path);
         return false;
     }
     if (!make_folder(dir_path, name, sub, error))
@@ -4085,13 +4085,13 @@ bool pipe_tree(Ref& from, Ref& to_dir, const std::wstring& name, Control& c, std
     made = sub;
     for (size_t i = 0; i < l.entries.size(); ++i) {
         if (!keep_going(c)) {
-            error = L"Cancelled";
+            error = FX_T("Cancelled");
             return false;
         }
         // (A device folder's listing has no paths: its items are the folder's and their names.)
-        const std::wstring cname(l.name(l.entries[i]), l.entries[i].len);
-        const std::wstring child = src_path + L"\\" + cname;
-        std::wstring       m;
+        const fx::PathStr cname(l.name(l.entries[i]), l.entries[i].len);
+        const fx::PathStr  child = src_path + FX_T("\\") + cname;
+        fx::PathStr        m;
         if (!copy_on(child, sub, cname, c, m, error))
             return false;
     }
@@ -4099,7 +4099,7 @@ bool pipe_tree(Ref& from, Ref& to_dir, const std::wstring& name, Control& c, std
 }
 
 // copy_on() once what is in the way was put aside.
-bool copy_inner(Ref& from, Ref& to, const std::wstring& name, Control& c, std::wstring& made, std::wstring& error)
+bool copy_inner(Ref& from, Ref& to, const fx::PathStr& name, Control& c, fx::PathStr& made, fx::PathStr& error)
 {
     // The device's own copy: one transaction, nothing through the PC. Some
     // phones (MIUI) answer OK and copy nothing: then never again on that one.
@@ -4132,7 +4132,7 @@ bool copy_inner(Ref& from, Ref& to, const std::wstring& name, Control& c, std::w
                 const Resp named = cmd_write_bytes(*to.d, OpSetObjectPropValue, { h, PropFileName }, o.b);
                 if (!named.ok()) {
                     cmd(*to.d, OpDeleteObject, { h, 0 });
-                    error = L"The device made the copy but would not give it its name: " + named.text();
+                    error = FX_T("The device made the copy but would not give it its name: ") + named.text();
                     return;
                 }
             }
@@ -4169,8 +4169,8 @@ bool copy_inner(Ref& from, Ref& to, const std::wstring& name, Control& c, std::w
 
 } // namespace
 
-bool copy_on(const std::wstring& src, const std::wstring& dir, const std::wstring& name, Control& c, std::wstring& made,
-             std::wstring& error)
+bool copy_on(const fx::PathStr& src, const fx::PathStr& dir, const fx::PathStr& name, Control& c, fx::PathStr& made,
+             fx::PathStr& error)
 {
     made.clear();
     if (!valid_name(name, error))
@@ -4179,7 +4179,7 @@ bool copy_on(const std::wstring& src, const std::wstring& dir, const std::wstrin
     if (!find_ref(src, from, error) || !folder_ref(dir, to, error))
         return false;
     if (is_root_key(from.key)) {
-        error = L"A storage cannot be copied as one item";
+        error = FX_T("A storage cannot be copied as one item");
         return false;
     }
     // A file of that name there (the job asked to replace it): out of the
@@ -4193,7 +4193,7 @@ bool copy_on(const std::wstring& src, const std::wstring& dir, const std::wstrin
         run_on(*to.d, Interactive, [&] { aside_ok = put_aside(*to.d, to.key, name, (uint32_t)from.key, -1, 0, a, error); });
         if (!aside_ok) {
             if (error.empty())
-                error = L"The device is not connected";
+                error = FX_T("The device is not connected");
             return false;
         }
     }
@@ -4203,8 +4203,8 @@ bool copy_on(const std::wstring& src, const std::wstring& dir, const std::wstrin
     return ok;
 }
 
-bool move_on(const std::wstring& src, const std::wstring& dir, const std::wstring& name, Control& c, std::wstring& made,
-             std::wstring& error)
+bool move_on(const fx::PathStr& src, const fx::PathStr& dir, const fx::PathStr& name, Control& c, fx::PathStr& made,
+             fx::PathStr& error)
 {
     made.clear();
     if (!valid_name(name, error))
@@ -4213,7 +4213,7 @@ bool move_on(const std::wstring& src, const std::wstring& dir, const std::wstrin
     if (!find_ref(src, from, error) || !folder_ref(dir, to, error))
         return false;
     if (is_root_key(from.key)) {
-        error = L"A storage cannot be moved";
+        error = FX_T("A storage cannot be moved");
         return false;
     }
     if (from.d == to.d && from.d->ops.count(OpMoveObject)) {
@@ -4230,7 +4230,7 @@ bool move_on(const std::wstring& src, const std::wstring& dir, const std::wstrin
                 Dev&          d;
                 const Aside&  a;
                 bool&         ok;
-                std::wstring& error;
+                fx::PathStr&  error;
                 ~Settle()
                 {
                     if (!settle(d, a, ok) && !ok)
@@ -4254,7 +4254,7 @@ bool move_on(const std::wstring& src, const std::wstring& dir, const std::wstrin
             // move fails; when it cannot go back, it stays moved under its
             // own name (the cache follows), and the move still fails.
             bool        named = true;
-            std::wstring why;
+            fx::PathStr why;
             if (from.node.name != name) {
                 Out o;
                 o.str(name);
@@ -4264,14 +4264,14 @@ bool move_on(const std::wstring& src, const std::wstring& dir, const std::wstrin
                     why   = rn.text();
                     if (old_parent &&
                         cmd(*to.d, OpMoveObject, { (uint32_t)from.key, from.w.storage, parent_param(old_parent) }).ok()) {
-                        error = L"The device would not give it its new name: " + why;
+                        error = FX_T("The device would not give it its new name: ") + why;
                         return;   // (back where it was: nothing kept changed)
                     }
                 }
             }
-            const std::wstring now_name = named ? name : from.node.name;
+            const fx::PathStr now_name = named ? name : from.node.name;
             // Out of its old folder, into the new.
-            std::wstring old_folder;
+            fx::PathStr old_folder;
             {
                 std::lock_guard<std::mutex> g(to.d->cm);
                 // (Both folders' name indexes changed for it alone, as note_made.)
@@ -4300,7 +4300,7 @@ bool move_on(const std::wstring& src, const std::wstring& dir, const std::wstrin
             note_made(*to.d, to.key, (uint32_t)from.key);
             tell_folder(old_folder);
             if (!named) {
-                error = L"The device would not give it its new name (it was moved under its own): " + why;
+                error = FX_T("The device would not give it its new name (it was moved under its own): ") + why;
                 return;
             }
             std::lock_guard<std::mutex> g(to.d->cm);
@@ -4320,31 +4320,31 @@ bool move_on(const std::wstring& src, const std::wstring& dir, const std::wstrin
         std::atomic<bool> never(false);
         if (!list(src, l, never, true)) {
             if (l.error == os::err::unplugged || from.d->gone) {
-                error = L"The device is not connected";
+                error = FX_T("The device is not connected");
                 return false;
             }
             if (c.unread) {
                 c.unread(src);
                 return true;   // (`made` empty: nothing moved)
             }
-            error = L"The folder could not be read: " + display(src);
+            error = FX_T("The folder could not be read: ") + display(src);
             return false;
         }
         if (!make_folder(dir, name, made, error))
             return false;
         for (const Entry& e : l.entries) {
             if (c.keep_going && !c.keep_going()) {
-                error = L"Cancelled";
+                error = FX_T("Cancelled");
                 return false;
             }
-            const std::wstring child(l.name(e), e.len);
-            std::wstring       m;
-            if (!move_on(src + L"\\" + child, made, child, c, m, error))
+            const fx::PathStr  child(l.name(e), e.len);
+            fx::PathStr        m;
+            if (!move_on(src + FX_T("\\") + child, made, child, c, m, error))
                 return false;
         }
         Listing now;
         if (list(src, now, never, true) && now.entries.empty()) {
-            std::wstring e2;
+            fx::PathStr e2;
             remove(src, e2);   // (still holding something: it stays)
         }
         return true;
@@ -4406,7 +4406,7 @@ private:
         fetched_ = true;
         if (r_.node.size > (64ull << 20)) {
             // (Made and opened in one step, gone when closed: open_temp_file.)
-            spill_.adopt(open_temp_file(L"fxm"));
+            spill_.adopt(open_temp_file(FX_T("fxm")));
             if (!spill_.ok())
                 return false;
         } else
@@ -4435,36 +4435,36 @@ private:
 
 } // namespace
 
-std::unique_ptr<Reader> open_reader(const std::wstring& path, std::wstring& error)
+std::unique_ptr<Reader> open_reader(const fx::PathStr& path, fx::PathStr& error)
 {
     Ref r;
     if (!find_ref(path, r, error))
         return nullptr;
     if (r.node.dir || is_root_key(r.key)) {
-        error = L"A folder is not a file";
+        error = FX_T("A folder is not a file");
         return nullptr;
     }
     freshen(r);   // read to the file's end now, not as listed
     return std::unique_ptr<Reader>(new DevReader(std::move(r)));
 }
 
-std::wstring describe(const std::wstring& key)
+fx::PathStr describe(const fx::PathStr& key)
 {
     auto d = find_dev(key);
     if (!d)
-        return L"(no such device)";
-    std::wstring s;
+        return FX_T("(no such device)");
+    fx::PathStr s;
     run_on(*d, Interactive, [&] {
         // (The device id put in whole: through a fixed 256 letters a long one
         // cut the line, and the rest of it, off.)
-        wchar_t buf[160];
-        swprintf(buf, 160, L"\r\nraw: %d  android: %d  proplist: %d/%d  chunk: %u\r\nops:", (int)d->raw, (int)d->android,
+        fx::Char buf[160];
+        swprintf(buf, 160, FX_T("\r\nraw: %d  android: %d  proplist: %d/%d  chunk: %u\r\nops:"), (int)d->raw, (int)d->android,
                  (int)d->proplist, (int)d->proplist_all, d->chunk.load());
-        s = L"pnp: " + d->pnp + buf;
+        s = FX_T("pnp: ") + d->pnp + buf;
         std::vector<uint16_t> ops(d->ops.begin(), d->ops.end());
         std::sort(ops.begin(), ops.end());
         for (uint16_t op : ops) {
-            swprintf(buf, 256, L" %04X", op);
+            swprintf(buf, 256, FX_T(" %04X"), op);
             s += buf;
         }
     });
