@@ -12,11 +12,6 @@
 
 #include "third_party/miniz/miniz.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -38,7 +33,7 @@ namespace {
 
 // ---- reading a file ------------------------------------------------------------------
 
-const DWORD kBuf = 1 << 20;
+const uint32_t kBuf = 1 << 20;
 
 // One algorithm's running state, fed a buffer at a time.
 struct Digest
@@ -50,7 +45,7 @@ struct Digest
     dil::crypto::Sha256 sha256;
 
     explicit Digest(int a) : algo(a) {}
-    void feed(const unsigned char* p, DWORD n)
+    void feed(const unsigned char* p, uint32_t n)
     {
         switch (algo) {
         case Crc32: crc = mz_crc32(crc, p, n); break;
@@ -74,27 +69,25 @@ struct Digest
 };
 
 // `path` opened to be read, with what it is as opened (the cache's key).
-HANDLE open_file(const std::wstring& path, int64_t& size, int64_t& mtime)
+bool open_file(os::File& h, const std::wstring& path, int64_t& size, int64_t& mtime)
 {
-    HANDLE h = ::CreateFileW(long_path(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                             nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        return h;
-    BY_HANDLE_FILE_INFORMATION info{};
-    if (!::GetFileInformationByHandle(h, &info)) {
-        const DWORD err = ::GetLastError();
-        ::CloseHandle(h);
-        ::SetLastError(err);
-        return INVALID_HANDLE_VALUE;
+    if (!h.open_read(long_path(path), os::kReadSequential))
+        return false;
+    os::Info info;
+    if (!h.info(info)) {
+        const uint32_t err = os::last_error();
+        h.close();
+        os::set_last_error(err);
+        return false;
     }
-    size  = ((int64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
-    mtime = ((int64_t)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
-    return h;
+    size  = info.size;
+    mtime = info.mtime;
+    return true;
 }
 
 // One algorithm: read and fed on this thread. `size`: the file's as opened
 // (read_file() comes here for one of a buffer or less).
-bool read_one(HANDLE h, int64_t size, int algo, std::string out[kAlgos], const std::atomic<bool>& cancel,
+bool read_one(os::File& h, int64_t size, int algo, std::string out[kAlgos], const std::atomic<bool>& cancel,
               std::atomic<int64_t>* done)
 {
     Digest d(algo);
@@ -103,14 +96,14 @@ bool read_one(HANDLE h, int64_t size, int algo, std::string out[kAlgos], const s
     // the system's to give and take back each time, and a Hash column over a
     // folder of small files asked for one file after file. (One that grew
     // since it was opened is read on in buffers of this size.)
-    const DWORD                      len = (DWORD)std::max<int64_t>(4096, std::min<int64_t>(kBuf, size + 1));
+    const uint32_t                      len = (uint32_t)std::max<int64_t>(4096, std::min<int64_t>(kBuf, size + 1));
     std::unique_ptr<unsigned char[]> buf(new unsigned char[len]);
     int64_t                          so_far = 0;
     for (;;) {
         if (cancel.load())
             return false;
-        DWORD got = 0;
-        if (!::ReadFile(h, buf.get(), len, &got, nullptr))
+        uint32_t got = 0;
+        if (!h.read(buf.get(), len, got))
             return false;
         if (got == 0)
             break;
@@ -127,7 +120,7 @@ bool read_one(HANDLE h, int64_t size, int algo, std::string out[kAlgos], const s
 // ring of a few), read here. dil::crypto's are plain C++ -- fed one after
 // another on one thread, the four went at some 100-150 MB/s together; side by
 // side they go at the slowest one's speed (SHA-256's).
-bool read_many(HANDLE h, unsigned mask, std::string out[kAlgos], const std::atomic<bool>& cancel, std::atomic<int64_t>* done)
+bool read_many(os::File& h, unsigned mask, std::string out[kAlgos], const std::atomic<bool>& cancel, std::atomic<int64_t>* done)
 {
     const int kSlots = 4;
     struct Ring
@@ -135,7 +128,7 @@ bool read_many(HANDLE h, unsigned mask, std::string out[kAlgos], const std::atom
         std::mutex                       m;
         std::condition_variable          cv;
         std::unique_ptr<unsigned char[]> buf[kSlots];
-        DWORD                            got[kSlots] = {};
+        uint32_t                            got[kSlots] = {};
         uint64_t                         produced    = 0;
         uint64_t                         used[kAlgos] = {};
         bool                             eof = false, failed = false;
@@ -154,7 +147,7 @@ bool read_many(HANDLE h, unsigned mask, std::string out[kAlgos], const std::atom
             uint64_t n = 0;
             for (;;) {
                 const unsigned char* b;
-                DWORD                len;
+                uint32_t                len;
                 {
                     std::unique_lock<std::mutex> lock(ring.m);
                     ring.cv.wait(lock, [&] { return n < ring.produced || ring.eof || ring.failed; });
@@ -190,8 +183,8 @@ bool read_many(HANDLE h, unsigned mask, std::string out[kAlgos], const std::atom
             ring.cv.wait(lock, [&] { return ring.produced - slowest() < (uint64_t)kSlots || cancel.load(); });
             slot = ring.produced % kSlots;
         }
-        DWORD n = 0;
-        if (cancel.load() || !::ReadFile(h, ring.buf[slot].get(), kBuf, &n, nullptr)) {
+        uint32_t n = 0;
+        if (cancel.load() || !h.read(ring.buf[slot].get(), kBuf, n)) {
             ok = false;
             break;
         }
@@ -207,7 +200,7 @@ bool read_many(HANDLE h, unsigned mask, std::string out[kAlgos], const std::atom
         if (done)
             done->store(so_far);
     }
-    const DWORD err = ::GetLastError();
+    const uint32_t err = os::last_error();
     {
         std::lock_guard<std::mutex> lock(ring.m);
         (ok ? ring.eof : ring.failed) = true;
@@ -215,7 +208,7 @@ bool read_many(HANDLE h, unsigned mask, std::string out[kAlgos], const std::atom
     ring.cv.notify_all();
     for (auto& t : feeders)
         t.join();
-    ::SetLastError(err);
+    os::set_last_error(err);
     if (!ok)
         return false;
     for (int a : algos)
@@ -226,12 +219,12 @@ bool read_many(HANDLE h, unsigned mask, std::string out[kAlgos], const std::atom
 // `path` read once, each algorithm of `mask` (1 << Algo) fed from the same
 // buffers. `size` and `mtime` are what the file is as it was opened (the
 // cache's key). `done`, when given, follows the bytes read. False when it
-// could not be opened or read, or `cancel` was set (GetLastError says why).
+// could not be opened or read, or `cancel` was set (os::last_error() says why).
 bool read_file(const std::wstring& path, unsigned mask, std::string out[kAlgos], const std::atomic<bool>& cancel,
                int64_t& size, int64_t& mtime, std::atomic<int64_t>* done = nullptr)
 {
-    HANDLE h = open_file(path, size, mtime);
-    if (h == INVALID_HANDLE_VALUE)
+    os::File h;
+    if (!open_file(h, path, size, mtime))
         return false;
     int algo = -1, count = 0;
     for (int a = 0; a < kAlgos; ++a)
@@ -246,9 +239,9 @@ bool read_file(const std::wstring& path, unsigned mask, std::string out[kAlgos],
     const bool  ok  = count == 0                     ? true
                       : count == 1 && size <= kBuf ? read_one(h, size, algo, out, cancel, done)
                                                    : read_many(h, mask, out, cancel, done);
-    const DWORD err = ::GetLastError();
-    ::CloseHandle(h);
-    ::SetLastError(err);
+    const uint32_t err = os::last_error();
+    h.close();
+    os::set_last_error(err);
     return ok;
 }
 
@@ -592,7 +585,7 @@ void compute()
         auto       out  = std::make_shared<std::array<std::string, kAlgos>>();
         int64_t    size = 0, mtime = 0;
         const bool ok   = read_file(path, (1u << kAlgos) - 1, out->data(), *cancel, size, mtime, done.get());
-        const DWORD err = ok ? 0 : ::GetLastError();
+        const uint32_t err = ok ? 0 : os::last_error();
         if (ok)
             for (int a = 0; a < kAlgos; ++a)
                 keep(path, size, mtime, a, (*out)[a]);
@@ -603,8 +596,8 @@ void compute()
             ui::Hash::set_running(false);
             ui::Hash::set_progress(0.0);
             if (!ok) {
-                say_status(err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND ? "The file is gone"
-                           : err == ERROR_ACCESS_DENIED || err == ERROR_SHARING_VIOLATION
+                say_status(err == os::err::not_found || err == os::err::path_not_found ? "The file is gone"
+                           : err == os::err::access_denied || err == os::err::in_use
                                ? "The file could not be read (no access, or in use)"
                                : "The file could not be read",
                            true);
