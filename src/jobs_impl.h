@@ -36,8 +36,8 @@ enum State { Preparing = 0, Waiting = 1, Checking = 2, Asking = 3, Running = 4, 
 struct Clash
 {
     size_t       leaf = 0;     // which of the job's leaves
-    std::wstring name;
-    std::wstring where;        // the folder it is going into
+    fx::PathStr  name;
+    fx::PathStr  where;        // the folder it is going into
     bool         src_dir = false, dst_dir = false;
     uint64_t     src_size = 0, dst_size = 0;
     int64_t      src_time = 0, dst_time = 0;   // written (FILETIME ticks)
@@ -54,7 +54,7 @@ struct Clash
 // One thing the engine is given: an item, where it goes, under what name.
 struct Leaf
 {
-    std::wstring         src, dest_dir, name;
+    fx::PathStr          src, dest_dir, name;
     std::vector<uint8_t> pidl;
     bool                 dir     = false;
     bool                 skip    = false;
@@ -79,11 +79,11 @@ struct Job
     bool        fast_delete = false;
     int         verify      = 0;
     // An Interrupted row: the cut-off job's journal, and how far it got.
-    std::wstring cut_journal;
+    fx::PathStr  cut_journal;
     size_t       cut_files = 0, cut_done = 0;
 
     // On the frame thread.
-    std::vector<std::wstring> disks;
+    std::vector<fx::PathStr> disks;
     bool              queued = true;
     bool              forced = false;
     int               state  = Preparing;
@@ -98,7 +98,7 @@ struct Job
     std::atomic<bool>       paused{ false };
     std::atomic<bool>       thread_done{ false };  // its thread has finished its work (shutdown() waits for it)
     std::atomic<int>        phase{ 0 };            // 1 checking, 2 asking, 3 running
-    std::wstring            item;                  // under m
+    fx::PathStr             item;                  // under m
     std::atomic<uint64_t>   done_bytes{ 0 }, total_bytes{ 0 };
     std::atomic<uint64_t>   work_done{ 0 }, work_total{ 0 };
     // A device transfer's bytes still being counted beside it (transfer_any):
@@ -111,13 +111,13 @@ struct Job
     // Its result, read on the frame thread once it ended.
     bool          ok        = false;
     bool          cancelled = false;
-    std::wstring  error;
+    fx::PathStr   error;
     journal::Step step;
     bool          has_step = false;
-    std::vector<std::wstring> made;   // what the job made at its destination's top (for the cursor)
+    std::vector<fx::PathStr> made;    // what the job made at its destination's top (for the cursor)
     // An undo's job (req.undo_of): the items it did undo, and those it found
     // gone, by the path the undo acted on (journal::undone()).
-    std::vector<std::wstring> undid, gone;
+    std::vector<fx::PathStr> undid, gone;
     // Folders the job could not list (no access, a share or a phone that did
     // not answer): what is in them was not done, and its end says so. They
     // were taken for empty ones, and the job ended "Done".
@@ -126,7 +126,7 @@ struct Job
     // The job's thread's own. What it moves or deletes (run()), and Filo's own
     // watches under those let go -- from its first folder renamed or removed
     // (hold_folders()) to its end.
-    std::vector<std::wstring> hold_srcs;
+    std::vector<fx::PathStr>  hold_srcs;
     watch::Hold               hold;
     bool                      holding = false;
 
@@ -145,13 +145,13 @@ struct Job
 // Where a paused job waits; false once it is cancelled.
 bool gate(Job& j);
 // The item the job is at, for its row.
-void set_item(Job& j, const std::wstring& item);
+void set_item(Job& j, const fx::PathStr& item);
 // Filo's own watches under what the job moves or deletes let go, to its end.
 void hold_folders(Job& j);
-std::wstring upper(std::wstring s);
-std::wstring join(const std::wstring& dir, const std::wstring& name);
+fx::PathStr upper(fx::PathStr s);
+fx::PathStr join(const fx::PathStr& dir, const fx::PathStr& name);
 // "1 item was no longer there", "3 items were no longer there".
-std::wstring gone_text(size_t n);
+fx::PathStr gone_text(size_t n);
 
 // ---- dates and attributes (Props) -----------------------------------------------------
 
@@ -171,7 +171,7 @@ const uint32_t kKeptAttrs = kPinned | kUnpinned | os::kAttrOffline | os::kAttrTe
 // ---- the system's half ----------------------------------------------------------------
 
 // What the system says of an error (an HRESULT's number); "Error 0x..." when it has no words.
-std::wstring error_text(long hr);
+fx::PathStr error_text(long hr);
 
 // The leaves through the system's own engine (os::caps().shellEngine), `flags`
 // of sys::kOp*. False when it failed or was cancelled; `pairs` gets what it
@@ -180,8 +180,8 @@ bool perform(Job& j, Kind kind, const std::vector<Leaf>& leaves, uint32_t flags,
 
 // One item to `want`: the dates given, the basic attributes, compression,
 // encryption and the cloud pin. `set_*` say which dates. False with `why` on a failure.
-bool apply_meta(const std::wstring& path, const journal::Meta& want, bool set_c, bool set_m, bool set_a,
-                uint32_t on, uint32_t off, int compress, int encrypt, int pin, std::wstring& why);
+bool apply_meta(const fx::PathStr& path, const journal::Meta& want, bool set_c, bool set_m, bool set_a,
+                uint32_t on, uint32_t off, int compress, int encrypt, int pin, fx::PathStr& why);
 
 namespace sys {
 
