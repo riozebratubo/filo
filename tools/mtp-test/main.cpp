@@ -81,13 +81,23 @@ std::string shown(const PathStr& path)
     return narrow(s);
 }
 
+// A date as the report writes it: one of the last day (an item the run itself
+// made, dated now) is "today", so two runs say the same.
+std::string date_of(int64_t ticks)
+{
+    static const int64_t now = os::now_ticks();
+    if (ticks > now - 24LL * 3600 * 10000000LL)
+        return "today";
+    return std::to_string((long long)ticks);
+}
+
 std::vector<std::string> lines_of(const Listing& l)
 {
     std::vector<std::string> out;
     for (const Entry& e : l.entries) {
         char buf[96];
-        std::snprintf(buf, sizeof buf, "  %s %lld %lld %08X", Listing::is_dir(e) ? "dir " : "file", (long long)e.size,
-                      (long long)e.mtime, (unsigned)e.attrs);
+        std::snprintf(buf, sizeof buf, "  %s %lld %s %08X", Listing::is_dir(e) ? "dir " : "file", (long long)e.size,
+                      date_of(e.mtime).c_str(), (unsigned)e.attrs);
         out.push_back(narrow(l.name(e), e.len) + buf);
     }
     std::sort(out.begin(), out.end());
@@ -213,8 +223,8 @@ void run(const std::vector<std::string>& a)
     } else if (verb == "stat") {
         mtp::Info  i;
         const bool ok = mtp::stat(dev_path(arg(1)), i);
-        std::printf("  %s, folder %d, size %llu, date %lld, name %016llx\n", ok ? "ok" : "failed", (int)i.dir,
-                    (unsigned long long)i.size, (long long)i.mtime, (unsigned long long)fnv(i.name.data(), i.name.size() * sizeof(Char)));
+        std::printf("  %s, folder %d, size %llu, date %s, name %016llx\n", ok ? "ok" : "failed", (int)i.dir,
+                    (unsigned long long)i.size, date_of(i.mtime).c_str(), (unsigned long long)fnv(i.name.data(), i.name.size() * sizeof(Char)));
     } else if (verb == "walk") {
         const PathStr            p = dev_path(arg(1));
         std::vector<std::string> all;
