@@ -77,6 +77,46 @@ bool read_file(const PathStr& path, std::string& out, int64_t limit, unsigned fl
 }
 
 uint32_t last_error() { return ::GetLastError(); }
+void     set_last_error(uint32_t e) { ::SetLastError(e); }
+
+// (os::File's "no file" is INVALID_HANDLE_VALUE: (HANDLE)-1.)
+
+bool File::open_read(const PathStr& path, unsigned flags)
+{
+    close();
+    h_ = ::CreateFileW(path.c_str(), GENERIC_READ,
+                       FILE_SHARE_READ | ((flags & kReadNoShareWrite) ? 0u : FILE_SHARE_WRITE) | FILE_SHARE_DELETE, nullptr,
+                       OPEN_EXISTING, (flags & kReadSequential) ? FILE_FLAG_SEQUENTIAL_SCAN : 0u, nullptr);
+    return ok();
+}
+
+void File::close()
+{
+    if (ok())
+        ::CloseHandle((HANDLE)h_);
+    h_ = none();
+}
+
+bool File::info(Info& out) const
+{
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!::GetFileInformationByHandle((HANDLE)h_, &info))
+        return false;
+    out.attrs = info.dwFileAttributes;
+    out.size  = ((int64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
+    out.ctime = ((int64_t)info.ftCreationTime.dwHighDateTime << 32) | info.ftCreationTime.dwLowDateTime;
+    out.atime = ((int64_t)info.ftLastAccessTime.dwHighDateTime << 32) | info.ftLastAccessTime.dwLowDateTime;
+    out.mtime = ((int64_t)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
+    return true;
+}
+
+bool File::read(void* buf, uint32_t len, uint32_t& got)
+{
+    DWORD n = 0;
+    const bool ok = ::ReadFile((HANDLE)h_, buf, len, &n, nullptr) != FALSE;
+    got = n;
+    return ok;
+}
 
 uint32_t attrs(const PathStr& path) { return ::GetFileAttributesW(path.c_str()); }
 

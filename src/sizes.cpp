@@ -6,12 +6,6 @@
 #include "src/listing.h"
 #include "src/watch.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <winioctl.h>
-
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -170,59 +164,10 @@ bool kept_since(const std::wstring& key, clock::time_point since, int64_t& bytes
 
 // ---- the kind of drive -------------------------------------------------------------
 
+// (drive_kind()'s numbers: asked of the system in src/win/sizes_win.cpp and its like.)
 enum Kind { Unknown = 0, Ssd, Hdd, Network };
 
-// Each letter's kind once known. Read and written from the frame thread and
-// from job threads (an extract asks threads_for() on its own): atomic.
-std::atomic<int> g_kinds[26] = {};
-
-Kind seek_kind(wchar_t letter)
-{
-    wchar_t device[] = L"\\\\.\\X:";
-    device[4]        = letter;
-    const HANDLE h   = ::CreateFileW(device, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        return Hdd;
-    STORAGE_PROPERTY_QUERY q{};
-    q.PropertyId = StorageDeviceSeekPenaltyProperty;
-    q.QueryType  = PropertyStandardQuery;
-    DEVICE_SEEK_PENALTY_DESCRIPTOR d{};
-    DWORD                          got = 0;
-    const BOOL ok = ::DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, &d, sizeof d, &got, nullptr);
-    ::CloseHandle(h);
-    // Not known (a volume over several disks, an odd driver): taken as a hard disk.
-    return ok && got >= sizeof d && !d.IncursSeekPenalty ? Ssd : Hdd;
-}
-
-Kind kind_of(const std::wstring& dir)
-{
-    if (dir.compare(0, 2, L"\\\\") == 0)
-        return Network;
-    if (dir.size() < 2 || dir[1] != L':')
-        return Unknown;
-    wchar_t letter = dir[0];
-    if (letter >= L'a' && letter <= L'z')
-        letter = (wchar_t)(letter - L'a' + L'A');
-    if (letter < L'A' || letter > L'Z')
-        return Unknown;
-    std::atomic<int>& slot = g_kinds[letter - L'A'];
-    const Kind        was  = (Kind)slot.load();
-    if (was != Unknown)
-        return was;
-    wchar_t root[] = L"X:\\";
-    root[0]        = letter;
-    Kind k;
-    switch (::GetDriveTypeW(root)) {
-    case DRIVE_REMOTE: k = Network; break;
-    case DRIVE_RAMDISK: k = Ssd; break;
-    case DRIVE_FIXED:
-    case DRIVE_REMOVABLE: k = seek_kind(letter); break;
-    case DRIVE_CDROM: k = Hdd; break;
-    default: return Unknown;   // not there (yet): asked again next time
-    }
-    slot.store((int)k);
-    return k;
-}
+Kind kind_of(const std::wstring& dir) { return (Kind)drive_kind(dir); }
 
 // ---- the walk ----------------------------------------------------------------------
 
@@ -388,12 +333,12 @@ void worker(std::shared_ptr<Shared> sp)
         // another program"). Such a folder is left out, its sum said as
         // partial: once renamed or moved it is added up again where it went.
         const watch::Reading reading(job.path);
-        const uint32_t err = !reading.ok() ? (uint32_t)ERROR_SHARING_VIOLATION : visit_dir(job.path, *s.cancel, [&](const DirEntry& e) {
-            if (!(e.attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        const uint32_t err = !reading.ok() ? (uint32_t)os::err::in_use : visit_dir(job.path, *s.cancel, [&](const DirEntry& e) {
+            if (!(e.attrs & os::kAttrDir)) {
                 bytes += e.size;
                 return;
             }
-            if (e.attrs & FILE_ATTRIBUTE_REPARSE_POINT)
+            if (e.attrs & os::kAttrLink)
                 return;
             std::wstring sub = job.path;
             if (sub.back() != L'\\')
@@ -495,8 +440,6 @@ bool wanted(const std::wstring& dir)
     }
 }
 
-int drive_kind(const std::wstring& dir) { return (int)kind_of(dir); }
-
 int threads_for(const std::wstring& dir, int asked)
 {
     if (asked < 1)
@@ -529,13 +472,6 @@ void forget_tree(const std::wstring& path)
         note_forgot(key, true);
     }
     forget(path);
-}
-
-void drives_changed()
-{
-    // Asked again when next wanted: a stick in the letter another had.
-    for (std::atomic<int>& k : g_kinds)
-        k.store((int)Unknown);
 }
 
 void forget(const std::wstring& path)

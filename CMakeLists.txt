@@ -58,6 +58,7 @@ dil_app(
         src/mtp.cpp
         src/devclip.cpp
         src/win/os_win.cpp
+        src/win/sizes_win.cpp
         third_party/miniz/miniz.c
     # Batch rename's find/replace: a regular expression typed while running.
     REGEX

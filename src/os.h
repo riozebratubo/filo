@@ -145,6 +145,42 @@ const unsigned kListFolders    = 2;   // folders are all that is wanted: a hint,
 uint32_t list_dir(const PathStr& pattern, unsigned flags, const std::function<bool(const DirItem&)>& each,
                   bool* opened = nullptr);
 
+// A file held open. Reading shares everything with other programs (a file
+// being written, or renamed over, still opens). A failure leaves last_error().
+class File
+{
+public:
+    File() = default;
+    ~File() { close(); }
+    File(File&& o) noexcept : h_(o.h_) { o.h_ = none(); }
+    File& operator=(File&& o) noexcept
+    {
+        if (this != &o) {
+            close();
+            h_   = o.h_;
+            o.h_ = none();
+        }
+        return *this;
+    }
+    File(const File&)            = delete;
+    File& operator=(const File&) = delete;
+
+    bool open_read(const PathStr& path, unsigned flags = 0);   // kReadSequential, kReadNoShareWrite
+    bool ok() const { return h_ != none(); }
+    void close();
+    // What the open file is: its size and times as they are now.
+    bool info(Info& out) const;
+    // Up to `len` bytes from where the last read ended; `got` 0 at the end.
+    bool read(void* buf, uint32_t len, uint32_t& got);
+
+    void* native() const { return h_; }   // the system's own handle
+
+private:
+    static void* none() { return (void*)(intptr_t)-1; }
+    void*        h_ = none();
+};
+void set_last_error(uint32_t e);
+
 // `from` put in place of `to` (which may be there); `from` copied to `to`
 // (written over unless `keep`); `text` added at the end of `path`, made when
 // missing, in one write (whole lines, even from two programs at once).
