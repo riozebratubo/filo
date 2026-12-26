@@ -8,11 +8,6 @@
 
 #include "globals.dil.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-
 #include "dil/runtime/dil_after.h"
 
 #include <cstdint>
@@ -31,17 +26,17 @@ std::vector<std::wstring> g_paths;
 const uint32_t kPinned   = 0x00080000;   // FILE_ATTRIBUTE_PINNED
 const uint32_t kUnpinned = 0x00100000;   // FILE_ATTRIBUTE_UNPINNED
 const uint32_t kCloud    = kPinned | kUnpinned | 0x00040000 /* RECALL_ON_OPEN */ | 0x00400000 /* RECALL_ON_DATA_ACCESS */ |
-                        FILE_ATTRIBUTE_OFFLINE;
+                        os::kAttrOffline;
 
-std::string text_of(const FILETIME& utc)
+std::string text_of(int64_t utc)
 {
     // Local time as it was on that date (summer or winter time): what parse()
     // turns back, and what the list shows.
-    SYSTEMTIME st;
-    if (!utc_to_local(utc, st))
+    os::DateTime st;
+    if (!os::utc_to_local(utc, st))
         return std::string();
     char buf[32];
-    snprintf(buf, sizeof buf, "%04d-%02d-%02d %02d:%02d:%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    snprintf(buf, sizeof buf, "%04d-%02d-%02d %02d:%02d:%02d", st.year, st.month, st.day, st.hour, st.minute, st.second);
     return buf;
 }
 
@@ -69,7 +64,7 @@ bool parts_of(const std::string& text, int v[6])
 }
 
 // "2026-11-16 14:02[:05]" in local time -> UTC.
-bool parse(const std::string& text, FILETIME& out)
+bool parse(const std::string& text, int64_t& out)
 {
     int v[6];
     if (!parts_of(text, v))
@@ -78,23 +73,23 @@ bool parse(const std::string& text, FILETIME& out)
     if (y < 1601 || y > 30827 || mo < 1 || mo > 12 || d < 1 || d > 31 || h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 ||
         s > 59)
         return false;
-    SYSTEMTIME local{};
-    local.wYear   = (WORD)y;
-    local.wMonth  = (WORD)mo;
-    local.wDay    = (WORD)d;
-    local.wHour   = (WORD)h;
-    local.wMinute = (WORD)mi;
-    local.wSecond = (WORD)s;
-    return local_to_utc(local, out);   // false for a day the month does not have
+    os::DateTime local;
+    local.year   = y;
+    local.month  = mo;
+    local.day    = d;
+    local.hour   = h;
+    local.minute = mi;
+    local.second = s;
+    return os::local_to_utc(local, out);   // false for a day the month does not have
 }
 
-uint64_t u64(const FILETIME& f) { return ((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime; }
+uint64_t u64(int64_t f) { return (uint64_t)f; }
 
 // 0 every item off, 1 every item on, 2 they differ.
-int state_of(const std::vector<DWORD>& attrs, DWORD bit)
+int state_of(const std::vector<uint32_t>& attrs, uint32_t bit)
 {
     int on = 0;
-    for (DWORD a : attrs)
+    for (uint32_t a : attrs)
         on += (a & bit) ? 1 : 0;
     return on == 0 ? 0 : on == (int)attrs.size() ? 1 : 2;
 }
@@ -107,10 +102,10 @@ namespace {
 struct Read
 {
     std::vector<std::wstring> paths;
-    std::vector<DWORD>        attrs;
-    std::vector<FILETIME>     c, m, a;
+    std::vector<uint32_t>     attrs;
+    std::vector<int64_t>      c, m, a;      // FILETIME ticks, UTC
     bool                      folder = false;
-    DWORD                     flags  = 0;   // what the drive can do
+    uint32_t                  flags  = 0;   // what the drive can do
 };
 
 // Which open() is the last asked: an older one's answer is dropped.
@@ -123,9 +118,9 @@ void show(int pane, const Read& r)
     if (g_paths.empty())
         return;
     // A date shows when every item has the same one (to the second); "" when they differ.
-    auto date = [](const std::vector<FILETIME>& v) {
+    auto date = [](const std::vector<int64_t>& v) {
         const uint64_t first = u64(v[0]) / 10000000ull;
-        for (const FILETIME& f : v)
+        for (const int64_t f : v)
             if (u64(f) / 10000000ull != first)
                 return std::string();
         return text_of(v[0]);
@@ -142,19 +137,19 @@ void show(int pane, const Read& r)
     ui::Props::set_created(date(r.c));
     ui::Props::set_modified(date(r.m));
     ui::Props::set_accessed(date(r.a));
-    ui::Props::set_readOnly(state_of(r.attrs, FILE_ATTRIBUTE_READONLY));
-    ui::Props::set_hidden(state_of(r.attrs, FILE_ATTRIBUTE_HIDDEN));
-    ui::Props::set_system(state_of(r.attrs, FILE_ATTRIBUTE_SYSTEM));
-    ui::Props::set_archive(state_of(r.attrs, FILE_ATTRIBUTE_ARCHIVE));
-    ui::Props::set_notIndexed(state_of(r.attrs, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED));
-    ui::Props::set_compressed(state_of(r.attrs, FILE_ATTRIBUTE_COMPRESSED));
-    ui::Props::set_encrypted(state_of(r.attrs, FILE_ATTRIBUTE_ENCRYPTED));
+    ui::Props::set_readOnly(state_of(r.attrs, os::kAttrReadOnly));
+    ui::Props::set_hidden(state_of(r.attrs, os::kAttrHidden));
+    ui::Props::set_system(state_of(r.attrs, os::kAttrSystem));
+    ui::Props::set_archive(state_of(r.attrs, os::kAttrArchive));
+    ui::Props::set_notIndexed(state_of(r.attrs, os::kAttrNotIndexed));
+    ui::Props::set_compressed(state_of(r.attrs, os::kAttrCompressed));
+    ui::Props::set_encrypted(state_of(r.attrs, os::kAttrEncrypted));
     ui::Props::set_anyFolder(r.folder);
-    ui::Props::set_canCompress((r.flags & FILE_FILE_COMPRESSION) != 0);
-    ui::Props::set_canEncrypt((r.flags & FILE_SUPPORTS_ENCRYPTION) != 0);
+    ui::Props::set_canCompress((r.flags & os::kVolCompression) != 0);
+    ui::Props::set_canEncrypt((r.flags & os::kVolEncryption) != 0);
     // Cloud files (OneDrive and the like): kept on this device or not.
     bool cloud = false;
-    for (DWORD x : r.attrs)
+    for (uint32_t x : r.attrs)
         cloud = cloud || (x & kCloud);
     ui::Props::set_cloud(cloud);
     ui::Props::set_pinned(state_of(r.attrs, kPinned));
@@ -176,23 +171,21 @@ void open(int pane, const std::vector<std::wstring>& paths)
     std::thread([pane, paths, asked] {
         auto r = std::make_shared<Read>();
         for (const std::wstring& p : paths) {
-            WIN32_FILE_ATTRIBUTE_DATA d{};
-            if (!::GetFileAttributesExW(long_path(p).c_str(), GetFileExInfoStandard, &d))
+            os::Info d;
+            if (!os::stat(long_path(p), d))
                 continue;
             r->paths.push_back(p);
-            r->attrs.push_back(d.dwFileAttributes);
-            r->c.push_back(d.ftCreationTime);
-            r->m.push_back(d.ftLastWriteTime);
-            r->a.push_back(d.ftLastAccessTime);
-            r->folder = r->folder || (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+            r->attrs.push_back(d.attrs);
+            r->c.push_back(d.ctime);
+            r->m.push_back(d.mtime);
+            r->a.push_back(d.atime);
+            r->folder = r->folder || (d.attrs & os::kAttrDir);
         }
         if (!r->paths.empty()) {
-            // Through the long form, into the longest buffer: an item past
-            // MAX_PATH gave no volume, no flags, and Compressed and Encrypted
-            // were hidden for it.
-            std::vector<wchar_t> root(32768, L'\0');
-            if (::GetVolumePathNameW(long_path(r->paths[0]).c_str(), root.data(), (DWORD)root.size()))
-                ::GetVolumeInformationW(root.data(), nullptr, 0, nullptr, nullptr, &r->flags, nullptr, 0);
+            // Through the long form (and, in the helper, into the longest
+            // buffer): an item past MAX_PATH gave no volume, no flags, and
+            // Compressed and Encrypted were hidden for it.
+            r->flags = os::volume_flags(long_path(r->paths[0]));
         }
         const size_t wanted = paths.size();
         dil::post([pane, asked, r, wanted] {
@@ -217,14 +210,12 @@ void open(int pane, const std::vector<std::wstring>& paths)
 
 std::string now_text()
 {
-    FILETIME f;
-    ::GetSystemTimeAsFileTime(&f);
-    return text_of(f);
+    return text_of(os::now_ticks());
 }
 
 bool valid_date(const std::string& text)
 {
-    FILETIME f;
+    int64_t f = 0;
     return parse(text, f);
 }
 
@@ -232,9 +223,8 @@ int date_part(const std::string& text, int i)
 {
     int v[6] = {};
     if (!parts_of(text, v) || v[0] < 1601) {
-        SYSTEMTIME st;
-        ::GetLocalTime(&st);
-        const int now[6] = { st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond };
+        const os::DateTime st = os::local_now();
+        const int now[6] = { st.year, st.month, st.day, st.hour, st.minute, st.second };
         return i >= 0 && i < 6 ? now[i] : 0;
     }
     return i >= 0 && i < 6 ? v[i] : 0;
@@ -254,7 +244,7 @@ void apply(bool set_created, const std::string& created, bool set_modified, cons
     if (g_paths.empty())
         return;
     jobs::PropsChange ch;
-    FILETIME          f;
+    int64_t           f = 0;
     // Each item's own other date (copied per item), or the date typed.
     auto valid_from = [](int from) { return from >= 0 && from <= 2 ? from : -1; };
     if (set_created && valid_from(created_from) >= 0) {
@@ -284,11 +274,11 @@ void apply(bool set_created, const std::string& created, bool set_modified, cons
         else if (state == 0)
             ch.attrs_off |= b;
     };
-    bit(read_only, FILE_ATTRIBUTE_READONLY);
-    bit(hidden, FILE_ATTRIBUTE_HIDDEN);
-    bit(system, FILE_ATTRIBUTE_SYSTEM);
-    bit(archive, FILE_ATTRIBUTE_ARCHIVE);
-    bit(not_indexed, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED);
+    bit(read_only, os::kAttrReadOnly);
+    bit(hidden, os::kAttrHidden);
+    bit(system, os::kAttrSystem);
+    bit(archive, os::kAttrArchive);
+    bit(not_indexed, os::kAttrNotIndexed);
     ch.compress  = compressed == 2 ? -1 : compressed;
     ch.encrypt   = encrypted == 2 ? -1 : encrypted;
     ch.pin       = pinned == 2 ? -1 : (pinned == 1 ? 1 : 2);
