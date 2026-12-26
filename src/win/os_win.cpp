@@ -76,6 +76,24 @@ bool read_file(const PathStr& path, std::string& out, int64_t limit, unsigned fl
     return true;
 }
 
+const Caps& caps()
+{
+    static const Caps c = [] {
+        Caps w;
+        w.shellMenu = w.shellProperties = w.shellPlaces = w.shellEngine = true;
+        w.driveLetters = w.networkShares = w.shortNames = true;
+        w.compression = w.encryption = w.cloudPin = true;
+        w.attributes       = true;
+        w.permissions      = false;
+        w.trash = w.trashPerVolume = true;
+        w.devices          = true;
+        w.taskbarPerWindow = true;
+        w.caseSensitive    = false;
+        return w;
+    }();
+    return c;
+}
+
 uint32_t last_error() { return ::GetLastError(); }
 void     set_last_error(uint32_t e) { ::SetLastError(e); }
 

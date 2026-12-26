@@ -650,6 +650,31 @@ global About
     function refresh() native { fx::about::refresh(); }
 }
 
+// What the system Filo runs on has (src/os.h Caps, set once at start by
+// src/bridge.cpp push_caps()). A window asks these, never which system it is:
+// what only makes sense with one is left out without it, not greyed. The
+// values here are Windows'.
+global Caps
+{
+    readonly property bool shellMenu: true         // the system's own context menu for an item
+    readonly property bool shellProperties: true   // ...and its Properties window
+    readonly property bool shellPlaces: true       // This PC, Network, the Recycle Bin as a folder
+    readonly property bool shellEngine: true       // the system's copy engine behind Filo's own
+    readonly property bool driveLetters: true      // roots are drives, not one tree from "/"
+    readonly property bool networkShares: true     // "\\server\share"
+    readonly property bool shortNames: true        // 8.3 names
+    readonly property bool compression: true       // a file compressed by itself on the disk
+    readonly property bool encryption: true
+    readonly property bool cloudPin: true          // "always keep on this device"
+    readonly property bool attributes: true        // Read-only / Hidden / System / Archive
+    readonly property bool permissions: false      // mode bits, owner and group
+    readonly property bool trash: true             // deleted items kept to be put back
+    readonly property bool trashPerVolume: true
+    readonly property bool devices: true           // phones and cameras
+    readonly property bool taskbarPerWindow: true
+    readonly property bool caseSensitive: false    // names differing only by case are different items
+}
+
 // The settings the windows read, kept by src/bridge.cpp push_settings(), and
 // what the settings window asks.
 global Cfg

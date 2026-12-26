@@ -6136,6 +6136,29 @@ int row_height()
 }
 
 // What the windows read of the settings, as the Cfg global.
+// What the system has (src/os.h), for the windows to ask: once, at start.
+void push_caps()
+{
+    const os::Caps& c = os::caps();
+    ui::Caps::set_shellMenu(c.shellMenu);
+    ui::Caps::set_shellProperties(c.shellProperties);
+    ui::Caps::set_shellPlaces(c.shellPlaces);
+    ui::Caps::set_shellEngine(c.shellEngine);
+    ui::Caps::set_driveLetters(c.driveLetters);
+    ui::Caps::set_networkShares(c.networkShares);
+    ui::Caps::set_shortNames(c.shortNames);
+    ui::Caps::set_compression(c.compression);
+    ui::Caps::set_encryption(c.encryption);
+    ui::Caps::set_cloudPin(c.cloudPin);
+    ui::Caps::set_attributes(c.attributes);
+    ui::Caps::set_permissions(c.permissions);
+    ui::Caps::set_trash(c.trash);
+    ui::Caps::set_trashPerVolume(c.trashPerVolume);
+    ui::Caps::set_devices(c.devices);
+    ui::Caps::set_taskbarPerWindow(c.taskbarPerWindow);
+    ui::Caps::set_caseSensitive(c.caseSensitive);
+}
+
 void push_settings()
 {
     ui::Cfg::set_rowHeight(row_height());
@@ -7273,6 +7296,7 @@ bool start()
     keys::load();       // before the commands: theirs are checked against Filo's own
     commands::load();
     menus::migrate();   // (before the windows read the menus' order)
+    push_caps();
     push_settings();
     sessions::load();   // (after push_settings(): its times are written as the settings say)
     cfg::on_change(&settings_changed);

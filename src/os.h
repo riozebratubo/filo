@@ -95,6 +95,33 @@ const uint32_t net_unreachable = 1231;   // ERROR_NETWORK_UNREACHABLE
 const uint32_t over_quota      = 1295;   // ERROR_DISK_QUOTA_EXCEEDED
 } // namespace err
 
+// ---- what this system has --------------------------------------------------------
+// Read once (caps()), and mirrored into the .dil files' `Caps` global by
+// src/bridge.cpp. Shared code and the windows ask these -- "can this place be
+// shown?" -- and never which system it is. What only makes sense with one is
+// left out without it, not greyed.
+struct Caps
+{
+    bool shellMenu       = false;   // the system's own context menu for an item
+    bool shellProperties = false;   // ...and its Properties window
+    bool shellPlaces     = false;   // places only the shell shows: This PC, Network, the Recycle Bin as a folder
+    bool shellEngine     = false;   // the system's copy engine behind Filo's own (its progress and conflict windows)
+    bool driveLetters    = false;   // roots are drives ("C:\"), not one tree from "/"
+    bool networkShares   = false;   // "\\server\share" paths, and a server's shares listed
+    bool shortNames      = false;   // 8.3 names beside the long ones
+    bool compression     = false;   // a file compressed by itself on the disk
+    bool encryption      = false;   // ...or encrypted
+    bool cloudPin        = false;   // "always keep on this device" for a cloud folder's files
+    bool attributes      = false;   // Read-only / Hidden / System / Archive
+    bool permissions     = false;   // mode bits, owner and group
+    bool trash           = false;   // deleted items kept to be put back
+    bool trashPerVolume  = false;   // ...each volume keeping its own
+    bool devices         = false;   // phones and cameras (MTP)
+    bool taskbarPerWindow = false;  // a job's progress on each window's own button
+    bool caseSensitive   = false;   // names differing only by case are different items (the usual volume's rule)
+};
+const Caps& caps();
+
 // ---- the small helper ----------------------------------------------------------
 // What the modules ask of the system again and again, each written once per
 // system (src/win/os_win.cpp, ...). On Windows each is the block the modules
