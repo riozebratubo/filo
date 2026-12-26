@@ -11,12 +11,6 @@
 #include "dil/runtime/dil_keyseq.h"
 #include "dil/runtime/dil_log.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <shlobj.h>
-
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -315,19 +309,8 @@ void load()
 {
     g_own.clear();
     // (Delete shared too: another Filo's save renames its file over this one.)
-    HANDLE h = ::CreateFileW(long_path(file()).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                             nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h != INVALID_HANDLE_VALUE) {
-        std::string   text;
-        LARGE_INTEGER size{};
-        if (::GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart < (1 << 20)) {
-            text.resize((size_t)size.QuadPart);
-            DWORD got = 0;
-            if (!::ReadFile(h, &text[0], (DWORD)text.size(), &got, nullptr))
-                got = 0;
-            text.resize(got);
-        }
-        ::CloseHandle(h);
+    std::string text;
+    if (os::read_file(long_path(file()), text, 1 << 20)) {
         dil::json::Value root;
         if (!text.empty() && dil::json::parse(text, root) && root.is_object())
             for (int i = 0; i < kCount; ++i) {

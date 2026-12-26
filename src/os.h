@@ -68,6 +68,53 @@ const uint32_t aborted        = 995;    // ERROR_OPERATION_ABORTED
 const uint32_t cancelled      = 1223;   // ERROR_CANCELLED
 } // namespace err
 
+// ---- the small helper ----------------------------------------------------------
+// What the modules ask of the system again and again, each written once per
+// system (src/win/os_win.cpp, ...). On Windows each is the block the modules
+// repeated, call for call. Any thread.
+
+// A whole file into `out`, when it has more than nothing and less than `limit`
+// bytes (else `out` is left empty). False when it could not be opened, with
+// the system's error in `error`. A read that failed leaves `out` with what was
+// read (nothing); `whole` says the file's size was had and, where it was in
+// range, that all of it was read. Opened sharing everything -- another Filo's
+// save puts its file in place by a rename, which an open without delete-sharing
+// refuses -- but writing with kReadNoShareWrite.
+const unsigned kReadSequential   = 1;   // read ahead: a big file taken front to back
+const unsigned kReadNoShareWrite = 2;
+bool read_file(const PathStr& path, std::string& out, int64_t limit, unsigned flags = 0, uint32_t* error = nullptr,
+               bool* whole = nullptr);
+
+// `s` in upper / lower case, as the system folds its own names (no locale).
+void upper(PathStr& s);
+void lower(PathStr& s);
+// The same text, case aside, compared by code unit as the system compares names.
+bool same_text(const PathStr& a, const PathStr& b);
+bool same_text(const Char* a, int na, const Char* b, int nb);
+
+// Milliseconds since the system started; this process's id; now, in FILETIME
+// ticks (UTC).
+uint64_t ticks_ms();
+uint32_t pid();
+int64_t  now_ticks();
+
+// This program's own file, whole ("" when it cannot be said).
+PathStr exe_path();
+
+// The user's folders. "" when the system has none.
+enum class Folder { Desktop, Documents, Downloads, Pictures, Music, Videos, Home, Settings };
+enum class Known { AsNamed, Checked, Made };   // not looked for on the disk; as the system gives it; made if missing
+PathStr known_folder(Folder which, Known how = Known::AsNamed);
+
+// A screen's work area (without the taskbar or a dock), in pixels: the screen
+// the pointer is on, and the one nearest a rectangle. False when not known.
+struct Rect
+{
+    int left = 0, top = 0, right = 0, bottom = 0;
+};
+bool work_area_at_pointer(Rect& out);
+bool work_area_near(const Rect& of, Rect& out);
+
 } // namespace os
 
 } // namespace fx
