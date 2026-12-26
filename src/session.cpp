@@ -10,12 +10,6 @@
 #include "dil/runtime/dil_log.h"
 #include "dil/support/dil_desktop.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <shlobj.h>
-
 #include <algorithm>
 #include <cstdint>
 #include <memory>
@@ -33,7 +27,7 @@ struct Closed
 {
     std::wstring folder;
     int          slot = 0;
-    ULONGLONG    at   = 0;   // GetTickCount64 when it closed
+    uint64_t    at   = 0;   // os::ticks_ms() when it closed
 };
 
 std::vector<Geo>          g_slots;      // by number, from 0; w == 0: never seen
@@ -74,8 +68,7 @@ const size_t      kMaxViews = 3000;
 
 std::wstring lowered(std::wstring s)
 {
-    if (!s.empty())
-        ::CharLowerBuffW(&s[0], (DWORD)s.size());
+    os::lower(s);
     return s;
 }
 
@@ -108,19 +101,9 @@ Index<Columns> g_columns_at;
 Index<Sort>    g_sorts_at;
 dil::TimerHandle          g_save;
 
-std::wstring known(REFKNOWNFOLDERID id)
-{
-    PWSTR        raw = nullptr;
-    std::wstring out;
-    if (SUCCEEDED(::SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, nullptr, &raw)) && raw)
-        out = raw;
-    ::CoTaskMemFree(raw);
-    return out;
-}
-
 bool same_folder(const std::wstring& a, const std::wstring& b)
 {
-    return ::CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
+    return os::same_text(a, b);
 }
 
 std::wstring file() { return cfg::folder() + L"\\session.json"; }
@@ -323,14 +306,12 @@ Geo by_rule(int rule, const Geo* active, Geo size)
         return g;
     }
     if (rule == 1) {
-        POINT at{};
-        ::GetCursorPos(&at);
-        MONITORINFO mi{ sizeof mi };
-        if (::GetMonitorInfoW(::MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mi)) {
+        os::Rect work;
+        if (os::work_area_at_pointer(work)) {
             const float s = dil::desktop::scale() > 0.0f ? dil::desktop::scale() : 1.0f;
-            const int   l = (int)((float)mi.rcWork.left / s), t = (int)((float)mi.rcWork.top / s);
-            const int   w = (int)((float)(mi.rcWork.right - mi.rcWork.left) / s);
-            const int   h = (int)((float)(mi.rcWork.bottom - mi.rcWork.top) / s);
+            const int   l = (int)((float)work.left / s), t = (int)((float)work.top / s);
+            const int   w = (int)((float)(work.right - work.left) / s);
+            const int   h = (int)((float)(work.bottom - work.top) / s);
             g.x      = l + (w - g.w) / 2;
             g.y      = t + (h - g.h) / 2;
             if (g.y < t)
@@ -346,21 +327,10 @@ Geo by_rule(int rule, const Geo* active, Geo size)
 void load()
 {
     // (Delete shared too: another Filo's save renames its file over this one.)
-    HANDLE h = ::CreateFileW(long_path(file()).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                             nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        return;
-    std::string   text;
-    LARGE_INTEGER size{};
+    std::string text;
     // Thousands of folders' views, columns and sorts pass a megabyte: 64 MB is "not a session file".
-    if (::GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart < (64 << 20)) {
-        text.resize((size_t)size.QuadPart);
-        DWORD got = 0;
-        if (!::ReadFile(h, &text[0], (DWORD)text.size(), &got, nullptr))
-            got = 0;
-        text.resize(got);
-    }
-    ::CloseHandle(h);
+    if (!os::read_file(long_path(file()), text, 64 << 20))
+        return;
     dil::json::Value root;
     if (text.empty() || !dil::json::parse(text, root) || !root.is_object())
         return;
@@ -519,10 +489,10 @@ const std::vector<std::wstring>& default_pins()
 {
     static const std::vector<std::wstring> usual_pins = [] {
         std::vector<std::wstring> out;
-        const KNOWNFOLDERID* const usual[] = { &FOLDERID_Desktop,  &FOLDERID_Documents, &FOLDERID_Downloads,
-                                               &FOLDERID_Pictures, &FOLDERID_Music,     &FOLDERID_Videos };
-        for (const KNOWNFOLDERID* id : usual) {
-            const std::wstring path = known(*id);
+        const os::Folder usual[] = { os::Folder::Desktop,  os::Folder::Documents, os::Folder::Downloads,
+                                     os::Folder::Pictures, os::Folder::Music,     os::Folder::Videos };
+        for (const os::Folder id : usual) {
+            const std::wstring path = os::known_folder(id);
             if (!path.empty())
                 out.push_back(path);
         }
@@ -815,7 +785,7 @@ void release(int slot, const Geo& g, const std::wstring& folder)
     Closed c;
     c.folder = folder;
     c.slot   = slot;
-    c.at     = ::GetTickCount64();
+    c.at     = os::ticks_ms();
     // end() takes only those closed within five seconds of the last: older
     // ones are let go (every window closed in a run was kept until Filo ended).
     g_closing.erase(std::remove_if(g_closing.begin(), g_closing.end(),
@@ -831,7 +801,7 @@ void end()
     // one (closed together: a shutdown, "close all"), in their numbers' order.
     g_last.clear();
     if (!g_closing.empty()) {
-        const ULONGLONG       final = g_closing.back().at;
+        const uint64_t       final = g_closing.back().at;
         std::vector<Closed>   kept;
         for (const Closed& c : g_closing)
             if (final - c.at <= 5000)
