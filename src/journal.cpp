@@ -10,11 +10,6 @@
 
 #include "globals.dil.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-
 #include <algorithm>
 #include <deque>
 #include <unordered_map>
@@ -67,8 +62,7 @@ RedoOut g_redo_out;
 
 std::wstring upper(std::wstring s)
 {
-    if (!s.empty())
-        ::CharUpperBuffW(&s[0], (DWORD)s.size());
+    os::upper(s);
     return s;
 }
 
@@ -534,8 +528,7 @@ void undone(int id, bool ok, const std::vector<std::wstring>& done, const std::v
     // Worked in part: split by what the job says it did.
     if (!ok && (!done.empty() || !gone.empty())) {
         auto up = [](std::wstring s) {
-            if (!s.empty())
-                ::CharUpperBuffW(&s[0], (DWORD)s.size());
+            os::upper(s);
             return s;
         };
         std::unordered_set<std::wstring> did, lost;
