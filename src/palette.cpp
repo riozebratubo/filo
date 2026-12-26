@@ -11,11 +11,6 @@
 #include "src/shellfolder.h"
 #include "src/watch.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-
 #include "dil/runtime/dil_after.h"
 
 #include <algorithm>
@@ -167,16 +162,9 @@ std::wstring tidy(const std::wstring& p)
 {
     if (p.find(L"\\.") == std::wstring::npos)
         return p;
-    // (The size it needs asked first: a 32,768-letter buffer was made and
-    // zeroed at every letter typed into the palette.)
-    const DWORD need = ::GetFullPathNameW(p.c_str(), 0, nullptr, nullptr);
-    if (need <= 1)
+    std::wstring full = os::full_path(p);
+    if (full.empty())
         return p;
-    std::wstring full(need, L'\0');
-    const DWORD  n = ::GetFullPathNameW(p.c_str(), need, &full[0], nullptr);
-    if (n == 0 || n >= need)
-        return p;
-    full.resize(n);
     if (!p.empty() && p.back() == L'\\' && full.back() != L'\\')
         full += L'\\';
     return full;
@@ -193,7 +181,7 @@ struct DirList
     struct Sub
     {
         std::wstring name;
-        DWORD        attrs = 0;
+        uint32_t        attrs = 0;
     };
     std::wstring                          key;   // the folder, folded
     std::chrono::steady_clock::time_point at;
@@ -219,32 +207,28 @@ const DirList& list_dir(const std::wstring& dir, DirList& d)
         return d;
     }
     d.key = key;
-    WIN32_FIND_DATAW f;
     // Folders are all it keeps: asked for those alone, which a file system
     // that can (as a share's server may) answers without the files -- a
     // folder of 50,000 files and a few folders came over whole. (Only a
     // hint to Windows: files that still come are passed over below.)
-    const HANDLE     h = ::FindFirstFileExW(long_path(dir + L"*").c_str(), FindExInfoBasic, &f, FindExSearchLimitToDirectories,
-                                            nullptr, FIND_FIRST_EX_LARGE_FETCH);
+    bool           opened = false;
+    const uint32_t e      = os::list_dir(long_path(dir + L"*"), os::kListFolders, [&](const os::DirItem& f) {
+        if (!(f.attrs & os::kAttrDir) ||
+            (f.name[0] == L'.' && (f.name[1] == 0 || (f.name[1] == L'.' && f.name[2] == 0))))
+            return true;
+        DirList::Sub s;
+        s.name  = f.name;
+        s.attrs = f.attrs;
+        d.subs.push_back(std::move(s));
+        return true;
+    }, &opened);
     // (Nothing matched -- a drive's root with files and no folders, asked for
     // folders alone -- is a folder listed, with none in it: when the folder
     // is there, asked once more in that case only.)
-    d.ok = h != INVALID_HANDLE_VALUE;
-    if (!d.ok && ::GetLastError() == ERROR_FILE_NOT_FOUND) {
-        const DWORD a = ::GetFileAttributesW(long_path(dir).c_str());
-        d.ok          = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
-    }
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
-                (f.cFileName[0] == L'.' && (f.cFileName[1] == 0 || (f.cFileName[1] == L'.' && f.cFileName[2] == 0))))
-                continue;
-            DirList::Sub s;
-            s.name  = f.cFileName;
-            s.attrs = f.dwFileAttributes;
-            d.subs.push_back(std::move(s));
-        } while (::FindNextFileW(h, &f));
-        ::FindClose(h);
+    d.ok = opened;
+    if (!d.ok && e == os::err::not_found) {
+        const uint32_t a = os::attrs(long_path(dir));
+        d.ok             = a != os::kAttrNone && (a & os::kAttrDir);
     }
     d.at = std::chrono::steady_clock::now();   // (from the answer: a slow share's listing is not old at once)
     return d;
@@ -296,8 +280,7 @@ void folders(std::vector<Hit>& out, const std::wstring& typed, uint32_t hide, Di
             there = true;
         else if (d.ok)
             for (const DirList::Sub& s : d.subs)
-                if (::CompareStringOrdinal(s.name.c_str(), (int)s.name.size(), typed_part.c_str(), (int)typed_part.size(), TRUE) ==
-                    CSTR_EQUAL) {
+                if (os::same_text(s.name.c_str(), (int)s.name.size(), typed_part.c_str(), (int)typed_part.size())) {
                     there = true;
                     break;
                 }
@@ -365,7 +348,7 @@ std::unordered_map<int, std::wstring> g_pending;
 // What the typed path itself is, by the worker's answer (INVALID_FILE_ATTRIBUTES:
 // not there, or not a path): a FILE's path goes there on Enter, not to a folder
 // line its name happens to match in part.
-std::unordered_map<int, DWORD> g_path_attrs;
+std::unordered_map<int, uint32_t> g_path_attrs;
 // Enter pressed before the typed path's answer came: which text it was pressed
 // on, and when -- enter() waits for the answer that long (the window asks again,
 // "w:"), so a quick Enter does what a slow one does. It went to the text as
@@ -379,7 +362,7 @@ struct EnterWait
 std::unordered_map<int, EnterWait> g_enter_wait;
 const int                          kEnterWaitMs = 1500;
 
-void publish(int pane, std::vector<Hit>& hits, uint32_t gen, DWORD path_attrs = INVALID_FILE_ATTRIBUTES)
+void publish(int pane, std::vector<Hit>& hits, uint32_t gen, uint32_t path_attrs = os::kAttrNone)
 {
     g_shown[pane]      = gen;
     g_path_attrs[pane] = path_attrs;
@@ -455,11 +438,11 @@ void ask_worker(int pane, uint32_t gen, const std::wstring& typed, uint32_t hide
             // listed, and nothing of that name among its folders (a file's, or
             // none). A folder that did not list (a share that stopped answering)
             // is not asked again for it: that was a second wait of its timeout.
-            DWORD attrs = INVALID_FILE_ATTRIBUTES;
+            uint32_t attrs = os::kAttrNone;
             if (told.folder)
-                attrs = FILE_ATTRIBUTE_DIRECTORY;
+                attrs = os::kAttrDir;
             else if (!told.asked || told.listed)
-                attrs = ::GetFileAttributesW(long_path(a.typed).c_str());
+                attrs = os::attrs(long_path(a.typed));
             const uint32_t gen   = a.gen;
             dil::post([pane, gen, hits, attrs] {
                 if (g_rows.count(pane) && g_asked[pane] == gen)
@@ -561,7 +544,7 @@ std::string enter(int pane, int index)
     bool file = false;
     if (pending != g_pending.end()) {
         const auto a = g_path_attrs.find(pane);
-        file = a != g_path_attrs.end() && a->second != INVALID_FILE_ATTRIBUTES && !(a->second & FILE_ATTRIBUTE_DIRECTORY);
+        file = a != g_path_attrs.end() && a->second != os::kAttrNone && !(a->second & os::kAttrDir);
     }
     if (pending != g_pending.end() && (no_line || (file && index <= 0))) {
         const std::string to = narrow(pending->second);
