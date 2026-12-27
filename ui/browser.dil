@@ -1246,6 +1246,7 @@ BrowserWindow : Window {
 
     property bool removeForever: false
     property bool removeDevice: false    // ...from a phone or camera: no Recycle Bin, no undo
+    property bool removeNoBin: false     // ...on a volume that has no bin: the same
     property int  removeCount: 0
     property string removeFirst: ""
     function askRemove(forever: bool) {
@@ -1258,9 +1259,11 @@ BrowserWindow : Window {
         win.removePath = ""
         // In the Recycle Bin a delete is always for good; on a phone too (it
         // has no bin), and always asked there, whatever the settings say.
-        let gone = forever || win.st.inBin || win.st.onDevice
+        // The same on a volume with no bin of its own, and none to be made.
+        win.removeNoBin = !forever && !win.st.inBin && !win.st.onDevice && Fx.noBin(win.pane)
+        let gone = forever || win.st.inBin || win.st.onDevice || win.removeNoBin
         win.removeDevice = win.st.onDevice
-        if win.st.onDevice || (gone && Cfg.confirmForever) || (!gone && Cfg.confirmDelete) {
+        if win.st.onDevice || win.removeNoBin || (gone && Cfg.confirmForever) || (!gone && Cfg.confirmDelete) {
             win.removeForever = gone
             win.removeCount = rows.length
             win.removeFirst = Fx.nameOfRow(win.pane, rows[0])
@@ -1286,9 +1289,10 @@ BrowserWindow : Window {
     // (Only a disk's folder: the tree offers Delete for those alone, Fx.pathIsPlain.)
     function askRemovePath(path: string, forever: bool) {
         win.removeDevice = false
-        if (forever && Cfg.confirmForever) || (!forever && Cfg.confirmDelete) {
+        win.removeNoBin = !forever && Fx.noBinAt(path)
+        if win.removeNoBin || (forever && Cfg.confirmForever) || (!forever && Cfg.confirmDelete) {
             win.removePath = path
-            win.removeForever = forever
+            win.removeForever = forever || win.removeNoBin
             win.removeCount = 1
             win.removeFirst = Fx.leafOf(path)
             removeAsk.open()
@@ -4262,6 +4266,7 @@ BrowserWindow : Window {
             text: (win.removeCount == 1 ? win.removeFirst
                 : dTr("%1 items, the first of them %2").arg(win.removeCount).arg(win.removeFirst))
                 + (win.removeDevice ? "\n\n" + dTr("A phone or camera has no Recycle Bin: this cannot be undone.") : "")
+                + (win.removeNoBin ? "\n\n" + dTr("This %1 has no %2, and none can be made on it: this cannot be undone.").arg(Words.drive).arg(Words.bin) : "")
         }
     }
 
@@ -4346,6 +4351,21 @@ BrowserWindow : Window {
         onAccepted: { Fx.undoAnswer(win.pane, true) }
         onRejected: { Fx.undoAnswer(win.pane, false) }
         Label { text: win.st.undoAskText; width: win.dialogW(420); wrapMode: Text.WordWrap }
+    }
+
+    // A phone the desktop's own phone folder holds: ejected there only with a
+    // yes (PaneState.deviceAskSerial; src/bridge.cpp ask_for_devices()).
+    readonly property int deviceAskTick: win.st.deviceAskSerial
+    onDeviceAskTickChanged: { if win.st.deviceAskSerial > 0 { deviceAsk.open() } }
+    Dialog {
+        id: deviceAsk
+        modal: true
+        title: dTr("Take %1 for Filo?").arg(win.st.deviceAskName)
+        acceptText: dTr("&Eject there")
+        rejectText: dTr("Leave it")
+        onAccepted: { Fx.deviceAnswer(win.pane, true) }
+        onRejected: { Fx.deviceAnswer(win.pane, false) }
+        Label { text: win.st.deviceAskText; width: win.dialogW(460); wrapMode: Text.WordWrap }
     }
 
     Dialog {

@@ -100,6 +100,8 @@ const size_t kRootLen    = 1;      // "/"
 //   unit_at      the unit at s[i], i moved past it: for ordering alone (a
 //                letter past U+FFFF is one unit there, its first half's).
 //   map_units    every letter of `s` put through a table.
+//   text_of_units  `count` units as they lie in a device's or a file's bytes
+//                (low byte first), as a name here.
 #ifdef _WIN32
 using Unit            = wchar_t;
 const bool kNamesFold = true;
@@ -115,6 +117,12 @@ inline void map_units(PathStr& s, const Unit* table)
 {
     for (Char& c : s)
         c = table[(uint16_t)c];
+}
+inline PathStr text_of_units(const uint8_t* bytes, size_t count)
+{
+    PathStr s(count, L'\0');
+    memcpy(&s[0], bytes, count * 2);
+    return s;
 }
 #else
 using Unit            = char16_t;
@@ -147,6 +155,7 @@ inline Unit unit_at(const Char* s, int n, int& i)
     return unit_past_ascii(s, n, i);
 }
 void map_units(PathStr& s, const Unit* table);
+PathStr text_of_units(const uint8_t* bytes, size_t count);
 #endif
 
 namespace os {
@@ -237,6 +246,7 @@ struct Caps
     bool trash           = false;   // deleted items kept to be put back
     bool trashPerVolume  = false;   // ...each volume keeping its own
     bool devices         = false;   // phones and cameras (MTP)
+    bool devicesTaken    = false;   // ...and one Filo has opened is no other program's meanwhile (a USB interface has one claim)
     bool taskbarPerWindow = false;  // a job's progress on each window's own button
     bool caseSensitive   = false;   // names differing only by case are different items (the usual volume's rule)
     bool textRender      = false;   // a choice of who draws the letters (DirectWrite, ClearType, GDI)
@@ -268,6 +278,7 @@ struct Words
     const char* kept     = "";   // the About page: where Filo's files are when they are not beside the program
     const char* upElse   = "";   // "{up else}": where Up from a root goes without the Overview ("" where there is nowhere)
     const char* binNames = "";   // what a command also offered inside the bin is given there (the commands editor's switch)
+    const char* devicesTaken = ""; // "{devices taken}": what the Devices section's hint adds where Filo has a device to itself ("" elsewhere)
 };
 const Words& words();
 
@@ -317,6 +328,7 @@ inline std::string worded(const char* text)
                   { "{bar}", w.bar },
                   { "{bar hint}", w.barHint },
                   { "{up else}", w.upElse },
+                  { "{devices taken}", w.devicesTaken },
                   { "{fonts}", fonts().names },
                   { "{font other}", fonts().other } };
     std::string out;

@@ -458,6 +458,12 @@ void unrecorded(const std::unordered_map<PathStr, PathStr>& known, const std::fu
 
 // ---- src/posix/bin_posix.h ------------------------------------------------------------
 
+bool none_for(const PathStr& dir)
+{
+    PathStr trash;
+    return !dir.empty() && dir[0] == '/' && trash_for(dir, trash) == ENOTSUP;
+}
+
 int put(const PathStr& path, PathStr& entry, const std::function<int(const PathStr&, const PathStr&)>& mover)
 {
     PathStr clean = path;

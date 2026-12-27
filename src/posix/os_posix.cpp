@@ -122,8 +122,10 @@ PathStr error_text(uint32_t code)
 const Caps& caps()
 {
     static const Caps c = [] {
-        Caps w;   // (what later stages bring is switched on by them: trash, devices)
+        Caps w;
         w.permissions   = true;
+        w.devices        = true;   // src/posix/mtp_usb.cpp over src/linux/usb_linux.cpp
+        w.devicesTaken   = true;
         w.trash          = true;   // src/posix/bin_posix.h
         w.trashPerVolume = true;
         w.openWith       = true;   // src/linux/apps_linux.cpp
@@ -154,6 +156,9 @@ const Words& words()
                      ".AppImage file, for one -- makes a portable copy.";
         t.upElse   = "";   // (nowhere: "/" has nothing above it)
         t.binNames = "gets the files where the Trash keeps them";
+        t.devicesTaken = " While Filo has a device no other program does. One the desktop's own phone folder holds (GNOME's "
+                         "mounts every phone as it is plugged in) is ejected there only after you say yes, and a device another "
+                         "program keeps is shown with who holds it. Off: Filo leaves phones and cameras to the desktop.";
         return t;
     }();
     return w;
@@ -1766,6 +1771,27 @@ void map_units(PathStr& s, const Unit* table)
             put_point(out, table[cp]);
     }
     s.swap(out);
+}
+
+// (A phone's names: src/mtp.cpp. Half a pair by itself is U+FFFD.)
+PathStr text_of_units(const uint8_t* bytes, size_t count)
+{
+    PathStr out;
+    out.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t cp = (uint32_t)bytes[i * 2] | ((uint32_t)bytes[i * 2 + 1] << 8);
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < count) {
+            const uint32_t low = (uint32_t)bytes[i * 2 + 2] | ((uint32_t)bytes[i * 2 + 3] << 8);
+            if (low >= 0xDC00 && low <= 0xDFFF) {
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                ++i;
+            }
+        }
+        if (cp >= 0xD800 && cp <= 0xDFFF)
+            cp = 0xFFFD;
+        put_point(out, cp);
+    }
+    return out;
 }
 
 // The two tables: no system call answers either question here, so they are

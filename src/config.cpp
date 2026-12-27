@@ -150,7 +150,7 @@ const Def kDefs[] = {
     { "tree.pinned", "Tree", "Pinned section", "Desktop, Documents, Downloads and the other pinned folders.", Bool, 1, 0, 0, "" },
     { "tree.thisPC", "Tree", "{computer} section", "The {drives}, each opening to its folders.", Bool, 1, 0, 0, "" },
     { "tree.overview", "Tree", "{computer} {drive} tiles", "A \"{computer}\" row first in the {computer} section: every {drive} and how full it is, as tiles in the file list. Up from a {drive} goes there{up else}. Also a choice of Start folder.", Bool, 1, 0, 0, "" },
-    { "tree.devices", "Tree", "Devices section", "Phones, tablets, cameras and players connected by USB, each opening to its storages and folders. Filo speaks to them itself (MTP): listings, copies and thumbnails do not wait for each other, and any copy can be stopped.", Bool, 1, 0, 0, "" },
+    { "tree.devices", "Tree", "Devices section", "Phones, tablets, cameras and players connected by USB, each opening to its storages and folders. Filo speaks to them itself (MTP): listings, copies and thumbnails do not wait for each other, and any copy can be stopped.{devices taken}", Bool, 1, 0, 0, "" },
     { "tree.recent", "Tree", "Recent section", "The folders gone to last, newest first. The palette (Ctrl+P) finds them too.", Bool, 1, 0, 0, "" },
     { "tree.recentCount", "Tree", "Recent folders shown", "How many the Recent section lists.", Int, 10, 1, 50, "", "tree.recent" },
     { "tree.places", "Tree", "Places section", "This PC (with phones and other devices), the network and the Recycle Bin.", Bool, 1, 0, 0, "" },

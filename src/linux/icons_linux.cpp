@@ -20,6 +20,7 @@
 #include "src/shellfolder.h"
 #include "src/linux/mime_linux.h"
 #include "src/linux/thumbs_linux.h"
+#include "src/posix/devthumb_posix.h"
 
 #include "dil/runtime/dil.h"
 
@@ -604,6 +605,26 @@ void names_of_item(const std::string& path, std::vector<std::string>& out, std::
         out.push_back("user-trash");
         return;
     }
+    // A device, one of its storages, or a folder on one (Pinned, Recent).
+    if (mtp::is_mtp(path)) {
+        mtp::Where  w;
+        mtp::Device d;
+        mtp::split(path, w);
+        if (!w.parts.empty()) {
+            names_of_folder(out);
+            return;
+        }
+        const bool known = mtp::device(w.device, d);
+        if (known && w.storage && d.storages.size() > 1)
+            out.push_back("media-flash");   // one storage of several: a card
+        else if (known && d.kind == mtp::Kind::Camera)
+            out.push_back("camera-photo");
+        else if (known && d.kind == mtp::Kind::Player)
+            out.push_back("multimedia-player");
+        out.push_back("phone");
+        out.push_back("drive-removable-media");
+        return;
+    }
     struct stat st;
     if (::stat(path.c_str(), &st) != 0)
         st.st_mode = 0;
@@ -679,9 +700,17 @@ bool provide(const char* id, int want_w, int want_h, std::vector<uint8_t>& rgba,
             key.erase(stamp);
         if (want <= 0)
             want = 96;
-        if (key[0] == 'h' && thumbs::get(key.substr(1), want, rgba, width, height))
+        // A phone's or camera's item: the picture the device keeps of it,
+        // else its kind's icon (it is no file the desktop could picture).
+        const bool device = mtp::is_mtp(key.substr(1));
+        if (device && key[0] == 'h' && devthumb::pixels(key.substr(1), rgba, width, height))
             return true;
-        key[0] = 'i';
+        if (!device && key[0] == 'h' && thumbs::get(key.substr(1), want, rgba, width, height))
+            return true;
+        if (device)
+            key = devthumb::kind_key(key.substr(1));
+        else
+            key[0] = 'i';
     }
     if (want <= 0)
         want = 16;

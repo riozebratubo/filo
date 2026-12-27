@@ -116,8 +116,7 @@ struct In
         const uint8_t chars = u8();   // with the terminating zero
         if (!chars || !has((size_t)chars * 2))
             return fx::PathStr();
-        fx::PathStr s((size_t)chars, FX_T('\0'));
-        memcpy(&s[0], p + at, (size_t)chars * 2);
+        fx::PathStr s = fx::text_of_units(p + at, (size_t)chars);
         at += (size_t)chars * 2;
         while (!s.empty() && s.back() == 0)
             s.pop_back();
@@ -194,12 +193,14 @@ struct Out
         }
         // At most 254 (MTP's 255 with the zero). Names reach here checked
         // (valid_name: 250); a longer text is cut, never inside a pair.
-        size_t n = std::min<size_t>(s.size(), 254);
-        if (n < s.size() && n > 0 && s[n - 1] >= 0xD800 && s[n - 1] <= 0xDBFF)
+        // (The device's text is UTF-16: the name read in those units.)
+        const fx::Units u(s.data(), (int)s.size());
+        size_t n = std::min<size_t>((size_t)u.n, 254);
+        if (n < (size_t)u.n && n > 0 && u.p[n - 1] >= 0xD800 && u.p[n - 1] <= 0xDBFF)
             --n;
         u8((uint8_t)(n + 1));
         for (size_t i = 0; i < n; ++i)
-            u16((uint16_t)s[i]);
+            u16((uint16_t)u.p[i]);
         u16(0);
     }
 };
@@ -1710,7 +1711,8 @@ bool open_device(Dev& d, bool& not_ours)
         d.info.partial_read  = d.raw && (d.ops.count(OpGetPartial64) || d.ops.count(OpGetPartialObject));
         d.info.partial_write = d.raw && d.ops.count(OpSendPartial) && d.ops.count(OpBeginEdit) && d.ops.count(OpEndEdit);
         if (!d.raw)
-            d.info.note = FX_T("Filo cannot speak to this device");
+            d.info.note = facts.note.empty() ? fx::PathStr(FX_T("Filo cannot speak to this device")) : facts.note;
+        d.info.asks = !d.raw && facts.askable;
     }
     return true;
 }
@@ -3161,6 +3163,19 @@ bool device(const fx::PathStr& key, Device& out)
             return true;
         }
     return false;
+}
+
+void take(const fx::PathStr& key)
+{
+    fx::PathStr id;
+    {
+        std::lock_guard<std::mutex> g(g_lock);
+        for (auto& d : g_devs)
+            if (!d->gone && d->info.key == key && d->info.asks)
+                id = d->pnp;
+    }
+    if (!id.empty())
+        sys::let_take(id);
 }
 
 bool present(const fx::PathStr& key)

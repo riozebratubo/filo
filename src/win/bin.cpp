@@ -208,6 +208,8 @@ bool is_top(const std::wstring& path)
     return same(path, shellfolder::kRecycleBin);
 }
 
+bool none_for(const std::wstring&) { return false; }
+
 std::wstring entry_of(const std::wstring& path)
 {
     // X:\$RECYCLE.BIN\<sid>\$Rxxx\more: the entry is the part after the sid.

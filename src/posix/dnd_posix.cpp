@@ -7,6 +7,7 @@
 #include "src/dnd.h"
 
 #include "src/bridge.h"
+#include "src/mtp.h"
 
 #include "dil/runtime/dil.h"
 
@@ -17,10 +18,10 @@ namespace dnd {
 
 namespace {
 
-std::string uri_of(const PathStr& path)
+std::string uri_of(const PathStr& path, const char* scheme = "file://")
 {
     static const char hex[] = "0123456789ABCDEF";
-    std::string       out   = "file://";
+    std::string       out   = scheme;
     for (unsigned char c : path) {
         if (c == '/' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
             c == '.' || c == '~')
@@ -40,6 +41,25 @@ void install() {}
 
 bool start_drag(const std::vector<PathStr>& paths, const PathStr&, size_t* missing, bool)
 {
+    // A phone's or camera's items are no files to hand another program: the
+    // drag carries addresses only Filo reads (a window of Filo's takes the
+    // rows it kept: bridge::drop_here), and the names as text.
+    if (!paths.empty() && mtp::is_mtp(paths[0])) {
+        if (missing)
+            *missing = 0;
+        const dil::DragOutHost host = dil::drag_out_host();
+        if (!host)
+            return false;
+        dil::DragOut out;
+        std::string  names;
+        for (const PathStr& p : paths) {
+            out.urls.push_back(uri_of(p, "filo-device:"));
+            names += (names.empty() ? "" : "\n") + mtp::leaf(p);
+        }
+        out.data.push_back({ "text/plain", names });
+        out.ended = [](bool) {};
+        return host(out);
+    }
     size_t gone = 0;
     for (const PathStr& p : paths) {
         struct stat st;

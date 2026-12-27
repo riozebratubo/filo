@@ -12,6 +12,7 @@
 #include "src/bridge_os.h"
 
 #include "src/mac/mac.h"
+#include "src/devclip.h"
 #include "src/ops.h"
 #include "src/posix/bin_posix.h"
 #include "src/posix/drive_posix.h"
@@ -644,6 +645,8 @@ bool clip_get(std::vector<PathStr>& paths, bool& cut)
 
 bool clip_has_files()
 {
+    if (devclip::on_clipboard())   // (a phone's items: Filo's own)
+        return true;
     @autoreleasepool {
         return [NSPasteboard.generalPasteboard canReadObjectForClasses:@[ NSURL.class ]
                                                                options:@{ NSPasteboardURLReadingFileURLsOnlyKey : @YES }];

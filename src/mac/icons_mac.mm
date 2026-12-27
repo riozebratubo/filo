@@ -9,6 +9,7 @@
 #include "src/icons.h"
 
 #include "src/mac/mac.h"
+#include "src/posix/devthumb_posix.h"
 
 #include "dil/runtime/dil.h"
 
@@ -226,9 +227,17 @@ bool provide(const char* id, int want_w, int want_h, std::vector<uint8_t>& rgba,
                 key.erase(stamp);
             if (want <= 0)
                 want = 96;
-            if (key[0] == 'h' && thumb_pixels(key.substr(1), want, rgba, width, height))
+            // A phone's or camera's item: the picture the device keeps of
+            // it, else its kind's icon (it is no file Quick Look could read).
+            const bool device = fx::mtp::is_mtp(key.substr(1));
+            if (device && key[0] == 'h' && fx::devthumb::pixels(key.substr(1), rgba, width, height))
                 return true;
-            key[0] = 'i';
+            if (!device && key[0] == 'h' && thumb_pixels(key.substr(1), want, rgba, width, height))
+                return true;
+            if (device)
+                key = fx::devthumb::kind_key(key.substr(1));
+            else
+                key[0] = 'i';
         }
         if (want <= 0)
             want = 16;
@@ -242,6 +251,9 @@ bool provide(const char* id, int want_w, int want_h, std::vector<uint8_t>& rgba,
             NSString* ext  = key.size() > 2 ? [NSString stringWithUTF8String:key.c_str() + 2] : nil;
             UTType*   type = ext.length ? [UTType typeWithFilenameExtension:ext] : nil;
             icon           = [ws iconForContentType:type ? type : UTTypeData];
+        } else if (fx::mtp::is_mtp(key.substr(1))) {
+            // A device, a storage or a folder on one (Pinned, Recent): a folder's.
+            icon = [ws iconForContentType:UTTypeFolder];
         } else {
             NSString* path = [NSString stringWithUTF8String:key.c_str() + 1];
             icon           = path ? [ws iconForFile:path] : nil;

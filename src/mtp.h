@@ -89,6 +89,9 @@ struct Device
     fx::PathStr          note;
     std::vector<Storage> storages;
     bool                 partial_read = false, partial_write = false;   // what it can do in chunks
+    // Another program holds it (`note` says who) and can be asked to let go:
+    // take() does. Only where a device is one program's at a time (not Windows).
+    bool                 asks = false;
 };
 
 // Starts finding devices (and again whenever rescan() says so). `changed` is
@@ -117,6 +120,10 @@ std::vector<Device> devices();
 bool                device(const fx::PathStr& key, Device& out);
 // Whether the device is connected at all (still opening counts).
 bool                present(const fx::PathStr& key);
+// A device that `asks`: the program holding it is asked to let go (the
+// desktop's phone folder is ejected), and the device opened. The caller has
+// the user's yes.
+void                take(const fx::PathStr& key);
 // The device a path is on, and the storage (0 for the device itself).
 bool                device_of(const fx::PathStr& path, Device& out);
 

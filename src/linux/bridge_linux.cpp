@@ -12,6 +12,7 @@
 
 #include "src/posix/bin_posix.h"
 #include "src/linux/mime_linux.h"
+#include "src/devclip.h"
 #include "src/jobs.h"
 #include "src/ops.h"
 #include "src/props.h"
@@ -841,7 +842,7 @@ bool clip_has_files()
     if (!d)
         return false;
     const std::vector<std::string> types = d->clipboard_types();
-    return has(types, kUris) || has(types, kGnome);
+    return has(types, kUris) || has(types, kGnome) || devclip::on_clipboard();   // (a phone's items: Filo's own)
 }
 
 // (Nothing takes a clipboard away here: an empty text is put in the files' place.)

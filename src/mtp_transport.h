@@ -3,7 +3,9 @@
 // which devices are there, one of them opened, an MTP operation sent to it --
 // with data coming or going -- and its events. One implementation per system:
 // src/win/mtp_wpd.cpp speaks through Windows Portable Devices (the stock
-// driver's MTP extension commands), the code the engine had, moved.
+// driver's MTP extension commands), the code the engine had, moved;
+// src/posix/mtp_usb.cpp speaks MTP over the USB cable itself, where the
+// system has no driver for it (Linux, macOS).
 //
 // A device is spoken to from one thread only, the engine's thread for it
 // (thread_begin() first on it, thread_end() last); the list of devices is
@@ -86,6 +88,12 @@ struct Facts
 {
     PathStr serial, friendly, manufacturer, model;
     Kind    kind = Kind::Other;
+    // Why it cannot be spoken to though it is there (another program holds
+    // it): shown with the device, which then answers no operation. "" as a rule.
+    PathStr note;
+    // ...and what holds it can be asked to let go: let_take() does, once the
+    // user has said yes (src/mtp.h take()).
+    bool    askable = false;
 };
 // Opens device `id` and says what it is. nullptr: it could not be opened, or
 // (`not_ours`) it speaks neither MTP nor PTP. `gone` is the engine's word that
@@ -93,6 +101,9 @@ struct Facts
 Link* open(const PathStr& id, const std::atomic<bool>* gone, Facts& facts, bool& not_ours);
 // Its events no longer told, the device closed, `link` nullptr after.
 void  close(Link*& link);
+// Device `id`, shown as held and askable: what holds it is asked to let go,
+// and the device is opened again. (Nothing where no device is ever held.)
+void  let_take(const PathStr& id);
 
 // The device's events: something of it added, removed or changed -- `id` the
 // item as the system names it ("o<hex handle>" an object, "s<hex>" a storage),

@@ -131,6 +131,10 @@ void open_held(int pane);
 // answer (journal::undo_answer).
 void ask_undo(int pane, const std::string& what, int count);
 void undo_answer(int pane, bool yes);
+// A device another program holds and can be asked for (mtp::Device::asks):
+// the window in front asks once a device (PaneState.deviceAskSerial), and
+// this is its answer -- yes: mtp::take().
+void device_answer(int pane, bool yes);
 
 // What is typed to find: the list shows the entries that match (see show()).
 void set_filter(int pane, const std::string& text);
@@ -218,6 +222,10 @@ void pick_block(int pane, int line0, int line1, int col0, int col1, int cols);
 // The delete question: what it is asked about is kept (the rows' paths), and
 // that is what an answer deletes -- not whatever is selected by then.
 void hold_remove(int pane, const std::vector<int>& rows);
+// Whether a delete in the pane's folder (in `path`'s own folder) can only be
+// for good: its volume has no bin (src/bin.h none_for). Asked first, then.
+bool no_bin(int pane);
+bool no_bin_at(const std::string& path);
 void remove_held(int pane, bool permanent);
 // Whether `path` was cut to the clipboard by Filo and is still there (drawn dimmed).
 bool is_cut(const fx::PathStr& path);

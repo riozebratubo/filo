@@ -1,11 +1,9 @@
-// What Linux and macOS do not have, or do not have yet: the modules Windows
-// keeps behind src/devclip.h, src/shellmenu.h,
-// src/shellfolder.h and src/mtp_transport.h. Each answers "nothing" or "not here", and os::caps() keeps
-// what would ask it off the screen. One that a later stage brings moves to a
-// file of its own then.
+// What Linux and macOS do not have: the modules Windows keeps behind
+// src/shellmenu.h and src/shellfolder.h. Each answers "nothing" or "not here",
+// and os::caps() keeps what would ask it off the screen. (Phones and cameras
+// were here until src/posix/mtp_usb.cpp; their clipboard is
+// src/posix/devclip_posix.cpp.)
 #include "src/bin.h"
-#include "src/devclip.h"
-#include "src/mtp_transport.h"
 #include "src/places.h"
 #include "src/shellfolder.h"
 #include "src/shellmenu.h"
@@ -18,20 +16,6 @@
 #include <unistd.h>
 
 namespace fx {
-
-// ---- a device's files on the clipboard (with devices) -----------------------------
-
-namespace devclip {
-
-bool    to_clipboard(const std::vector<PathStr>&, bool) { return false; }
-bool    from_clipboard(std::vector<PathStr>&, bool&) { return false; }
-bool    on_clipboard() { return false; }
-void    shutdown() {}
-void    set_renderer(Render) {}
-bool    copied_files(std::vector<PathStr>&) { return false; }
-PathStr clipboard_folder() { return PathStr(); }
-
-} // namespace devclip
 
 // ---- the system's own menu and Properties: Windows' -------------------------------
 
@@ -105,109 +89,5 @@ void    on_names(std::function<void()>) {}
 PathStr parent(const PathStr&) { return PathStr(); }
 
 } // namespace shellfolder
-
-// ---- phones and cameras (the stage that brings a USB transport) ---------------------
-
-namespace mtp {
-namespace sys {
-
-Hr      hr_of(uint32_t error) { return error == 0 ? kOk : (Hr)(0x80070000u | (error & 0xFFFFu)); }
-PathStr hr_text(Hr hr) { return os::error_text((uint32_t)hr & 0xFFFFu); }
-
-void thread_begin() {}
-void thread_end() {}
-bool list_devices(std::vector<PathStr>& ids)
-{
-    ids.clear();
-    return true;
-}
-
-Link* open(const PathStr&, const std::atomic<bool>*, Facts&, bool& not_ours)
-{
-    not_ours = false;
-    return nullptr;
-}
-
-void close(Link*& link) { link = nullptr; }
-void listen(Link*, std::function<void(Event, const PathStr&, const PathStr&)>) {}
-
-Resp cmd(Link*, uint16_t, const std::vector<uint32_t>&) { return Resp(); }
-
-Resp cmd_read(Link*, uint16_t, const std::vector<uint32_t>&, const std::function<bool(const uint8_t*, uint32_t)>&, uint32_t,
-              bool, uint64_t*)
-{
-    return Resp();
-}
-
-Resp cmd_write(Link*, uint16_t, const std::vector<uint32_t>&, uint64_t, const std::function<bool(uint8_t*, uint32_t)>&,
-               uint32_t)
-{
-    return Resp();
-}
-
-struct DiskFile::State
-{
-    os::File f;
-};
-
-bool DiskFile::create(const PathStr& path)
-{
-    close();
-    s_ = new State;
-    if (s_->f.open_write(path))
-        return true;
-    close();
-    return false;
-}
-
-void DiskFile::reserve(uint64_t) {}
-
-bool DiskFile::open(const PathStr& path)
-{
-    close();
-    s_ = new State;
-    if (s_->f.open_read(path))
-        return true;
-    close();
-    return false;
-}
-
-void DiskFile::info(uint64_t& size, int64_t& mtime) const
-{
-    os::Info i;
-    size  = 0;
-    mtime = 0;
-    if (s_ && s_->f.info(i)) {
-        size  = (uint64_t)i.size;
-        mtime = i.mtime;
-    }
-}
-
-bool DiskFile::write_at(uint64_t at, const uint8_t* p, uint32_t n)
-{
-    uint32_t put = 0;
-    return s_ && s_->f.write_at(at, p, n, put) && put == n;
-}
-
-bool DiskFile::read_at(uint64_t at, uint8_t* to, uint32_t n)
-{
-    uint32_t got = 0;
-    return s_ && s_->f.read_at(at, to, n, got) && got == n;
-}
-
-void DiskFile::set_mtime(int64_t ticks)
-{
-    if (s_)
-        s_->f.set_mtime(ticks);
-}
-
-void DiskFile::close()
-{
-    delete s_;
-    s_ = nullptr;
-}
-
-} // namespace sys
-} // namespace mtp
 
 } // namespace fx

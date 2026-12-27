@@ -97,6 +97,8 @@ else()
         src/posix/ops_posix.cpp
         src/posix/dnd_posix.cpp
         src/posix/drive_posix.cpp
+        src/posix/mtp_usb.cpp
+        src/posix/devclip_posix.cpp
     )
     if(APPLE)
         list(APPEND FILO_SOURCES
@@ -109,6 +111,7 @@ else()
             src/mac/keys_mac.cpp
             src/mac/icons_mac.mm
             src/mac/watch_mac.cpp
+            src/mac/usb_mac.cpp
         )
     else()
         list(APPEND FILO_SOURCES
@@ -120,6 +123,7 @@ else()
             src/linux/mime_linux.cpp
             src/linux/icons_linux.cpp
             src/linux/watch_linux.cpp
+            src/linux/usb_linux.cpp
         )
     endif()
     # The bars' and menus' pictures: Segoe Fluent Icons is Windows' own font.
@@ -157,7 +161,8 @@ target_compile_definitions(main PRIVATE MINIZ_NO_STDIO MINIZ_NO_ZLIB_COMPATIBLE_
 if(APPLE)
     # FSEvents (src/mac/watch_mac.cpp); the disks under the volumes
     # (src/mac/disks_mac.cpp); thumbnails as Quick Look makes them, and the
-    # kinds of files by their uniform types (src/mac/icons_mac.mm, apps_mac.mm).
+    # kinds of files by their uniform types (src/mac/icons_mac.mm, apps_mac.mm);
+    # a phone's USB interface (src/mac/usb_mac.cpp: IOKit).
     target_link_libraries(main PRIVATE
         "-framework CoreServices" "-framework DiskArbitration" "-framework IOKit"
         "-framework QuickLookThumbnailing" "-framework UniformTypeIdentifiers")

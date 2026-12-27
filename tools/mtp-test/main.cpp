@@ -18,6 +18,7 @@
 //   mkdir|P|name | mkfile|P|name | rename|P|name | remove|P
 //   upload|<local file>|P|name | download|P|<local file>
 //   copy|P|<folder P>|name | move|P|<folder P>|name | same|A|B
+//   upload-stop|<local file>|P|name|<bytes after which it is given up>
 // Other:
 //   wait|<ms>
 
@@ -310,6 +311,14 @@ void run(const std::vector<std::string>& a)
         const bool   ok = mtp::upload(widen(arg(1)), dev_path(arg(2)), widen(arg(3)), c, made, error);
         std::printf("  %s \"%s\" -> \"%s\", progress %llu\n", ok ? "ok" : "failed", narrow(error).c_str(),
                     made.empty() ? "" : shown(made).c_str(), (unsigned long long)g_progress);
+    } else if (verb == "upload-stop") {
+        // An upload given up once `arg 4` bytes have gone (tools/mtp-usb-test).
+        mtp::Control   c    = control();
+        const uint64_t stop = (uint64_t)std::atoll(arg(4).c_str());
+        c.keep_going        = [stop] { return g_progress < stop; };
+        const bool ok = mtp::upload(widen(arg(1)), dev_path(arg(2)), widen(arg(3)), c, made, error);
+        std::printf("  %s \"%s\", stopped %s\n", ok ? "ok" : "failed", narrow(error).c_str(),
+                    g_progress < stop ? "early" : "past the mark");
     } else if (verb == "download") {
         mtp::Control c = control();
         mtp::Info    i;
@@ -338,13 +347,26 @@ int main(int argc, char** argv)
     std::atomic<int> changes{ 0 }, folders{ 0 };
     mtp::start([&] { ++changes; }, [&](const PathStr&) { ++folders; });
     // Until a device is ready with a storage to show (a locked phone has none).
-    bool found = false;
+    bool    found = false, asked = false;
+    PathStr said;
     for (int i = 0; i < 300 && !found; ++i) {
-        for (const mtp::Device& d : mtp::devices())
+        for (const mtp::Device& d : mtp::devices()) {
             if (!found && d.ready && !d.storages.empty()) {
                 g_dev = d;
                 found = true;
             }
+            // (One held by a program that can be asked to let go: asked.)
+            if (!found && d.asks && !d.key.empty() && !asked) {
+                asked = true;
+                std::printf("waiting: it can be asked for\n");
+                mtp::take(d.key);
+            }
+            // (Why one shows nothing meanwhile: locked, held by another program.)
+            if (!found && !d.note.empty() && d.note != said) {
+                said = d.note;
+                std::printf("waiting: \"%s\"\n", narrow(said).c_str());
+            }
+        }
         if (!found)
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }

@@ -518,6 +518,9 @@ Link* open(const PathStr& id, const std::atomic<bool>* gone, Facts& facts, bool&
     return link;
 }
 
+// (The driver shares a device with every program: none is ever held.)
+void let_take(const PathStr&) {}
+
 void close(Link*& link)
 {
     if (!link)

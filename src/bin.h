@@ -26,6 +26,12 @@ bool in_bin(const fx::PathStr& path);
 // Whether `path` is the bin itself, the place its entries are listed in.
 bool is_top(const fx::PathStr& path);
 
+// Whether what is in folder `dir` has no bin to go to -- its volume has none,
+// and none can be made there (read-only, not the user's to write, a share):
+// a delete there is for good, and is asked first as one. Never on Windows,
+// where the shell says so itself.
+bool none_for(const fx::PathStr& dir);
+
 // For a path inside a deleted folder ("X:\$RECYCLE.BIN\<sid>\$Rxxx\sub\a.txt"):
 // the bin entry it belongs to ("X:\$RECYCLE.BIN\<sid>\$Rxxx"); "" for one
 // that is not inside one (or is the entry itself).

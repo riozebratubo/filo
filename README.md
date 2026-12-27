@@ -62,7 +62,7 @@ Linux and macOS: there is no release yet. [Build it](#building-filo): it is one 
 
 ### Stellar phones and cameras handling
 
-Windows' handling of phones (MTP) is slow, hangs, and can't really be cancelled. Filo talks to phones, tablets, cameras and players **itself** (on Windows only, for now):
+Windows' handling of phones (MTP) is slow, hangs, and can't really be cancelled. Filo talks to phones, tablets, cameras and players **itself** (on Linux and macOS too, where it is newly written and not yet tried on a real phone: see below):
 
 - A **Devices** section in the tree, and a tile for each storage.
 - Listings are cached and kept fresh by the device's own events. Thumbnails come from the device.
@@ -140,11 +140,12 @@ The same Filo, from the same code: the windows, the tree, type-to-filter and sea
 | Icons and thumbnails | the shell's | the icon theme, the desktop's thumbnail cache | the workspace's, Quick Look |
 | "Open with" | the shell's menu | Filo's own list, from the desktop's applications | Filo's own list, from Launch Services |
 | Tree's first section | This PC: the drives | Computer: Home, File System, the mounts | Locations: Home, Applications, iCloud Drive, the volumes |
+| Phones and cameras | through Windows' own driver, shared with Explorer | straight over USB: the phone is Filo's alone meanwhile (the desktop's phone folder is ejected for it, after asking) | straight over USB (macOS has no MTP of its own) |
 | Mouse wheel "follow the system" | the mouse settings' lines | KDE's lines; 3 elsewhere | the system's scrolling speed |
 
 Not there (yet, or by nature):
 
-- **Phones and cameras (MTP)** are Windows only for now.
+- **Phones and cameras on Linux and macOS** are written and run against a simulated phone only; no real one has been plugged in yet. There a phone's items are copied, cut, pasted and dragged between Filo's windows, not out to other programs, and a device another program holds is shown with who holds it. Filo asks before it ejects a phone from the desktop's own phone folder, and with the Devices section switched off it leaves phones to the desktop.
 - **The system's own context menu and Properties window**, This PC and Network as places, and the choice of Windows' copy engine and dialogs: those are the Windows shell's. Filo's own menu is the menu.
 - **On macOS:** applications and other bundles show as one item and open as one; the Trash lists what Filo put there (everything, once Filo has Full Disk Access); Finder tags, Finder extensions and Spotlight are not used.
 - **On Linux:** a volume where no trash can be made refuses Delete and says so (Shift+Delete deletes for good); hidden means a dot-name.

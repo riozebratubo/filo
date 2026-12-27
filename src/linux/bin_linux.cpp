@@ -366,6 +366,12 @@ void off_thread(std::function<bool()> work, std::function<void(bool)> done)
 
 // ---- src/posix/bin_posix.h ------------------------------------------------------------
 
+bool none_for(const PathStr& dir)
+{
+    PathStr trash, top;
+    return !dir.empty() && dir[0] == '/' && trash_for(dir, trash, top) == ENOTSUP;
+}
+
 int put(const PathStr& path, PathStr& entry, const std::function<int(const PathStr&, const PathStr&)>& mover)
 {
     PathStr clean = path;

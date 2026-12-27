@@ -53,6 +53,7 @@
 #include <condition_variable>
 #include <map>
 #include <mutex>
+#include <set>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -3579,8 +3580,47 @@ void device_rows_soon();
 
 // A device came, went, was unlocked (its storages came) or its free space
 // changed: the tiles, the trees, and the windows showing one follow.
+// A phone or camera another program holds, where that program can be asked
+// to let go (the desktop's own phone folder, ejected): asked of the user
+// first, once for each time the device is plugged in, in the window in front.
+// (Never on Windows: its driver shares a device.)
+std::set<fx::PathStr> g_device_asked;
+fx::PathStr           g_device_asking;   // the one the open question is about
+
+void ask_for_devices()
+{
+    const std::vector<mtp::Device> all = mtp::devices();
+    for (auto it = g_device_asked.begin(); it != g_device_asked.end();) {
+        bool there = false;
+        for (const mtp::Device& d : all)
+            there = there || d.key == *it;
+        it = there ? std::next(it) : g_device_asked.erase(it);
+    }
+    if (!g_device_asking.empty())
+        return;   // one question at a time: the next device at the answer
+    for (const mtp::Device& d : all) {
+        if (!d.asks || d.key.empty() || g_device_asked.count(d.key))
+            continue;
+        Pane* p = find(g_front);
+        if (!p || p->closed)
+            for (auto& it : g_panes)
+                if (!it.second->closed)
+                    p = it.second.get();
+        if (!p || p->closed)
+            return;   // no window to ask in: at the next change
+        g_device_asked.insert(d.key);
+        g_device_asking      = d.key;
+        p->st.deviceAskName  = narrow(d.name);
+        p->st.deviceAskText  = narrow(d.note) + ".\n\nFilo can eject it there and use it itself. While Filo has it, no other "
+                               "program does; plugged in again, it is the desktop's again.";
+        ++p->st.deviceAskSerial;
+        return;
+    }
+}
+
 void devices_changed()
 {
+    ask_for_devices();
     // A storage's size walk on a device that went: stopped.
     for (auto& it : g_storage_walks) {
         mtp::Where w;
@@ -6154,10 +6194,26 @@ void push_settings()
     g_date_format = cfg::i("list.dateFormat");
 }
 
+// The phone and camera engine started. Where a device Filo opens is taken
+// from every other program (os::caps().devicesTaken), not with the Devices
+// section switched off: the desktop then keeps its phones. (Switched off
+// while Filo runs, the devices it has stay its own until it ends.)
+void look_for_devices()
+{
+    static bool begun = false;
+    if (begun || (os::caps().devicesTaken && !cfg::b("tree.devices")))
+        return;
+    begun = true;
+    mtp::start([] { dil::post([] { devices_changed(); }); },
+               [](const fx::PathStr& folder) { dil::post([folder] { device_folder_changed(folder); }); });
+}
+
 void settings_changed(const std::string& key)
 {
     push_settings();
     const bool all = key.empty();
+    if (all || key == "tree.devices")
+        look_for_devices();
     // The saved sessions' times, as the dates are written now.
     if (all || key == "list.dateFormat" || key.compare(0, 9, "sessions.") == 0)
         sessions::retext();
@@ -6729,8 +6785,7 @@ bool start()
                          });
                      });
     // Filo's own MTP engine: the devices it finds, and what changes on them.
-    mtp::start([] { dil::post([] { devices_changed(); }); },
-               [](const fx::PathStr& folder) { dil::post([folder] { device_folder_changed(folder); }); });
+    look_for_devices();
     // A phone's items on the clipboard, pasted by another program: copied
     // first into a folder of their own under the temp folder (a job: the
     // progress window, cancel), then handed over as ordinary files. Runs on
@@ -9170,6 +9225,18 @@ std::function<void(bool)> purged(int pane)
     };
 }
 
+bool no_bin(int pane)
+{
+    Pane* p = find(pane);
+    return p && os::caps().trash && !shellfolder::is_shell(p->path) && bin::none_for(p->path);
+}
+
+bool no_bin_at(const std::string& path)
+{
+    const fx::PathStr w = widen(path);
+    return os::caps().trash && !shellfolder::is_shell(w) && bin::none_for(parent_of(w));
+}
+
 void remove_held(int pane, bool permanent)
 {
     Pane* p = find(pane);
@@ -10664,6 +10731,15 @@ void ask_undo(int pane, const std::string& what, int count)
 }
 
 void undo_answer(int pane, bool yes) { journal::undo_answer(pane, yes); }
+
+void device_answer(int, bool yes)
+{
+    const fx::PathStr key = g_device_asking;
+    g_device_asking.clear();
+    if (yes && !key.empty())
+        mtp::take(key);
+    ask_for_devices();
+}
 
 void undo(int pane)
 {

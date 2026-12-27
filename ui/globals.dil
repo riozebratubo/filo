@@ -155,6 +155,12 @@ struct PaneState
     // window asks (moved each time); Fx.undoAnswer says yes or no.
     undoAskSerial: int
     undoAskText: string
+    // A phone or camera another program holds, which can be asked to let go
+    // (only where a device is one program's at a time): the window asks
+    // (moved each time); Fx.deviceAnswer says yes or no.
+    deviceAskSerial: int
+    deviceAskName: string
+    deviceAskText: string
 }
 
 // One file operation, as the progress window shows it (src/jobs.h).
@@ -932,6 +938,9 @@ global Fx
     function pickBlock(pane: int, line0: int, line1: int, col0: int, col1: int, cols: int) native { fx::bridge::pick_block(pane, line0, line1, col0, col1, cols); }
     // The delete question: what it is asked about is kept, and that is what an answer deletes.
     function holdRemove(pane: int, rows: list<int>) native { fx::bridge::hold_remove(pane, rows); }
+    // A delete there can only be for good: the volume has no bin.
+    function noBin(pane: int) -> bool native { return fx::bridge::no_bin(pane); }
+    function noBinAt(path: string) -> bool native { return fx::bridge::no_bin_at(path); }
     function removeHeld(pane: int, permanent: bool) native { fx::bridge::remove_held(pane, permanent); }
     // The selection's size of the folder's total; the other arguments only say when to read it again.
     function selectionSize(pane: int, tick: int, count: int, cursor: int, total: string) -> string reads() native {
@@ -1066,4 +1075,5 @@ global Fx
     function activateRows(pane: int, row: int, rows: list<int>) native { fx::bridge::activate_rows(pane, row, rows); }
     function openHeld(pane: int) native { fx::bridge::open_held(pane); }
     function undoAnswer(pane: int, yes: bool) native { fx::bridge::undo_answer(pane, yes); }
+    function deviceAnswer(pane: int, yes: bool) native { fx::bridge::device_answer(pane, yes); }
 }
