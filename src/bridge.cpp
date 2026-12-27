@@ -6716,12 +6716,12 @@ const ui::FileRow& RowModel::row(int i) const
     else if (pane->order[(size_t)i] < l.paths.size())
         r.icon = icons::for_item(l.paths[pane->order[(size_t)i]]);
     else if (!dir && g_own_icons && e.ext < e.len && icons::own_icon(l.name(e) + e.ext, e.len - e.ext))
-        r.icon = icons::for_item(entry_path(*pane, l, pane->order[(size_t)i]));
+        r.icon = icons::for_item(entry_path(*pane, l, pane->order[(size_t)i]), (uint64_t)e.mtime);
     // A folder with its own look (a desktop.ini: Downloads, Music, a folder
     // given an icon) is read-only or system -- what Windows marks them with.
     // Only those are asked of one by one; every other folder is the one picture.
     else if (dir && g_own_icons && icons::own_folder_icon(e.attrs))
-        r.icon = icons::for_item(entry_path(*pane, l, pane->order[(size_t)i]));
+        r.icon = icons::for_item(entry_path(*pane, l, pane->order[(size_t)i]), (uint64_t)e.mtime);
     else
         r.icon = icons::for_type(l.name(e) + e.ext, e.len - e.ext, dir);
     // Dimmed: hidden or system -- or cut, waiting to be pasted.

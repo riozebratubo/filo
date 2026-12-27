@@ -20,7 +20,9 @@ void start();
 std::string for_type(const fx::Char* ext, int len, bool folder);
 
 // ...and for one item, by its path (a file's, or a shell item's parsing name).
-std::string for_item(const fx::PathStr& path);
+// `stamp`: the item's date, where the caller has it. On macOS an item with another date is
+// another picture, so an application replaced at its path shows its new icon; elsewhere unused.
+std::string for_item(const fx::PathStr& path, uint64_t stamp = 0);
 
 // The picture for the Icons view: the item's thumbnail as Windows makes it (a
 // picture, a video frame, a document's first page), or with `thumbnail` false,

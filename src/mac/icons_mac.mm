@@ -218,13 +218,15 @@ bool provide(const char* id, int want_w, int want_h, std::vector<uint8_t>& rgba,
     }
     int want = want_w > want_h ? want_w : want_h;
     @autoreleasepool {
-        // The Icons view's picture: the item's thumbnail, or its icon at that
-        // size (after a unit separator, what the file was when its row was
-        // made: not its path).
-        if (key[0] == 'h' || key[0] == 'H') {
-            const size_t stamp = key.find('\x1f');
+        // After a unit separator, what the item was when its row was made: not
+        // its path. (The last one: a name may hold that character too.)
+        if (key[0] == 'h' || key[0] == 'H' || key[0] == 'i') {
+            const size_t stamp = key.rfind('\x1f');
             if (stamp != std::string::npos)
                 key.erase(stamp);
+        }
+        // The Icons view's picture: the item's thumbnail, or its icon at that size.
+        if (key[0] == 'h' || key[0] == 'H') {
             if (want <= 0)
                 want = 96;
             // A phone's or camera's item: the picture the device keeps of
@@ -271,7 +273,10 @@ std::string for_type(const Char* ext, int len, bool folder)
     return source_of(folder ? std::string("t/") : "t" + lower(ext, len));
 }
 
-std::string for_item(const PathStr& path) { return source_of("i" + path); }
+std::string for_item(const PathStr& path, uint64_t stamp)
+{
+    return source_of("i" + path + '\x1f' + std::to_string(stamp));
+}
 
 std::string for_thumb(const PathStr& path, bool thumbnail, uint64_t stamp)
 {

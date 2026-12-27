@@ -2102,6 +2102,7 @@ BrowserWindow : Window {
             leftPadding: 6
             rightPadding: 6
             topPadding: 5
+            bottomPadding: 5
             spacing: 2
 
             IconButton {
@@ -4845,7 +4846,7 @@ BrowserWindow : Window {
         x: barEdit.ghostX
         y: 5
         width: barEdit.heldW
-        height: win.barH - 5
+        height: win.barH - 10
         radius: 4
         color: Theme.base
         border.width: 1
@@ -4887,7 +4888,7 @@ BrowserWindow : Window {
         visible: win.searching && !win.editingBar
         x: Cfg.searchOnTop ? topSlot.x : statusSlot.x
         // On top: centred on the path's box (the bar grows with the text: win.barH).
-        y: Cfg.searchOnTop ? Math.floor(win.barH / 2 + 2 - searchBar.height / 2) : statusRow.y + 2
+        y: Cfg.searchOnTop ? Math.floor((win.barH - searchBar.height) / 2) : statusRow.y + 2
         height: win.textSize + 7
         spacing: 6
 

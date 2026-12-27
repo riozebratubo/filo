@@ -756,7 +756,7 @@ std::string for_type(const Char* ext, int len, bool folder)
     return source_of(folder ? std::string("t/") : "t" + lower(ext, len));
 }
 
-std::string for_item(const PathStr& path)
+std::string for_item(const PathStr& path, uint64_t)
 {
     if (!usable())
         return std::string();

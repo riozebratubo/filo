@@ -532,7 +532,7 @@ std::string for_type(const wchar_t* ext, int len, bool folder)
 }
 
 // (Overview, Filo's own place, has This PC's picture.)
-std::string for_item(const std::wstring& path)
+std::string for_item(const std::wstring& path, uint64_t)
 {
     // A device or one of its storages: the shell's stock picture of its kind
     // (a device with one storage is the device). A folder on it: a folder's.
