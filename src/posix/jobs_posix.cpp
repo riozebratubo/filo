@@ -9,6 +9,7 @@
 #include "src/jobs_impl.h"
 
 #include "src/posix/ask_posix.h"
+#include "src/posix/bin_posix.h"
 #include "src/posix/fileops_posix.h"
 #include "src/posix/os_posix.h"
 
@@ -250,19 +251,17 @@ PathStr error_text(long hr)
 
 bool perform(Job& j, Kind kind, const std::vector<Leaf>& leaves, uint32_t flags, std::vector<journal::Pair>& pairs)
 {
-    if (kind == Kind::Recycle || kind == Kind::Restore) {
-        j.error = "The trash is not in this build for Linux yet: nothing was changed";
-        return false;
-    }
-    if (kind != Kind::Copy && kind != Kind::Move && kind != Kind::Delete) {
+    if (kind != Kind::Recycle && kind != Kind::Restore && kind != Kind::Copy && kind != Kind::Move && kind != Kind::Delete) {
         j.error = "This cannot be done on this system";
         return false;
     }
     hold_folders(j);
     pask::Doer&  doer    = doer_of(j);
     const size_t skipped = doer.skipped();
-    Run          run{ j, kind, flags, doer };
+    // (Out of the trash is a move: on its own volume a rename.)
+    Run          run{ j, kind == Kind::Restore ? Kind::Move : kind, flags, doer };
     size_t       todo = 0, done = 0, missing = 0;
+    bool         no_trash = false;
     for (const Leaf& l : leaves)
         todo += l.skip ? 0 : 1;
     j.work_total = todo;
@@ -273,14 +272,45 @@ bool perform(Job& j, Kind kind, const std::vector<Leaf>& leaves, uint32_t flags,
         if (!run.go())
             break;
         struct stat st;
-        if (!lstat_of(l.src, st) && errno == ENOENT) {
+        // A restore's item is where the trash keeps it (the journal's `pidl`:
+        // here the entry's path); it goes back to dest_dir / name.
+        const PathStr src = kind == Kind::Restore ? PathStr(l.pidl.begin(), l.pidl.end()) : l.src;
+        if (!lstat_of(src, st) && errno == ENOENT) {
             ++missing;   // gone since it was selected, cut or copied: said at the end
-            j.gone.push_back(l.src);
+            j.gone.push_back(kind == Kind::Restore ? join(l.dest_dir, l.name) : l.src);
             j.work_done = ++done;
             continue;
         }
-        set_item(j, leaf_of(l.src));
-        if (kind == Kind::Delete) {
+        set_item(j, kind == Kind::Restore ? l.name : leaf_of(l.src));
+        if (kind == Kind::Recycle) {
+            // Into its volume's trash: a rename there (by the helper where the
+            // folder it is in is not the user's to change). A volume with none says so.
+            // (Tried once before anything is asked, so the question can say
+            // what is wrong where the words for the error would not.)
+            PathStr     entry;
+            int         why   = bin::put(l.src, entry);
+            bool        first = true;
+            const auto  r     = doer.run("Could not move " + l.src + " to the trash" +
+                                             (why == ENOTSUP ? ": its volume has none, and none could be made there" : ""),
+                                         [&] {
+                                             if (!first)
+                                                 why = bin::put(l.src, entry);
+                                             first = false;
+                                             return why;
+                                         },
+                                        [&](pfile::Elevated& root) {
+                                            return why = bin::put(l.src, entry, [&](const PathStr& a, const PathStr& b) {
+                                                return root.rename_item(a, b, false);
+                                            });
+                                        });
+            if (run.took(r)) {
+                journal::Pair p;
+                p.from = l.src;
+                p.pidl.assign(entry.begin(), entry.end());   // where it is in the trash
+                pairs.push_back(std::move(p));
+            } else if (why == ENOTSUP)
+                no_trash = true;
+        } else if (kind == Kind::Delete) {
             if (run.remove_tree(l.src))
                 j.undid.push_back(l.src);   // (for good: an undo's own delete is undone all the same)
         } else {
@@ -299,12 +329,24 @@ bool perform(Job& j, Kind kind, const std::vector<Leaf>& leaves, uint32_t flags,
                     continue;
                 }
             }
-            PathStr dst = join(l.dest_dir, l.name.empty() ? leaf_of(l.src) : l.name);
-            if (run.carry(l.src, dst, true)) {
+            PathStr dst = join(l.dest_dir, l.name.empty() ? leaf_of(src) : l.name);
+            // Back from the trash only where its name is free (nothing is
+            // put over what is there now, nor into a folder of its name).
+            struct stat there;
+            if (kind == Kind::Restore &&
+                !run.took(doer.run("Could not put " + dst + " back: something has that name now",
+                                   [&] { return lstat_of(dst, there) ? EEXIST : 0; },
+                                   [&](pfile::Elevated&) { return EEXIST; }))) {
+                j.work_done = ++done;
+                continue;
+            }
+            if (run.carry(src, dst, true)) {
                 journal::Pair p;
-                p.from = l.src;
+                p.from = src;
                 p.to   = dst;
                 pairs.push_back(std::move(p));
+                if (kind == Kind::Restore)
+                    bin::forget(src);   // its record in the trash
             }
         }
         j.work_done = ++done;
@@ -325,6 +367,8 @@ bool perform(Job& j, Kind kind, const std::vector<Leaf>& leaves, uint32_t flags,
                 (doer.first_error() ? " (" + pask::words(doer.first_error()) + ")" : std::string());
     }
     j.error = said + (todo > 1 ? "; the rest was done" : "");
+    if (no_trash)
+        j.error += " -- a volume without a trash: Shift+Delete deletes there for good";
     return false;
 }
 

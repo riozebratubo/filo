@@ -459,6 +459,8 @@ dil::TimerHandle                               g_bin_soon;
 // What Filo cut to the clipboard (folded paths), while the clipboard still
 // holds it (its sequence number is g_cut_serial): those rows are drawn dimmed.
 std::unordered_set<fx::PathStr>                g_cut;
+// The rows last dragged out of a window (only where os::caps().dilDrops): what drop_here() drops.
+std::vector<fx::PathStr>                       g_dragged;
 uint32_t                                       g_cut_serial = 0;
 
 // The list shows what a walk of the subfolders found, not the folder.
@@ -6003,6 +6005,7 @@ void push_caps()
     ui::Caps::set_devices(c.devices);
     ui::Caps::set_taskbarPerWindow(c.taskbarPerWindow);
     ui::Caps::set_caseSensitive(c.caseSensitive);
+    ui::Caps::set_dilDrops(c.dilDrops);
 }
 
 void push_settings()
@@ -9946,6 +9949,10 @@ bool start_drag(int pane, const std::vector<int>& rows)
     const Listing& l          = shown(*p);
     for (size_t i = 0; i < rows.size() && !has_folder; ++i)
         has_folder = rows[i] >= 0 && rows[i] < (int)p->order.size() && Listing::is_dir(l.entries[p->order[(size_t)rows[i]]]);
+    // (Where a drop comes back through the window's DropArea, it says nothing
+    // of what is dragged: the rows taken out are kept for drop_here().)
+    if (os::caps().dilDrops)
+        g_dragged = paths_of(*p, rows);
     const bool ok = dnd::start_drag(paths_of(*p, rows), p->path, &missing, has_folder);
     if (missing > 0)
         note(pane, missing == 1 ? std::string("Not dragged: one selected item is no longer there")
@@ -11047,6 +11054,54 @@ bool drop_files(int pane, const std::vector<fx::PathStr>& paths, const fx::PathS
     // program dragged from for seconds. One gone meanwhile is the job's error.
     transfer_into(pane, paths, dest, move, nullptr);
     return true;
+}
+
+bool path_within(const fx::PathStr& path, const fx::PathStr& folder);
+
+void drop_here(int pane, const std::vector<std::string>& files)
+{
+    Pane* p = find(pane);
+    if (!p)
+        return;
+    std::vector<fx::PathStr> paths;
+    for (const std::string& f : files)
+        paths.push_back(widen(f));
+    if (paths.empty())
+        paths.swap(g_dragged);
+    const fx::PathStr dest = p->drop_to;
+    const bool        pin  = p->drop_pin;
+    drag_left(pane);
+    if (paths.empty())
+        return;
+    if (pin) {
+        pin_folders(paths);
+        return;
+    }
+    if (dest.empty()) {
+        note(pane, "Nothing can be dropped here", 3000);
+        return;
+    }
+    if (bin::is_top(dest)) {
+        for (const fx::PathStr& s : paths)
+            if (bin::in_bin(s))
+                return;   // (in the trash already)
+        remove_these(pane, paths, false);
+        return;
+    }
+    // Onto itself, or into a folder inside itself: nothing.
+    bool here = true;
+    for (const fx::PathStr& s : paths) {
+        if (path_within(dest, s)) {
+            note(pane, "A folder cannot be dropped into itself", 4000);
+            return;
+        }
+        here = here && os::same_text(parent_of(s), dest);
+    }
+    const bool move = sys::shift_down() ? true : sys::ctrl_down() ? false : disks::same_volume(paths[0], dest);
+    if (here && move)
+        return;   // (let go where it was picked up)
+    if (!drop_files(pane, paths, dest, move))
+        note(pane, "Nothing can be dropped here", 3000);
 }
 
 bool path_within(const fx::PathStr& path, const fx::PathStr& folder)

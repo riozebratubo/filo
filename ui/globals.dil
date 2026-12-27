@@ -701,6 +701,7 @@ global Caps
     readonly property bool devices: true           // phones and cameras
     readonly property bool taskbarPerWindow: true
     readonly property bool caseSensitive: false    // names differing only by case are different items
+    readonly property bool dilDrops: false         // drops come through a DropArea of the window's (not a drop target of Filo's own)
 }
 
 // The settings the windows read, kept by src/bridge.cpp push_settings(), and
@@ -925,6 +926,13 @@ global Fx
     // list's row, -1 for none; 2 the tree's row; 0 neither), and rows dragged out.
     function dragOn(pane: int, zone: int, row: int) native { fx::bridge::drag_on(pane, zone, row); }
     function startDrag(pane: int, rows: list<int>) -> bool native { return fx::bridge::start_drag(pane, rows); }
+    // Where the drops come through the window's own DropArea (Caps.dilDrops): a
+    // drag came over the window, is at (x, y) px of it, left; and was let go --
+    // `paths` what another program dragged, none for rows of Filo's own.
+    function dragEnter(pane: int) native { fx::bridge::drag_enter(pane); }
+    function dragAt(pane: int, x: real, y: real) native { fx::bridge::drag_at(pane, (float)x, (float)y); }
+    function dragLeft(pane: int) native { fx::bridge::drag_left(pane); }
+    function dropHere(pane: int, paths: list<string>) native { fx::bridge::drop_here(pane, paths); }
 
     // Runs one of the user's commands on the rows selected. False when it does not take them.
     function runCommand(pane: int, command: int, rows: list<int>) -> bool native { return fx::bridge::run_command(pane, command, rows); }

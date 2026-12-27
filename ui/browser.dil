@@ -531,6 +531,31 @@ BrowserWindow : Window {
         }
     }
 
+    // Where Filo has no drop target of its own (Caps.dilDrops), DIL's: what
+    // another program drags over the window comes to the first, rows of
+    // Filo's own dragged out and back over one of its windows to the second
+    // (a drag of the app's own lands only on an area that names what it carries).
+    function dropAt(x: real, y: real) native {
+        fx::bridge::drag_at(self.pane(), (float)(x * c.scale), (float)(y * c.scale));
+    }
+    DropArea {
+        anchors.fill: parent
+        visible: Caps.dilDrops
+        onEntered: { Fx.dragEnter(win.pane); win.dropAt(x, y) }
+        onPositionChanged: { win.dropAt(x, y) }
+        onExited: { Fx.dragLeft(win.pane) }
+        onDroppedFiles: { Fx.dropHere(win.pane, paths) }
+    }
+    DropArea {
+        anchors.fill: parent
+        visible: Caps.dilDrops
+        keys: ["text/uri-list"]
+        onEntered: { Fx.dragEnter(win.pane); win.dropAt(x, y) }
+        onPositionChanged: { win.dropAt(x, y) }
+        onExited: { Fx.dragLeft(win.pane) }
+        onDropped: { Fx.dropHere(win.pane, []) }
+    }
+
     // Rows dragged out of the list: the row pressed, with the rest of the
     // selection when it is part of it; alone (and selected) when it is not.
     // (x, y): where the button went down, in the list's box. The List and

@@ -9,6 +9,8 @@
 // with nothing asks for a window too, and "--instance=<name>" is a Filo of its
 // own.)
 #include "src/bridge_os.h"
+
+#include "src/posix/bin_posix.h"
 #include "src/linux/mime_linux.h"
 #include "src/jobs.h"
 #include "src/ops.h"
@@ -19,6 +21,8 @@
 #include "src/bridge.h"
 
 #include "dil/runtime/dil.h"
+#include "dil/runtime/dil_after.h"
+#include "dil/support/linux/dil_desktop_linux.h"
 #include "dil/runtime/dil_grab.h"
 #include "dil/runtime/dil_input.h"
 #include "dil/runtime/dil_keycodes.h"
@@ -48,6 +52,9 @@
 extern char** environ;
 
 namespace fx {
+namespace ops {
+void clip_watch();   // (below: the clipboard looked at from then on)
+}
 namespace bridge {
 namespace sys {
 
@@ -219,6 +226,8 @@ void shoot(const PathStr& file)
 //   window:<path>  hash  shot:<file.png>  shotof:<window title>=<file.png>
 // on the window in front; and what changes the disk, by path:
 //   copypath:<p>  cutpath:<p>  paste  pastein:<folder>  delpath:<p> (for good)
+//   trashpath:<p>  restore:<row>  purge:<row>  restorewhole  emptybin (in the trash shown)
+//   dragat:<x>,<y>  drop:<x>,<y>=<p>|<p> (another program's drag over the window, in its px)
 //   renamepath:<p>=<name>  newfolder  newfile  undo  undoyes  redo
 //   answer:<n> (the conflict window's)  failanswer:<n> (the failure window's)
 //   zip:<row>  unzip:<row>,<how>  renmany:<from>=<to>|...
@@ -309,6 +318,41 @@ void start_drive()
                     paste(pane);
                 else if (verb == "delpath")
                     remove_path(pane, arg, true);
+                else if (verb == "trashpath")        // to the trash
+                    remove_path(pane, arg, false);
+                else if (verb == "restore")          // the row of the trash shown, back where it was
+                    restore(pane, { n });
+                else if (verb == "purge")            // ...or deleted for good
+                    remove(pane, { n }, true);
+                else if (verb == "restorewhole")     // the deleted folder shown, whole
+                    restore_whole(pane);
+                else if (verb == "emptybin")
+                    empty_bin(pane);
+                // Another program's drag, as the display would say it: over the
+                // window at <x>,<y> (its px), and let go there with files.
+                else if (verb == "dragat" || verb == "drop") {
+                    const size_t            eq   = arg.find('=');
+                    const PathStr           spot = arg.substr(0, eq);
+                    const dil::Vec2         at((float)atof(spot.c_str()), (float)atof(spot.c_str() + spot.find(',') + 1));
+                    const dil::Item*        item = window_item(pane);
+                    const dil::WindowOfHook of   = dil::window_of_hook();
+                    const dil::WindowState* win  = of && item ? of(item) : nullptr;
+                    dil::external_drag_actions(dil::CopyAction | dil::MoveAction | dil::LinkAction, 0);
+                    if (verb == "dragat") {
+                        if (!dil::external_drag_active())
+                            dil::external_drag_enter(at, win);
+                        dil::external_drag_move(at, win);
+                    } else {
+                        std::vector<std::string> files;
+                        for (size_t a = eq + 1; eq != PathStr::npos && a <= arg.size();) {
+                            const size_t e = std::min(arg.find('|', a), arg.size());
+                            files.push_back(arg.substr(a, e - a));
+                            a = e + 1;
+                        }
+                        const bool took = dil::external_drag_drop(at, files, std::string(), win);
+                        dil::log_info("filo", "drop: %s", took ? "taken" : "not taken");
+                    }
+                }
                 else if (verb == "renamepath") {
                     const size_t eq = arg.rfind('=');
                     if (eq != PathStr::npos)
@@ -388,6 +432,17 @@ void listen(const Events& e)
     for (const std::string& p : early)
         if (e.open)
             e.open(p);
+    // What the trash holds changed (Filo's own doing, or another program's).
+    bin::on_changed([] {
+        void (*said)() = nullptr;
+        {
+            std::lock_guard<std::mutex> g(g_events_m);
+            if (g_listening)
+                said = g_events.bin;
+        }
+        if (said)
+            said();
+    });
     start_drive();
 }
 
@@ -430,10 +485,9 @@ void listen_broadcasts()
     }).detach();
 }
 
-// (The clipboard is Filo's own for now -- below --, and says its changes
-// itself. No volume is held by a watch here -- src/linux/watch_linux.cpp --
-// so none is listened to for being asked to go.)
-void listen_clipboard() {}
+// (No volume is held by a watch here -- src/linux/watch_linux.cpp -- so none
+// is listened to for being asked to go.)
+void listen_clipboard() { ops::clip_watch(); }
 void watch_volumes() {}
 
 void stop_listening()
@@ -742,18 +796,99 @@ bool ctrl_down() { return (dil::input::held_modifiers() & dil::keys::ControlModi
 
 // ---- the files on the clipboard (src/ops.h) ------------------------------------------
 //
-// Filo's own for now: what is copied or cut in one of its windows is pasted in
-// any of them, and no other program sees it. The desktop's clipboard comes
-// with the stage that brings the desktop's own (the trash, drag and drop).
+// The desktop's own, as its file managers leave them there: "text/uri-list"
+// (every one reads it), GNOME's "x-special/gnome-copied-files" (a first line
+// "cut" or "copy", then the same list: how Files, Nemo, Caja and Thunar tell a
+// cut) and KDE's "application/x-kde-cutselection" ("1": Dolphin's), with the
+// paths as plain text for a paste into anything else. Through DIL's display
+// (the Wayland data device, X11's selections): the frame thread's.
+//
+// The desktop tells a program nothing when the clipboard changes hands: what
+// it offers is looked at every so often, and a change said then.
 
 namespace ops {
 
 namespace {
 
-std::mutex           g_clip_m;
-std::vector<PathStr> g_clip;
-bool                 g_clip_cut    = false;
-uint32_t             g_clip_serial = 1;
+namespace lx = dil::desktop::lx;
+
+const char* const kUris  = "text/uri-list";
+const char* const kGnome = "x-special/gnome-copied-files";
+const char* const kKde   = "application/x-kde-cutselection";
+
+uint32_t        g_clip_serial = 1;
+std::string     g_clip_seen;        // the kinds of data the clipboard offered when last looked at
+uint32_t        g_clip_puts   = 0;
+dil::TimerHandle g_clip_watch;
+
+std::string uri_of(const PathStr& path)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    std::string       out   = "file://";
+    for (unsigned char c : path) {
+        if (c == '/' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+            c == '.' || c == '~')
+            out += (char)c;
+        else {
+            out += '%';
+            out += hex[c >> 4];
+            out += hex[c & 15];
+        }
+    }
+    return out;
+}
+
+// "file:///a%20b" (or "file://host/a") as a path; "" for anything else.
+PathStr path_of_uri(const std::string& uri)
+{
+    if (uri.compare(0, 7, "file://") != 0)
+        return PathStr();
+    auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+    PathStr out;
+    for (size_t i = 7; i < uri.size(); ++i) {
+        if (uri[i] == '%' && i + 2 < uri.size() && digit(uri[i + 1]) >= 0 && digit(uri[i + 2]) >= 0) {
+            out += (char)(digit(uri[i + 1]) * 16 + digit(uri[i + 2]));
+            i += 2;
+        } else
+            out += uri[i];
+    }
+    const size_t slash = out.find('/');
+    return slash == PathStr::npos ? PathStr() : out.substr(slash);
+}
+
+std::vector<std::string> lines_of(const std::string& body)
+{
+    std::vector<std::string> out;
+    for (size_t at = 0; at < body.size();) {
+        const size_t end  = std::min(body.find('\n', at), body.size());
+        std::string  line = body.substr(at, end - at);
+        at                = end + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\0'))
+            line.pop_back();
+        if (!line.empty())
+            out.push_back(std::move(line));
+    }
+    return out;
+}
+
+bool has(const std::vector<std::string>& types, const char* type)
+{
+    for (const std::string& t : types)
+        if (t == type)
+            return true;
+    return false;
+}
+
+// What the clipboard offers now, as one text: different once anything else is put there.
+std::string offered()
+{
+    lx::Display* d = lx::current_display();
+    std::string  out;
+    if (d)
+        for (const std::string& t : d->clipboard_types())
+            out += t + "\n";
+    return out;
+}
 
 void clip_said()
 {
@@ -769,48 +904,106 @@ void clip_said()
     });
 }
 
+// Looked at again: a change counted and said.
+void clip_look()
+{
+    std::string now = offered();
+    if (now == g_clip_seen)
+        return;
+    g_clip_seen.swap(now);
+    ++g_clip_serial;
+    clip_said();
+}
+
 } // namespace
+
+// (bridge_os.h's listen_clipboard(): from here on the clipboard is watched.)
+void clip_watch()
+{
+    g_clip_seen = offered();
+    g_clip_watch.cancel();
+    g_clip_watch = dil::every(700, [] { clip_look(); });
+}
 
 bool clip_set(const std::vector<PathStr>& paths, bool cut)
 {
-    {
-        std::lock_guard<std::mutex> g(g_clip_m);
-        g_clip     = paths;
-        g_clip_cut = cut;
-        ++g_clip_serial;
+    lx::Display* d = lx::current_display();
+    if (!d || paths.empty())
+        return false;
+    std::string uris, gnome = cut ? "cut" : "copy", plain;
+    for (const PathStr& p : paths) {
+        const std::string u = uri_of(p);
+        uris += u + "\r\n";
+        gnome += "\n" + u;
+        plain += (plain.empty() ? "" : "\n") + p;
     }
-    clip_said();
+    std::vector<std::pair<std::string, std::string>> items = { { kUris, uris }, { kGnome, gnome } };
+    if (cut)
+        items.push_back({ kKde, "1" });
+    items.push_back({ "text/plain;charset=utf-8", plain });
+    items.push_back({ "UTF8_STRING", plain });
+    // (A kind of its own each time, so that two puts never offer the same kinds:
+    // that is all there is to tell one clipboard from the next by.)
+    items.push_back({ "application/x-filo-" + std::to_string(os::pid()) + "-" + std::to_string(++g_clip_puts), "1" });
+    d->clipboard_put(items);
+    clip_look();
     return true;
 }
 
 bool clip_get(std::vector<PathStr>& paths, bool& cut)
 {
-    std::lock_guard<std::mutex> g(g_clip_m);
-    paths = g_clip;
-    cut   = g_clip_cut;
+    paths.clear();
+    cut            = false;
+    lx::Display* d = lx::current_display();
+    if (!d)
+        return false;
+    const std::vector<std::string> types = d->clipboard_types();
+    std::string                    body;
+    if (has(types, kGnome) && d->clipboard_read(kGnome, body)) {
+        const std::vector<std::string> lines = lines_of(body);
+        cut = !lines.empty() && lines[0] == "cut";
+        for (size_t i = 1; i < lines.size(); ++i) {
+            const PathStr p = path_of_uri(lines[i]);
+            if (!p.empty())
+                paths.push_back(p);
+        }
+        if (!paths.empty())
+            return true;
+    }
+    body.clear();
+    if (!has(types, kUris) || !d->clipboard_read(kUris, body))
+        return false;
+    for (const std::string& line : lines_of(body)) {
+        const PathStr p = line[0] == '#' ? PathStr() : path_of_uri(line);
+        if (!p.empty())
+            paths.push_back(p);
+    }
+    std::string mark;
+    cut = has(types, kKde) && d->clipboard_read(kKde, mark) && !mark.empty() && mark[0] == '1';
     return !paths.empty();
 }
 
 bool clip_has_files()
 {
-    std::lock_guard<std::mutex> g(g_clip_m);
-    return !g_clip.empty();
+    lx::Display* d = lx::current_display();
+    if (!d)
+        return false;
+    const std::vector<std::string> types = d->clipboard_types();
+    return has(types, kUris) || has(types, kGnome);
 }
 
+// (Nothing takes a clipboard away here: an empty text is put in the files' place.)
 void clip_clear()
 {
-    {
-        std::lock_guard<std::mutex> g(g_clip_m);
-        g_clip.clear();
-        g_clip_cut = false;
-        ++g_clip_serial;
+    if (lx::Display* d = lx::current_display()) {
+        d->set_clipboard_text(std::string());
+        clip_look();
     }
-    clip_said();
 }
 
 uint32_t clip_serial()
 {
-    std::lock_guard<std::mutex> g(g_clip_m);
+    clip_look();
     return g_clip_serial;
 }
 

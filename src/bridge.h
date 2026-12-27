@@ -397,6 +397,13 @@ void pin_folders(const std::vector<fx::PathStr>& paths);
 // folder `dest` as Filo's own job. False when it is not a folder Filo does
 // this for (the shell's drop target takes it then).
 bool drop_files(int pane, const std::vector<fx::PathStr>& paths, const fx::PathStr& dest, bool move);
+// A drop through the window's own DropArea (os::caps().dilDrops), where the
+// drag last was (drag_on): `files` from another program, none for the rows
+// start_drag() took out of one of Filo's windows. Copied or moved as a drop
+// is on Windows: Ctrl copies, Shift moves, else moved on one volume and
+// copied to another. Onto the Pinned heading folders are pinned; onto the
+// trash's row the items go there.
+void drop_here(int pane, const std::vector<std::string>& files);
 
 // Whether `path` is `folder` itself or somewhere inside it (case aside; a
 // last backslash aside) -- a folder cannot be copied or moved there.

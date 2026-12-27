@@ -116,6 +116,9 @@ const Caps& caps()
     static const Caps c = [] {
         Caps w;   // (what later stages bring is switched on by them: trash, devices)
         w.permissions   = true;
+        w.trash          = true;   // src/posix/bin_posix.h
+        w.trashPerVolume = true;
+        w.dilDrops       = true;   // src/linux/dnd_linux.cpp
         w.caseSensitive = true;
         return w;
     }();

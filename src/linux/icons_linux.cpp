@@ -597,6 +597,10 @@ void names_of_item(const std::string& path, std::vector<std::string>& out, std::
         out.push_back("computer");
         return;
     }
+    if (path == shellfolder::kRecycleBin) {
+        out.push_back("user-trash");
+        return;
+    }
     struct stat st;
     if (::stat(path.c_str(), &st) != 0)
         st.st_mode = 0;

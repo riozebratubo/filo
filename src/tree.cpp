@@ -395,6 +395,10 @@ void fill(Tree& t)
             add(t, (int)t.nodes.size(), Place, 1, places::heading(), shellfolder::kOverview, false, false, false);
         for (const places::Root& d : places::roots())
             add(t, (int)t.nodes.size(), Drive, 1, d.label, d.path, true);
+        // (Where the shell shows no places of its own, the trash is this section's last row.)
+        if (!os::caps().shellPlaces && os::caps().trash)
+            add(t, (int)t.nodes.size(), Place, 1, shellfolder::display_name(shellfolder::kRecycleBin), shellfolder::kRecycleBin,
+                false, false, false);
     }
     // Phones and cameras (src/mtp.h): the heading only while one is connected.
     if (os::caps().devices && cfg::b("tree.devices") && !mtp::devices().empty()) {

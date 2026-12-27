@@ -1,16 +1,16 @@
 // What Linux and macOS do not have, or do not have yet: the modules Windows
-// keeps behind src/bin.h, src/devclip.h, src/dnd.h, src/shellmenu.h,
+// keeps behind src/devclip.h, src/shellmenu.h,
 // src/shellfolder.h and src/mtp_transport.h. Each answers "nothing" or "not here", and os::caps() keeps
 // what would ask it off the screen. One that a later stage brings moves to a
 // file of its own then.
 #include "src/bin.h"
 #include "src/devclip.h"
-#include "src/dnd.h"
 #include "src/mtp_transport.h"
 #include "src/places.h"
 #include "src/shellfolder.h"
 #include "src/shellmenu.h"
 
+#include "src/posix/bin_posix.h"
 #include "src/posix/os_posix.h"
 
 #include "dil/runtime/dil_screen.h"
@@ -18,37 +18,6 @@
 #include <unistd.h>
 
 namespace fx {
-
-// ---- the bin (the stage that brings the trash) -----------------------------------
-
-namespace bin {
-
-bool    in_bin(const PathStr&) { return false; }
-bool    is_top(const PathStr&) { return false; }
-PathStr entry_of(const PathStr&) { return PathStr(); }
-PathStr original_of(const PathStr&) { return PathStr(); }
-
-void restore(const std::vector<PathStr>&, std::function<void(bool)> done, const PathStr&)
-{
-    if (done)
-        done(false);
-}
-
-void purge(const std::vector<PathStr>&, std::function<void(bool)> done)
-{
-    if (done)
-        done(false);
-}
-
-void empty(std::function<void(bool)> done)
-{
-    if (done)
-        done(false);
-}
-
-void drop_orphans(const std::vector<PathStr>&) {}
-
-} // namespace bin
 
 // ---- a device's files on the clipboard (with devices) -----------------------------
 
@@ -63,21 +32,6 @@ bool    copied_files(std::vector<PathStr>&) { return false; }
 PathStr clipboard_folder() { return PathStr(); }
 
 } // namespace devclip
-
-// ---- drag and drop (the stage that brings it: DIL's own DropArea and DragOut) ------
-
-namespace dnd {
-
-void install() {}
-
-bool start_drag(const std::vector<PathStr>&, const PathStr&, size_t* missing, bool)
-{
-    if (missing)
-        *missing = 0;
-    return false;
-}
-
-} // namespace dnd
 
 // ---- the system's own menu and Properties: Windows' -------------------------------
 
@@ -106,7 +60,7 @@ bool copy_text(const PathStr& text)
 } // namespace shell
 
 // ---- the places only a shell shows -------------------------------------------------
-// None here but Filo's own Overview. (The names are kept as Windows has them:
+// None here but Filo's own Overview and the trash (src/posix/bin_posix.h). (The names are kept as Windows has them:
 // a session written there and read here names no place by them.)
 
 namespace shellfolder {
@@ -118,7 +72,7 @@ const Char* const kOverview   = "::files:overview";
 
 bool is_shell(const PathStr& path) { return path.compare(0, 2, "::") == 0; }
 
-bool enumerate(const PathStr& path, Listing& out, const std::atomic<bool>&)
+bool enumerate(const PathStr& path, Listing& out, const std::atomic<bool>& cancel)
 {
     out.dir = path;
     out.entries.clear();
@@ -128,11 +82,16 @@ bool enumerate(const PathStr& path, Listing& out, const std::atomic<bool>&)
     out.origins.clear();
     out.dirs = out.files = 0;
     out.bytes = 0;
+    if (path == kRecycleBin && os::caps().trash)
+        return bin::list(out, cancel);   // what every volume's trash holds, as one place
     out.error = path == kOverview ? 0 : os::err::not_found;
     return path == kOverview;
 }
 
-PathStr display_name(const PathStr& path) { return path == kOverview ? PathStr(places::heading()) : path; }
+PathStr display_name(const PathStr& path)
+{
+    return path == kOverview ? PathStr(places::heading()) : path == kRecycleBin ? PathStr("Trash") : path;
+}
 PathStr name_soon(const PathStr& path) { return display_name(path); }
 
 bool parent_known(const PathStr&, PathStr& out)
