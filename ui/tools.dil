@@ -976,7 +976,7 @@ PropsWindow : Window {
             Text {
                 stretch: 1
                 anchors.verticalCenter: parent.verticalCenter
-                text: ew.datesOk ? dTr("One undo step%1 puts every item back as it was.").arg(ew.undoKey(KeyMap.serial)) : dTr("A date is not one Windows takes.")
+                text: ew.datesOk ? dTr("One undo step%1 puts every item back as it was.").arg(ew.undoKey(KeyMap.serial)) : dTr("A date is not one %1 takes.").arg(Words.system)
                 elide: Text.ElideRight
                 font.pixelSize: Cfg.fontSize - 2
                 color: ew.datesOk ? Theme.textTertiary : Theme.error

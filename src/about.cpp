@@ -254,7 +254,7 @@ void make()
     const std::string built = exe_known ? built_text(exe_data) : std::string();
     if (!built.empty())
         line += "  -  built " + built;
-    rows.push_back(row(Title, DIL_WIN_APP_NAME, line + "\nA fast, lean file explorer for Windows"));
+    rows.push_back(row(Title, DIL_WIN_APP_NAME, line + os::worded("\nA fast, lean file explorer for {system}")));
 
     rows.push_back(row(Heading, "Where things are kept", portable
         ? "Portable: settings.json is beside the program, so everything is kept there."

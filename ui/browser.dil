@@ -940,7 +940,7 @@ BrowserWindow : Window {
         if k == "restore" { return dTr("Restore") }
         if k == "restoreWhole" { return dTr("Restore whole folder") }
         if k == "deleteForever" { return dTr("Delete permanently") }
-        if k == "emptyBin" { return dTr("Empty Recycle Bin") }
+        if k == "emptyBin" { return dTr("Empty %1").arg(Words.bin) }
         if k == "div" { return dTr("Divider") }
         let c = win.pieceCmd(k)
         if c >= 0 && c < Cmd.barTips.length { return Cmd.barTips[c] }
@@ -1752,7 +1752,7 @@ BrowserWindow : Window {
             Fx.newItem(win.pane, false)
         } else if (id == "rename" || id == "batchRename") && win.st.inBin {
             // (F2 did nothing there, and said nothing.)
-            Fx.sayNote(win.pane, dTr("Nothing is renamed in the Recycle Bin: restore it first"))
+            Fx.sayNote(win.pane, dTr("Nothing is renamed in the %1: restore it first").arg(Words.bin))
         } else if (id == "rename" || id == "batchRename" || id == "cut" || id == "compress")
                 && win.selectedRows > 0 && !win.st.canMake && !win.st.inBin {
             Fx.cantChange(win.pane)
@@ -2346,7 +2346,7 @@ BrowserWindow : Window {
                 visible: win.plan.pv[20]
                 editing: win.editingBar
                 glyph: ""
-                tip: dTr("Empty Recycle Bin")
+                tip: dTr("Empty %1").arg(Words.bin)
                 on: win.st.total > 0
                 onTapped: { win.askEmptyBin() }
             }
@@ -3676,8 +3676,8 @@ BrowserWindow : Window {
                                 // the bin and a server's shares (caught by "\\" first).
                                 text: win.st.onDevice ? dTr("Waiting for the device...")
                                     : win.st.path.startsWith("\\\\") ? dTr("Waiting for the server...")
-                                    : !win.st.canMake ? dTr("Waiting for Windows...")
-                                                      : dTr("Waiting for the drive...")
+                                    : !win.st.canMake ? dTr("Waiting for %1...").arg(Words.system)
+                                                      : dTr("Waiting for the %1...").arg(Words.drive)
                                 font.pixelSize: win.textSize
                                 color: Theme.textTertiary
                             }
@@ -3714,7 +3714,7 @@ BrowserWindow : Window {
                 id: countText
                 anchors.verticalCenter: parent.verticalCenter
                 // (One is said as one: "1 item", "1 drive", "1 of 1 item".)
-                text: win.st.overview ? (win.driveRows.count == 1 ? dTr("1 drive") : dTr("%1 drives").arg(win.driveRows.count))
+                text: win.st.overview ? (win.driveRows.count == 1 ? dTr("1 %1").arg(Words.drive) : dTr("%1 %2").arg(win.driveRows.count).arg(Words.drives))
                     : win.st.filter != "" && win.st.deep ? (win.st.walking ? dTr("%1 found, looking...").arg(win.st.items)
                                                                            : dTr("%1 found").arg(win.st.items))
                     : win.st.filter != "" ? (win.st.total == 1 ? dTr("%1 of 1 item").arg(win.st.items)
@@ -4244,7 +4244,7 @@ BrowserWindow : Window {
         id: removeAsk
         modal: true
         title: win.removeDevice ? dTr("Delete from the device?")
-             : win.removeForever ? dTr("Delete for good?") : dTr("Move to the Recycle Bin?")
+             : win.removeForever ? dTr("Delete for good?") : dTr("Move to the %1?").arg(Words.bin)
         acceptText: win.removeForever ? dTr("&Delete") : dTr("&Move")
         rejectText: dTr("Cancel")
         // Shift still held from Shift+Delete: Enter answers all the same.
@@ -4351,7 +4351,7 @@ BrowserWindow : Window {
     Dialog {
         id: emptyAsk
         modal: true
-        title: dTr("Empty the Recycle Bin?")
+        title: dTr("Empty the %1?").arg(Words.bin)
         acceptText: dTr("&Delete all")
         rejectText: dTr("Cancel")
         onAccepted: { Fx.emptyBin(win.pane) }

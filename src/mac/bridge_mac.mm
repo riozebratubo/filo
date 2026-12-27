@@ -22,6 +22,7 @@
 #include "dil/platform/dil_platform.h"
 #include "dil/runtime/dil.h"
 #include "dil/runtime/dil_after.h"
+#include "dil/runtime/dil_flick.h"
 #include "dil/runtime/dil_input.h"
 #include "dil/runtime/dil_keycodes.h"
 #include "dil/runtime/dil_log.h"
@@ -519,6 +520,16 @@ PathStr pick_folder(void*, const Char* title, const PathStr& dir)
 }
 
 void set_text_render(int) {}
+
+// A mouse's wheel says lines here, not notches, and the Mouse settings'
+// scrolling speed (and the system's acceleration) is already in the number:
+// a row for each, as a list of the Finder's moves. (A trackpad's points come
+// as 40 to a notch -- dil_desktop_cocoa.mm -- so 40 points of the fingers are
+// a row too.)
+void follow_wheel()
+{
+    dil::set_wheel_lines_hook(+[]() -> float { return 1.0f; });
+}
 
 // ---- windows and keys ---------------------------------------------------------------
 

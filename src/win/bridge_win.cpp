@@ -606,6 +606,9 @@ PathStr root_label(const PathStr& root, const PathStr& name)
     return name + L" (" + root.substr(0, 2) + L")";
 }
 
+// (DIL's host asks SPI_GETWHEELSCROLLLINES at each notch.)
+void follow_wheel() {}
+
 // Letters by DIL's own rasteriser or by DirectWrite (dil_font_dwrite.cpp).
 void set_text_render(int render)
 {

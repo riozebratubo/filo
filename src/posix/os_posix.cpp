@@ -133,6 +133,38 @@ const Caps& caps()
     }();
     return c;
 }
+
+// (src/os.h Words. "Computer" is src/linux/places_linux.cpp's heading().)
+const Words& words()
+{
+    static const Words w = [] {
+        Words t;
+        t.bin      = "Trash";
+        t.system   = "Linux";
+        t.systems  = "Linux's";
+        t.files    = "the file manager";
+        t.computer = "Computer";
+        t.drive    = "volume";
+        t.drives   = "volumes";
+        t.bar      = "launcher icon";
+        t.barHint  = "Filo's icon in the desktop's launcher or dock shows how far the operations are, and asks for attention when one failed "
+                     "(until it is dismissed). Drawn by KDE Plasma, Ubuntu's dock, Dash to Dock, Dash to Panel and Plank; GNOME by itself shows none of it.";
+        t.wheel    = "as many rows as the desktop's mouse settings say (KDE's; 3 where the desktop has no such setting, as GNOME)";
+        return t;
+    }();
+    return w;
+}
+
+// (src/os.h Fonts. A family is found by fontconfig; one that is not installed
+// leaves the system's own.)
+const Fonts& fonts()
+{
+    static const Fonts f = { "The system's own|Sans|Serif|Monospace|DejaVu Sans|Noto Sans|Liberation Sans|Ubuntu|Cantarell",
+                             { "", "sans-serif", "serif", "monospace", "DejaVu Sans", "Noto Sans", "Liberation Sans", "Ubuntu",
+                               "Cantarell" },
+                             "the family's name as the system lists it (\"DejaVu Serif\", \"Noto Sans Mono\")" };
+    return f;
+}
 #endif
 
 // ---- times and attributes ---------------------------------------------------------
@@ -1302,6 +1334,18 @@ PathStr xdg_user_dir(const char* key, const char* fallback)
 }
 
 } // namespace
+
+// (An AppImage's program is inside its read-only mount: beside it means
+// beside the .AppImage file, which the runtime names in APPIMAGE.)
+PathStr portable_folder(const PathStr& exe_folder)
+{
+    const PathStr image = env("APPIMAGE");
+    const size_t  cut   = image.rfind('/');
+    if (!image.empty() && image[0] == '/' && cut != PathStr::npos)
+        return cut == 0 ? PathStr("/") : image.substr(0, cut);
+    return exe_folder;
+}
+PathStr settings_leaf(const PathStr&) { return "filo"; }   // ~/.config/filo
 
 PathStr known_folder(Folder which, Known how)
 {

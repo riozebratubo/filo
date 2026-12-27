@@ -500,8 +500,8 @@ void start(int pane, const Command& c, const std::vector<fx::PathStr>& paths, co
         if (program.size() + line.size() > most) {
             const std::string label = c.name.empty() ? c.program : c.name;
             bridge::note(pane, "\"" + label + "\" was not started: " + std::to_string(paths.size()) +
-                                   " items make a command line longer than Windows takes. Select fewer, or set the "
-                                   "command to start once for each item.",
+                                   os::worded(" items make a command line longer than {system} takes. Select fewer, or set the "
+                                              "command to start once for each item."),
                          10000);
             return;
         }
@@ -785,7 +785,7 @@ bool run(int pane, int index, const std::vector<fx::PathStr>& paths, const std::
     // Said in the window's status bar: a command that did nothing said nothing.
     const std::string label = c.name.empty() ? c.program : c.name;
     if (!c.bin && bin::in_bin(folder)) {
-        bridge::note(pane, "\"" + label + "\" is not on in the Recycle Bin (Settings, Commands)", 5000);
+        bridge::note(pane, "\"" + label + os::worded("\" is not on in the {bin} (Settings, Commands)"), 5000);
         return false;
     }
     // Nothing selected in a place the shell shows (This PC, Network, the

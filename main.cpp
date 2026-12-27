@@ -1,4 +1,4 @@
-// Filo: a file explorer for Windows. One process for every window: started
+// Filo: a file explorer for Windows, Linux and macOS. One process for every window: started
 // again, Filo.exe asks the one that is running for a window and exits.
 // ui/browser.dil is a window; ui/main.dil the host that makes them (the app's
 // own window, never shown); src/bridge.h the C++ under both.

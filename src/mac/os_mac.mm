@@ -39,6 +39,37 @@ const Caps& caps()
     return c;
 }
 
+// (src/os.h Words. "Locations" is src/mac/places_mac.cpp's heading().)
+const Words& words()
+{
+    static const Words w = [] {
+        Words t;
+        t.bin      = "Trash";
+        t.system   = "macOS";
+        t.systems  = "macOS's";
+        t.files    = "the Finder";
+        t.computer = "Locations";
+        t.drive    = "volume";
+        t.drives   = "volumes";
+        t.bar      = "Dock icon";
+        t.barHint  = "Filo's icon in the Dock shows how far the operations are: a bar in the accent colour as they go, yellow while one is paused "
+                     "or asks about a name, red when one failed (until it is dismissed).";
+        t.wheel    = "a row for each line the system counts, at the scrolling speed of its Mouse settings, as the Finder does";
+        return t;
+    }();
+    return w;
+}
+
+// (src/os.h Fonts. A family is found by CoreText; one that is not installed
+// leaves the system's own.)
+const Fonts& fonts()
+{
+    static const Fonts f = { "macOS's own (San Francisco)|Helvetica Neue|Helvetica|Arial|Avenir Next|Verdana|Georgia|Menlo|Monaco",
+                             { "", "Helvetica Neue", "Helvetica", "Arial", "Avenir Next", "Verdana", "Georgia", "Menlo", "Monaco" },
+                             "the family's name as Font Book lists it (\"Optima\", \"Gill Sans\")" };
+    return f;
+}
+
 // ---- the user's folders -----------------------------------------------------------
 
 namespace {
@@ -66,6 +97,10 @@ PathStr search_path(NSSearchPathDirectory which)
 }
 
 } // namespace
+
+// (No portable Filo: beside the program is inside the bundle.)
+PathStr portable_folder(const PathStr&) { return PathStr(); }
+PathStr settings_leaf(const PathStr&) { return "Filo"; }   // ~/Library/Application Support/Filo
 
 PathStr known_folder(Folder which, Known how)
 {

@@ -97,6 +97,33 @@ const Caps& caps()
     return c;
 }
 
+const Words& words()
+{
+    static const Words w = [] {
+        Words t;
+        t.bin      = "Recycle Bin";
+        t.system   = "Windows";
+        t.systems  = "Windows'";
+        t.files    = "Explorer";
+        t.computer = "This PC";
+        t.drive    = "drive";
+        t.drives   = "drives";
+        t.bar      = "taskbar button";
+        t.barHint  = "The taskbar button of the window an operation was started from shows how far it is: green as it goes, yellow while it is paused or asks about a name, red when it failed (until it is dismissed). While Filo's progress window is open, its own button shows it. Not for operations shown in Windows' progress window.";
+        t.wheel    = "as many rows as Windows' mouse settings say (\"lines to scroll at a time\"; a page when set to one screen), as Explorer does";
+        return t;
+    }();
+    return w;
+}
+
+const Fonts& fonts()
+{
+    static const Fonts f = { "Windows' own (Segoe UI Variable)|Segoe UI|Arial|Calibri|Verdana|Tahoma|Bahnschrift|Consolas|Cascadia Mono",
+                             { "", "Segoe UI", "Arial", "Calibri", "Verdana", "Tahoma", "Bahnschrift", "Consolas", "CascadiaMono" },
+                             "the font's name as its file in C:\\Windows\\Fonts is called, without .ttf (\"georgia\", \"candara\")" };
+    return f;
+}
+
 uint32_t last_error() { return ::GetLastError(); }
 void     set_last_error(uint32_t e) { ::SetLastError(e); }
 
@@ -635,6 +662,9 @@ PathStr exe_path()
     const DWORD          n = ::GetModuleFileNameW(nullptr, buf.data(), (DWORD)buf.size());
     return std::wstring(buf.data(), n < buf.size() ? n : 0);
 }
+
+PathStr portable_folder(const PathStr& exe_folder) { return exe_folder; }
+PathStr settings_leaf(const PathStr& flat) { return L"Filo\\" + flat; }
 
 PathStr known_folder(Folder which, Known how)
 {

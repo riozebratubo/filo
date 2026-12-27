@@ -493,7 +493,7 @@ void set(const std::string& pattern, const std::string& ext_pattern, int start, 
         std::string why;
         if (name.empty() || name.find_first_of(FX_T("\\/:*?\"<>|")) != fx::PathStr::npos || name.back() == FX_T('.') ||
             name.back() == FX_T(' ') || control(name))
-            why = "not a name Windows takes";
+            why = os::worded("not a name {system} takes");
         else if (name.size() > 255)
             why = "longer than the 255 characters a name can have";
         else if (device_name(name))

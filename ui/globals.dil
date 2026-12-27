@@ -719,6 +719,17 @@ global Caps
     readonly property bool dilDrops: false         // drops come through a DropArea of the window's (not a drop target of Filo's own)
 }
 
+// What this system calls the things the texts name (src/os.h Words, set once at
+// start with Caps): a text is dTr("Empty %1").arg(Words.bin). The values here
+// are Windows'.
+global Words
+{
+    readonly property string bin: "Recycle Bin"    // "Trash"
+    readonly property string system: "Windows"     // "Linux", "macOS"
+    readonly property string drive: "drive"        // what a root is: "volume"
+    readonly property string drives: "drives"
+}
+
 // The settings the windows read, kept by src/bridge.cpp push_settings(), and
 // what the settings window asks.
 global Cfg

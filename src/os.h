@@ -246,6 +246,82 @@ struct Caps
 };
 const Caps& caps();
 
+// ---- this system's words ----------------------------------------------------------
+// What the things Filo's texts name are called here. A text says "{bin}",
+// "{system}", "{system's}", "{files}", "{computer}", "{drive}" or "{drives}" and worded() puts the
+// word in: on Windows the text as it always read. Mirrored into the .dil files'
+// `Words` global by src/bridge.cpp. (A text only shown with a capability that
+// one system has -- the shell's menu, its engine -- names that system outright.)
+struct Words
+{
+    const char* bin      = "";   // "Recycle Bin" / "Trash"
+    const char* system   = "";   // "Windows" / "Linux" / "macOS"
+    const char* systems  = "";   // "Windows'" / "Linux's" / "macOS's"
+    const char* files    = "";   // the system's file manager: "Explorer" / "the file manager" / "the Finder"
+    const char* computer = "";   // the tree's first section (src/places.h heading()): "This PC" / "Computer" / "Locations"
+    const char* drive    = "";   // what a root is ("{drive}"): "drive" / "volume"
+    const char* drives   = "";   // "{drives}": "drives" / "volumes"
+    const char* bar      = "";   // "{bar}": where a job's progress shows beside Filo's windows: "taskbar button" / "launcher icon" / "Dock icon"
+    const char* barHint  = "";   // "{bar hint}": that setting's hint (DIL's taskbar_progress says what each system draws)
+    const char* wheel    = "";   // "{wheel follows}": what "Mouse wheel speed"'s first choice follows here (bridge_os.h follow_wheel())
+};
+const Words& words();
+
+// The Font setting's nine fonts here (ui.font; the tenth choice is "Another,
+// named below"): what each is called in the list, '|' between them ("{fonts}"),
+// the family DIL is asked for (the first empty: the system's own), and what
+// "Another font" takes ("{font other}").
+struct Fonts
+{
+    const char* names       = "";
+    const char* families[9] = {};
+    const char* other       = "";
+};
+const Fonts& fonts();
+
+inline std::string worded(const char* text)
+{
+    if (!text)
+        return std::string();
+    if (!strchr(text, '{'))
+        return text;
+    const Words& w = words();
+    const struct
+    {
+        const char* mark;
+        const char* word;
+    } marks[] = { { "{bin}", w.bin },
+                  { "{system}", w.system },
+                  { "{system's}", w.systems },
+                  { "{files}", w.files },
+                  { "{computer}", w.computer },
+                  { "{drive}", w.drive },
+                  { "{drives}", w.drives },
+                  { "{wheel follows}", w.wheel },
+                  { "{bar}", w.bar },
+                  { "{bar hint}", w.barHint },
+                  { "{fonts}", fonts().names },
+                  { "{font other}", fonts().other } };
+    std::string out;
+    for (const char* p = text; *p;) {
+        bool put = false;
+        if (*p == '{')
+            for (const auto& m : marks) {
+                const size_t n = strlen(m.mark);
+                if (strncmp(p, m.mark, n) == 0) {
+                    out += m.word;
+                    p   += n;
+                    put  = true;
+                    break;
+                }
+            }
+        if (!put)
+            out += *p++;
+    }
+    return out;
+}
+inline std::string worded(const std::string& text) { return worded(text.c_str()); }
+
 // ---- the small helper ----------------------------------------------------------
 // What the modules ask of the system again and again, each written once per
 // system (src/win/os_win.cpp, ...). On Windows each is the block the modules
@@ -523,6 +599,16 @@ PathStr exe_path();
 enum class Folder { Desktop, Documents, Downloads, Pictures, Music, Videos, Home, Settings };
 enum class Known { AsNamed, Checked, Made };   // not looked for on the disk; as the system gives it; made if missing
 PathStr known_folder(Folder which, Known how = Known::AsNamed);
+
+// Where Filo keeps its own files (src/config.cpp folder_now()).
+// portable_folder(): the folder a settings.json makes a portable Filo's --
+// the program's own (`exe_folder`); beside the AppImage for one; "" where
+// there is no such thing (inside a Mac's bundle a file breaks its signature).
+// settings_leaf(): the folder under known_folder(Settings) otherwise, given
+// the program's folder as one name (`flat`): one a program on Windows
+// ("Filo\<flat>"), one a user elsewhere ("filo", "Filo").
+PathStr portable_folder(const PathStr& exe_folder);
+PathStr settings_leaf(const PathStr& flat);
 
 // A screen's work area (without the taskbar or a dock), in pixels: the screen
 // the pointer is on, and the one nearest a rectangle. False when not known.

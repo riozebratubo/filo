@@ -6008,6 +6008,10 @@ void push_caps()
     ui::Caps::set_caseSensitive(c.caseSensitive);
     ui::Caps::set_dilDrops(c.dilDrops);
     ui::Caps::set_openWith(c.openWith);
+    ui::Words::set_bin(os::words().bin);
+    ui::Words::set_system(os::words().system);
+    ui::Words::set_drive(os::words().drive);
+    ui::Words::set_drives(os::words().drives);
 }
 
 void push_settings()
@@ -6039,11 +6043,12 @@ void push_settings()
     ui::Cfg::set_accentBlue((int)(colour & 0xFF));
     ui::Cfg::set_accentOwn(own);
 
-    // The mouse wheel, for every list of every window: Windows' lines a notch,
-    // a row each (as Explorer scrolls; the speed's first choice), or a
+    // The mouse wheel, for every list of every window: the system's lines a
+    // notch, a row each (on Windows as Explorer scrolls; what each system has to
+    // follow: bridge_os.h follow_wheel(); the speed's first choice), or a
     // multiple of DIL's own step.
     {
-        static const float speeds[] = { 1.0f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f };   // [0]: Follow Windows
+        static const float speeds[] = { 1.0f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f };   // [0]: follow the system
         const int          sp       = cfg::i("wheel.speed");
         dil::WheelScroll   w;
         w.scale = speeds[sp >= 0 && sp < 6 ? sp : 3];
@@ -6062,10 +6067,9 @@ void push_settings()
     dil::screen::set_app_font_scale((float)(text + 1) / 16.0f);
     // The font: the app's own texts by set_app_font(), the controls' by the
     // default family. A name the system has no file for falls back to its own.
-    static const char* const fonts[] = { "", "Segoe UI", "Arial", "Calibri", "Verdana", "Tahoma", "Bahnschrift",
-                                         "Consolas", "CascadiaMono" };
+    // (The nine named ones are this system's: src/os.h Fonts.)
     const int         which  = cfg::i("ui.font");
-    const std::string family = which >= 0 && which < 9 ? std::string(fonts[which]) : cfg::s("ui.fontOther");
+    const std::string family = which >= 0 && which < 9 ? std::string(os::fonts().families[which]) : cfg::s("ui.fontOther");
     dil::font::set_app_font(family.c_str(), 0.0f);
     dil::font::set_default_family(family.empty() ? "sans-serif" : family.c_str());
     sys::set_text_render(cfg::i("ui.textRender"));
@@ -6810,6 +6814,7 @@ bool start()
     commands::load();
     menus::migrate();   // (before the windows read the menus' order)
     push_caps();
+    sys::follow_wheel();   // (before the settings: wheel.speed's "follow the system")
     push_settings();
     sessions::load();   // (after push_settings(): its times are written as the settings say)
     cfg::on_change(&settings_changed);
@@ -9159,7 +9164,7 @@ std::function<void(bool)> purged(int pane)
 {
     return [pane](bool ok) {
         if (!ok)
-            note(pane, "Not everything could be deleted from the Recycle Bin (in use, or no access)", 6000);
+            note(pane, os::worded("Not everything could be deleted from the {bin} (in use, or no access)"), 6000);
         refresh(pane);
     };
 }
@@ -9459,8 +9464,8 @@ void transfer_into(int pane, const std::vector<fx::PathStr>& paths, const fx::Pa
         for (const fx::PathStr& p : paths)
             from_bin = from_bin || bin::in_bin(p);
     if (bin::in_bin(dest) || from_bin) {
-        note(pane, from_bin ? "Items in the Recycle Bin are not copied or moved: restore them first"
-                            : "Nothing is copied or moved into the Recycle Bin: delete it instead", 5000);
+        note(pane, os::worded(from_bin ? "Items in the {bin} are not copied or moved: restore them first"
+                            : "Nothing is copied or moved into the {bin}: delete it instead"), 5000);
         if (then)
             then(false);
         return;
@@ -9679,7 +9684,7 @@ void restore(int pane, const std::vector<int>& rows)
         note(pane, unknown == paths.size()
                        ? std::string("Where it was deleted from is not known: nothing was restored")
                        : (unknown == 1 ? std::string("1 item was") : std::to_string(unknown) + " items were") +
-                             " left in the Recycle Bin: where it was deleted from is not known",
+                             os::worded(" left in the {bin}: where it was deleted from is not known"),
              6000);
     // The folders on the way are made off the frame thread (the place it was
     // deleted from may be a share that answers after seconds), each noted when
@@ -9746,7 +9751,7 @@ void empty_bin(int pane)
         return;
     bin::empty([pane](bool ok) {
         if (!ok)
-            note(pane, "The Recycle Bin could not be emptied completely (an item in use, or no access)", 6000);
+            note(pane, os::worded("The {bin} could not be emptied completely (an item in use, or no access)"), 6000);
         refresh(pane);
     });
 }
@@ -10037,7 +10042,7 @@ void compute_hashes(int pane, const std::vector<int>& rows, bool open)
     if (!p || p->closed || hash_algo(*p) < 0 || deep_view(*p))
         return;
     if (!hash_here(*p)) {
-        note(pane, "Hashes are not worked out on this kind of drive (Settings, File list)", 5000);
+        note(pane, os::worded("Hashes are not worked out on this kind of {drive} (Settings, File list)"), 5000);
         return;
     }
     Listing& l = writable(*p);
@@ -10691,7 +10696,7 @@ bool path_can_make(const std::string& path) { return can_make_in(widen(path)); }
 
 void cant_change(int pane)
 {
-    note(pane, "Not here: drives, shares and storages are not renamed, moved, deleted or zipped from this list", 5000);
+    note(pane, os::worded("Not here: {drives}, shares and storages are not renamed, moved, deleted or zipped from this list"), 5000);
 }
 
 std::string this_pc_path() { return narrow(fx::PathStr(shellfolder::kThisPC)); }
@@ -11109,7 +11114,7 @@ void edit_props(int pane, const std::vector<int>& rows)
         return;
     }
     if (bin::in_bin(p->path)) {
-        note(pane, "Nothing in the Recycle Bin is changed: restore it first", 4000);
+        note(pane, os::worded("Nothing in the {bin} is changed: restore it first"), 4000);
         return;
     }
     std::vector<fx::PathStr> paths = paths_of(*p, rows);

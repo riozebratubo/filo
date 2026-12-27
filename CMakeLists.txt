@@ -1,8 +1,9 @@
 #
-# Filo -- a file explorer for Windows, built to be the fastest and leanest it
-# can be: folders are read straight through the NT directory API on a worker,
-# the list is a lazy model over compact records, and every window is one more
-# Window of the same process. Windows only.
+# Filo -- a file explorer, built to be the fastest and leanest it can be:
+# folders are read straight through the system's directory call on a worker
+# (the NT directory API on Windows), the list is a lazy model over compact
+# records, and every window is one more Window of the same process. Windows,
+# Linux and macOS: one backend a system behind the shared half (below).
 #
 # From a DIL checkout beside this folder (the exe goes to its out\filo-win64\filo.exe):
 #

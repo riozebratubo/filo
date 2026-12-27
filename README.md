@@ -1,12 +1,16 @@
 # Filo
 
-**Fi-lo because qui-lo. A fast, lean file explorer for Windows.**
+**Fi-lo because qui-lo. A fast, lean file explorer for Windows, Linux and macOS.**
 
 Filo is one small `.exe`, no need to install it and it needs no runtime. It opens a folder with half a million files in an instant, has undo for every file operation, a copy queue that knows your disks, batch rename, your own commands triggered by hotkeys and fast phone browsing that you can cancel. The last one alone may restore your love for Android.
 
+Filo began on Windows, and Windows is where it is released and where everything below holds. It now builds and runs on Linux and macOS too, from the same code: see [On Linux and macOS](#on-linux-and-macos) for what is the same there and what is not.
+
 ## Download
 
-Get it here: https://github.com/riozebratubo/filo/releases/download/1.0.2/filo.exe.
+Windows: get it here: https://github.com/riozebratubo/filo/releases/download/1.0.2/filo.exe.
+
+Linux and macOS: there is no release yet. [Build it](#building-filo): it is one command.
 
 ---
 
@@ -31,7 +35,7 @@ Get it here: https://github.com/riozebratubo/filo/releases/download/1.0.2/filo.e
 
 ### Filo is really fast
 
-- **Folders are read through the NT directory API** on a worker thread, Filo windows are responsive the whole time
+- **Folders are read through the system's fastest call** (the NT directory API on Windows, `getdents64` and `statx` on Linux, `getattrlistbulk` on macOS) on a worker thread, Filo windows are responsive the whole time
 - **Changes show up quickly** Each window watches its folder and applies new, removed and renamed items in place, not affecting your selection and scroll position
 - **Folder sizes all the time (when we can)** in the background for the folder you're looking at. They stay up to date as things change and you can choose where it happens: SSDs, hard disks, network shares
 - **One process for all the windows** A new window opens quickly when you need it
@@ -43,22 +47,22 @@ Get it here: https://github.com/riozebratubo/filo/releases/download/1.0.2/filo.e
 
 ### File operations you can trust
 
-- **Undo and redo everything.** Copy, move, rename, new, delete (restored from the Recycle Bin), batch rename and property edits. There's one journal for all windows, with no limit on undo steps.
+- **Undo and redo everything.** Copy, move, rename, new, delete (restored from the Recycle Bin, or the Trash), batch rename and property edits. There's one journal for all windows, with no limit on undo steps.
 - **A queue that knows your disks.** Jobs on the same physical disk (or the same server) take turns instead of thrashing it. Jobs on different disks run side by side. A waiting job can be cancelled, moved up or down, or started now.
 - **One progress window for everything,** with pause and cancel. You can close the last window and let the jobs finish in the background.
 - **A real conflict dialog:** replace, skip, keep both, or replace if newer, for one name or all of them. It shows sizes and dates, and folders are merged.
-- Prefer Windows' own progress and conflict dialogs? One setting each.
+- On Windows, prefer its own progress and conflict dialogs? One setting each.
 
 ### Tools Explorer never had
 
 - **Batch rename** (F2 on several items, or `Ctrl+Shift+R`): `[N]` name, `[E]` extension, `[C]` counter (start, step, digits), `[YMD]` and `[hms]` modified date and time, `[P]` parent folder. Find and replace, plain or regex, and case changes. A live preview marks clashes in red, and the whole rename is one undo step.
 - **Your own commands.** Run any program on the selection with a hotkey, from the context menu or from the toolbar. Placeholders: `{items}` `{item}` `{folder}` `{name}` `{stem}` `{ext}`. A command can run once for all items or once per item, and can be limited to files, folders or extensions.
-- **Edit files properties** (`Alt+Enter`): created, modified and accessed dates; Read-only, Hidden, System, Archive and Not indexed (three-state across a selection); NTFS compression and EFS encryption; cloud files pinned or unpinned. It works on many items at once, optionally including everything inside the selected folders, and the edit is one undo step.
+- **Edit files properties** (`Alt+Enter`): created, modified and accessed dates; Read-only, Hidden, System, Archive and Not indexed (three-state across a selection); NTFS compression and EFS encryption; cloud files pinned or unpinned. On Linux and macOS: the dates, the permission bits, the owner and the group. It works on many items at once, optionally including everything inside the selected folders, and the edit is one undo step.
 - **Zip built in.** Compress to `.zip`, extract here, extract to a folder, extract to.
 
 ### Stellar phones and cameras handling
 
-Windows' handling of phones (MTP) is slow, hangs, and can't really be cancelled. Filo talks to phones, tablets, cameras and players **itself**:
+Windows' handling of phones (MTP) is slow, hangs, and can't really be cancelled. Filo talks to phones, tablets, cameras and players **itself** (on Windows only, for now):
 
 - A **Devices** section in the tree, and a tile for each storage.
 - Listings are cached and kept fresh by the device's own events. Thumbnails come from the device.
@@ -71,12 +75,12 @@ Windows' handling of phones (MTP) is slow, hangs, and can't really be cancelled.
 - **A settings window that covers everything:** fonts, text size, row height, accent and background colours, zebra rows, date and size formats, tree sections (Pinned, Recent, This PC, Devices, Places, Storage), the search bar's position, where new windows open, and more. It has its own search, and changes apply immediately.
 - **Every action can be rebound,** with a main and an alternative key for each. Clashes are shown, and you can reset one key or all of them.
 - **Windows remember their places.** Each numbered window comes back where you left it, with its tree width and columns, on the right monitor. The last session can reopen too.
-- Light, dark or follow Windows, with the system accent colour.
+- Light, dark or follow the system, with the system accent colour.
 
 ### Portable and plain by design
 
-- Settings, keys and commands are readable JSON in `%APPDATA%\Filo`. Edit them by hand while Filo runs, and it picks the changes up.
-- Put a `settings.json` next to `filo.exe` and Filo becomes **portable**. Everything stays in that folder.
+- Settings, keys and commands are readable JSON in `%APPDATA%\Filo` (`~/.config/filo` on Linux, `~/Library/Application Support/Filo` on macOS). Edit them by hand while Filo runs, and it picks the changes up.
+- Put a `settings.json` next to `filo.exe` and Filo becomes **portable**. Everything stays in that folder. (On Linux: next to the program, or next to the `.AppImage` file. Not on macOS, where that would be inside the app's bundle.)
 
 ---
 
@@ -109,6 +113,8 @@ Filo opens **new windows, not tabs**, and has **no split pane and no preview pan
 
 All of them can be changed under **Settings → Keys**.
 
+On macOS the defaults are the Mac's own where it has one, with Command for Ctrl: `Cmd+[` / `Cmd+]` back and forward, `Cmd+R` refresh, `Shift+Cmd+G` type a path, `Cmd+I` edit properties, `Cmd+Backspace` delete, `Option+Cmd+Backspace` delete for good, `Cmd+1` / `2` / `3` the views, `Shift+Cmd+.` hidden items. The key above stays as each action's second key.
+
 ---
 
 ## Getting started
@@ -116,13 +122,40 @@ All of them can be changed under **Settings → Keys**.
 1. Download `filo.exe` from [Releases](../../releases).
 2. Run it. There's nothing to install.
 
-**Requirements:** Windows 10 or 11, 64-bit.
+**Requirements:** Windows 10 or 11, 64-bit. Built from source: Linux (x86_64 or arm64; checked on GNOME, Wayland), macOS 12 or later (Apple Silicon or Intel).
+
+---
+
+## On Linux and macOS
+
+The same Filo, from the same code: the windows, the tree, type-to-filter and search, sorting and views, sessions, the settings window, keys, the palette, batch rename, your own commands, zip, the copy queue with pause and resume, undo and redo. Each system does the system's part its own way:
+
+| | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Deleted items | Recycle Bin | the desktop's Trash (freedesktop.org), per volume | the system's Trash |
+| Live folders | change notifications, the NTFS journal | inotify | FSEvents |
+| Copies | `CopyFile2`, Windows' own engine behind Filo's | reflink where the volume can, `copy_file_range` | `clonefile` on APFS, `copyfile` |
+| Properties | dates, attributes, compression, encryption, cloud pins | dates, permission bits, owner, group | the same as Linux |
+| "Permission denied" | Windows' own prompt | "Try as administrator" (polkit) | "Try as administrator" (the system's prompt) |
+| Icons and thumbnails | the shell's | the icon theme, the desktop's thumbnail cache | the workspace's, Quick Look |
+| "Open with" | the shell's menu | Filo's own list, from the desktop's applications | Filo's own list, from Launch Services |
+| Tree's first section | This PC: the drives | Computer: Home, File System, the mounts | Locations: Home, Applications, iCloud Drive, the volumes |
+| Mouse wheel "follow the system" | the mouse settings' lines | KDE's lines; 3 elsewhere | the system's scrolling speed |
+
+Not there (yet, or by nature):
+
+- **Phones and cameras (MTP)** are Windows only for now.
+- **The system's own context menu and Properties window**, This PC and Network as places, and the choice of Windows' copy engine and dialogs: those are the Windows shell's. Filo's own menu is the menu.
+- **On macOS:** applications and other bundles show as one item and open as one; the Trash lists what Filo put there (everything, once Filo has Full Disk Access); Finder tags, Finder extensions and Spotlight are not used.
+- **On Linux:** a volume where no trash can be made refuses Delete and says so (Shift+Delete deletes for good); hidden means a dot-name.
+
+These two are young next to the Windows one: built and tried by scripts on one machine each, with less of the by-hand use the Windows build has had. Keep backups, as always.
 
 ---
 
 ## Built with
 
-Filo is written in C++ on top of the Windows API, with its UI built on [DIL](https://github.com/riozebratubo/dil), my own UI framework (MIT). Zip support uses [miniz](https://github.com/richgel999/miniz) (MIT). The full list of third-party code and licences is on the **About** page in Settings.
+Filo is written in C++ on top of each system's own API (Win32 and NT, Linux's system calls, Cocoa and Darwin), with its UI built on [DIL](https://github.com/riozebratubo/dil), my own UI framework (MIT). Zip support uses [miniz](https://github.com/richgel999/miniz) (MIT). The full list of third-party code and licences is on the **About** page in Settings.
 
 ### Open source
 
@@ -140,7 +173,9 @@ Copyright © 2026 riozebratubo.
 
 ## Building Filo
 
-Filo is a Windows app built with [DIL](https://github.com/riozebratubo/dil), and it is DIL's build script that builds it. So you set up DIL first, then point it at this folder.
+Filo is built with [DIL](https://github.com/riozebratubo/dil), and it is DIL's build script that builds it, on each system. So you set up DIL first, then point it at this folder.
+
+### On Windows
 
 **1. Get DIL and Filo, side by side.**
 
@@ -167,6 +202,22 @@ cd dil
 The result is `out\filo-win64\filo.exe` inside the DIL folder. Add `-Run` to start it once it is built, or `-Compiler msvc` to build with `cl.exe` instead of clang-cl.
 
 `-LocalDil` builds against the DIL you just cloned. Filo's folder need not be beside DIL's: give `build.ps1` its path, wherever it is. To open Filo in an IDE or run `cmake` by hand instead, put a `dil-root.txt` in this folder whose first line is the path to your DIL checkout (it is in `.gitignore`); DIL's BUILD.md, "Which DIL builds an app", has the details.
+
+### On Linux and macOS
+
+The same three steps, with DIL's shell scripts:
+
+```sh
+git clone https://github.com/riozebratubo/dil
+git clone https://github.com/riozebratubo/filo
+cd dil
+./install-deps-linux.sh --no-android      # Linux, once (--dry-run shows what it would do)
+./install-deps-macos.sh                   # macOS, once (Xcode's command-line tools)
+./build.sh ../filo --platform linux --local-dil
+./build.sh ../filo --platform macos --local-dil
+```
+
+Linux gives an AppImage under `out/` (`--no-appimage` stops at the plain program in `out/filo-linux-<arch>/`). macOS gives `out/filo-macos/Filo.app` and its zip: universal, ad hoc signed. Add `--run` to start what was built.
 
 ## Donations are welcome
 

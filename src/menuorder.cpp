@@ -126,7 +126,7 @@ const Def kDefs[] = {
     { "restore",       "Restore",              nullptr,                          RItems | RBin, 0 },
     { "restoreWhole",  "Restore whole folder", nullptr,                          RBinSub, 0 },
     { "purge",         "Delete permanently",   nullptr,                          RItems | RBin, 0 },
-    { "emptyBin",      "Empty Recycle Bin",    nullptr,                          RBinTop, NBinFilled },
+    { "emptyBin",      "Empty {bin}",          nullptr,                          RBinTop, NBinFilled },
     { "sizeStorage",   "Calculate folder sizes on this storage", nullptr,        RStorage, 0 },
     { "showOps",       nullptr,                nullptr,                          0, 0 },
     { "settings",      nullptr,                nullptr,                          0, 0 },
@@ -326,7 +326,7 @@ bool enabled_by(int need, int ctx, int view, int which)
 
 std::string menu_text(const Def& d)
 {
-    return d.text ? std::string(d.text) : keys::label_of(d.key);
+    return d.text ? os::worded(d.text) : keys::label_of(d.key);
 }
 
 // Where an entry shows, said on the Menus page (only the narrower places: most
@@ -339,9 +339,9 @@ std::string note_of(const Def& d, int which)
     if (d.rule & RBinSub)
         return "only inside a deleted folder";
     if (d.rule & RBinTop)
-        return "only in the Recycle Bin";
+        return os::worded("only in the {bin}");
     if (d.rule & RBin)
-        return "only in the Recycle Bin";
+        return os::worded("only in the {bin}");
     if (d.rule & RStorage)
         return "only on a phone's storage";
     if (d.rule & RZipOne)

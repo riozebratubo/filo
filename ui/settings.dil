@@ -1624,7 +1624,7 @@ SettingsWindow : Window {
             // (Past the menu switch's own width: a large text size ran the two together.)
             Switch { id: edToolbar; x: edBox.toolbarBelow ? edBox.fx : edBox.toolbarX; y: edBox.toolbarBelow ? edBox.menuY + sw.edStep : edBox.menuY; text: dTr("Show it in the top bar") }
             // Off: not in the menu or the bar inside the Recycle Bin, and its hotkey does nothing there.
-            Switch { id: edBin; x: edBox.fx; y: edBox.binY; text: dTr("Also in the Recycle Bin (gets the bin's own file names)") }
+            Switch { id: edBin; x: edBox.fx; y: edBox.binY; text: dTr("Also in the %1 (gets the bin's own file names)").arg(Words.bin) }
 
             Text { x: 0; y: edBox.onlyY + edBox.labelDy; width: edBox.fx - 6; elide: Text.ElideRight; text: dTr("Only for"); font.pixelSize: Cfg.fontSize - 1; color: Theme.textSecondary }
             ComboBox {

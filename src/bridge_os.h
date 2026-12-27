@@ -123,6 +123,14 @@ PathStr pick_folder(void* owner, const Char* title, const PathStr& dir);
 // (the setting ui.textRender); every text is drawn again when it changes.
 void set_text_render(int render);
 
+// "Mouse wheel speed"'s first choice follows the system: installs where DIL
+// asks how far a notch goes there (dil::set_wheel_lines_hook), once, at start.
+// Windows: nothing to install, DIL's host reads the mouse settings' lines.
+// Linux: KDE's lines a notch; no other desktop has such a setting (3). macOS:
+// a row for each line the system counts -- its scrolling speed is already in
+// what a notch says. (The setting's hint says which: src/os.h Words::wheel.)
+void follow_wheel();
+
 // ---- windows and keys ---------------------------------------------------------------
 
 // The system's own window of a DIL window (dil::Item's address as the windows

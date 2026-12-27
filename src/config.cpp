@@ -69,13 +69,13 @@ const Def kDefs[] = {
       "One window at the Start folder|The windows closed last|The loaded session's windows" },
     // (Was start.folder, without "by window number": parse_file.)
     { "start.from", "General", "Start folder", "What a new Filo shows when it is not given a folder. By window number: the first window opens the folder the first window showed last, the second the second's, and so on.", Choice, 4, 0, 0,
-      "Home folder|The folder shown last|The folder shown last by window number|The folder below|This PC (drive tiles)" },
+      "Home folder|The folder shown last|The folder shown last by window number|The folder below|{computer} ({drive} tiles)" },
     { "start.custom", "General", "Custom start folder", "Used when Start folder is \"The folder below\".", Text, 0, 0, 0, "" },
     { "nav.return", "General", "Coming back to a folder", "Backspace, Back and Forward: the item you were on, at the same height on screen as you left it (wherever the folder's order has moved it since), or the same scroll position as before.", Choice, 0, 0, 0,
       "The item at the same height|The same scroll position" },
     // (Follow Windows was a switch of its own, wheel.followWindows: parse_file.)
-    { "wheel.speed", "General", "Mouse wheel speed", "How far a notch scrolls. Follow Windows: as many rows as Windows' mouse settings say (\"lines to scroll at a time\"; a page when set to one screen), as Explorer does. 1x is a seventh of the list's height.", Choice, 3, 0, 0,
-      "Follow Windows|1x|1.5x|2x|3x|4x" },
+    { "wheel.speed", "General", "Mouse wheel speed", "How far a notch scrolls. Follow {system}: {wheel follows}. 1x is a seventh of the list's height.", Choice, 3, 0, 0,
+      "Follow {system}|1x|1.5x|2x|3x|4x" },
     { "watch.mode", "General", "How folders are followed", "How a window hears what changes in the folder it shows. A handle of its own: the folder is kept open -- reliable everywhere, but while a window shows a folder no other program can rename or move the folders above it (Filo's own operations can). The drive's root: nothing is kept open inside folders; each drive is listened to once, for all its windows, and every file change on that drive passes through Filo. The change journal: nothing is kept open either; Windows' own record of changes is read (NTFS drives; one without it goes by its root). It gives no names, so Filo asks each changed file's name, and reads the folder again when a file is gone before it could. Shares always keep a handle of their own. The tree is not affected.", Choice, 0, 0, 0,
       "A handle of its own on each folder|The drive's root|The change journal (NTFS)" },
     { "nav.keysFromChild", "General", "Arrow keys go on from the folder you came from", "Coming back to a folder where the one you came from has moved (its size or date changed while you were inside): the arrow keys go on from it, wherever it went. Off: from the row above where the view came back to.", Bool, 0, 0, 0, "" },
@@ -83,19 +83,19 @@ const Def kDefs[] = {
     // ---- Appearance
     { "ui.fontSize", "Appearance", "Text size", "The size of the names in the file list; every other text follows it. One decimal: 16.5.", Int, 160, 90, 280, "",
       nullptr, nullptr, false, nullptr, nullptr, false, true },
-    { "theme", "Appearance", "Colours", "Light, dark, or whatever Windows is set to.", Choice, 0, 0, 0, "As Windows|Light|Dark" },
+    { "theme", "Appearance", "Colours", "Light, dark, or whatever {system} is set to.", Choice, 0, 0, 0, "As {system}|Light|Dark" },
     { "ui.accent", "Appearance", "Accent colour", "The colour of the selection, of what is switched on and of what has the keyboard.", Choice, 0, 0, 0,
-      "As Windows|Blue|Teal|Green|Olive|Orange|Red|Pink|Purple|Graphite|Another, given below" },
+      "As {system}|Blue|Teal|Green|Olive|Orange|Red|Pink|Purple|Graphite|Another, given below" },
     { "ui.accentOther", "Appearance", "Another accent colour", "Picking one sets Accent colour to \"Another, given below\". + picks any colour.", Text, 0, 0, 0, "#2A7FD4",
       nullptr, "good" },
     { "ui.paneBackground", "Appearance", "File list and tree background", "Behind the file list and the tree. The first swatch is the theme's own, which follows light and dark; a colour picked is kept in both. + picks any colour.", Text, 0, 0, 0, "",
       nullptr, "own", false, nullptr,
       "#FFFFFF|#FAFAFA|#F5F5F5|#EDEDED|#EEEBE5|#E8ECF0|#2B2B2B|#1F1F1F|#181818|#101010|#2B2824|#22262B", true },
     { "ui.font", "Appearance", "Font", "The font of every text in Filo's windows, menus and settings.", Choice, 0, 0, 0,
-      "Windows' own (Segoe UI Variable)|Segoe UI|Arial|Calibri|Verdana|Tahoma|Bahnschrift|Consolas|Cascadia Mono|Another, named below" },
+      "{fonts}|Another, named below" },
     { "ui.textRender", "Appearance", "Text rendering", "How letters become pixels. " DIL_WIN_APP_NAME "'s own: smooth and slightly soft. DirectWrite: Windows' hinted letters, sharp, in grey. DirectWrite + ClearType: as Explorer draws them, with coloured edges for the screen's subpixels.", Choice, 2, 0, 0,
       DIL_WIN_APP_NAME "'s own (smooth)|DirectWrite|DirectWrite + ClearType" },
-    { "ui.fontOther", "Appearance", "Another font", "Used when Font is \"Another, named below\": the font's name as its file in C:\\Windows\\Fonts is called, without .ttf (\"georgia\", \"candara\").", Text, 0, 0, 0, "" },
+    { "ui.fontOther", "Appearance", "Another font", "Used when Font is \"Another, named below\": {font other}.", Text, 0, 0, 0, "" },
     { "ui.pathElide", "Appearance", "Long folder names in the path", "When the path does not fit its box, the longest folder names are cut short first: where a name is cut (the full name shows when the mouse is over it).", Choice, 2, 0, 0,
       "At the start|Between the start and the middle|In the middle|Between the middle and the end|At the end" },
     { "ui.scrollbarsAlways", "Appearance", "Keep scroll bars on screen", "Every scroll bar stays shown while there is something to scroll, without fading. Off: they fade after the time below.", Bool, 1, 0, 0, "" },
@@ -103,8 +103,8 @@ const Def kDefs[] = {
 
     // ---- File list
     { "list.rowHeight", "File list", "Row height", "The height of a row of the file list and the tree (never less than the text size needs).", Int, 28, 16, 64, "" },
-    { "list.icons", "File list", "Icons", "Windows' own icon for each kind of file, or one plain glyph for files and one for folders (the leanest).", Choice, 0, 0, 0,
-      "Windows icons|Plain glyphs" },
+    { "list.icons", "File list", "Icons", "{system's} own icon for each kind of file, or one plain glyph for files and one for folders (the leanest).", Choice, 0, 0, 0,
+      "{system} icons|Plain glyphs" },
     { "list.ownIcons", "File list", "Programs and shortcuts show their own icon", "Read from each .exe, .lnk and .ico when its row comes into view. Off: one icon a kind of file.", Bool, 1, 0, 0, "" },
     { "list.clickRename", "File list", "A click on a selected name renames it", "In the details view: a second, slow click on the name of the selected item lets it be typed, as F2 does. A double click still opens it.", Bool, 1, 0, 0, "" },
     { "list.showHidden", "File list", "Show hidden items", "Files and folders with the Hidden attribute, drawn dimmed.", Bool, 1, 0, 0, "" },
@@ -117,7 +117,7 @@ const Def kDefs[] = {
       "list.zebra", "pastelgood", true, "#00000000|#FFFFFF" },
     { "list.foldersFirst", "File list", "Folders first", "Folders above files, whatever the list is sorted by.", Bool, 1, 0, 0, "" },
     { "list.dateFormat", "File list", "Dates", "How the Modified and Created columns are written.", Choice, 0, 0, 0,
-      "2026-11-16 14:02|As Windows writes short dates" },
+      "2026-11-16 14:02|As {system} writes short dates" },
     { "list.sizeFormat", "File list", "Sizes", "How the Size column is written.", Choice, 0, 0, 0,
       "Adaptive (1.20 MB)|Kilobytes (1,229 KB)|Bytes (1,258,291)" },
     { "sizes.calculate", "File list", "Calculate folder sizes", "Each folder's size is added up in the background when its parent is shown, and kept up to date while it is. The kinds of drive below say where.", Bool, 1, 0, 0, "" },
@@ -141,21 +141,21 @@ const Def kDefs[] = {
     { "list.sort", "Views", "Sorting of a folder not set up", "What a folder is sorted by until you sort it yourself.", Choice, 0, 0, 0, "Name|Modified|Type|Size|Created|Extension|Attributes" },
     { "list.sortDescending", "Views", "...descending", "Z to A, newest or largest first.", Bool, 0, 0, 0, "" },
     { "view.perFolder", "Views", "Remember the view of each folder", "Off: a window keeps its view as you browse.", Bool, 1, 0, 0, "" },
-    { "view.thumbnails", "Views", "Thumbnails", "In the Icons view: Windows' own thumbnails (pictures, videos, documents...), or only icons.", Choice, 0, 0, 0,
+    { "view.thumbnails", "Views", "Thumbnails", "In the Icons view: {system's} own thumbnails (pictures, videos, documents...), or only icons.", Choice, 0, 0, 0,
       "Everywhere|On local disks only|Never: icons only" },
     { "view.deviceThumbnails", "Views", "Thumbnails on phones and cameras", "In the Icons view of a device's folder: the small pictures the device keeps of its photos and videos. They wait while a copy to or from that device runs, so it keeps its full speed.", Bool, 1, 0, 0, "" },
 
     // ---- Tree
     { "tree.show", "Tree", "Show the tree in new windows", "The tree can be shown or hidden in each window with the bar's first button.", Bool, 1, 0, 0, "" },
     { "tree.pinned", "Tree", "Pinned section", "Desktop, Documents, Downloads and the other pinned folders.", Bool, 1, 0, 0, "" },
-    { "tree.thisPC", "Tree", "This PC section", "The drives, each opening to its folders.", Bool, 1, 0, 0, "" },
-    { "tree.overview", "Tree", "This PC drive tiles", "A \"This PC\" row first in the This PC section: every drive and how full it is, as tiles in the file list. Up from a drive goes there (else to Windows' This PC). Also a choice of Start folder.", Bool, 1, 0, 0, "" },
+    { "tree.thisPC", "Tree", "{computer} section", "The {drives}, each opening to its folders.", Bool, 1, 0, 0, "" },
+    { "tree.overview", "Tree", "{computer} {drive} tiles", "A \"{computer}\" row first in the {computer} section: every {drive} and how full it is, as tiles in the file list. Up from a {drive} goes there (else to Windows' This PC). Also a choice of Start folder.", Bool, 1, 0, 0, "" },
     { "tree.devices", "Tree", "Devices section", "Phones, tablets, cameras and players connected by USB, each opening to its storages and folders. Filo speaks to them itself (MTP): listings, copies and thumbnails do not wait for each other, and any copy can be stopped.", Bool, 1, 0, 0, "" },
     { "tree.recent", "Tree", "Recent section", "The folders gone to last, newest first. The palette (Ctrl+P) finds them too.", Bool, 1, 0, 0, "" },
     { "tree.recentCount", "Tree", "Recent folders shown", "How many the Recent section lists.", Int, 10, 1, 50, "", "tree.recent" },
     { "tree.places", "Tree", "Places section", "This PC (with phones and other devices), the network and the Recycle Bin.", Bool, 1, 0, 0, "" },
-    { "tree.storage", "Tree", "Storage section", "The drives and how full they are, at the bottom.", Bool, 1, 0, 0, "" },
-    { "tree.keepOpen", "Tree", "Keep opened folders between sessions", "Each numbered window opens the tree's drives and folders as it left them. Off: the tree starts closed, opened only down to the folder shown.", Bool, 0, 0, 0, "" },
+    { "tree.storage", "Tree", "Storage section", "The {drives} and how full they are, at the bottom.", Bool, 1, 0, 0, "" },
+    { "tree.keepOpen", "Tree", "Keep opened folders between sessions", "Each numbered window opens the tree's {drives} and folders as it left them. Off: the tree starts closed, opened only down to the folder shown.", Bool, 0, 0, 0, "" },
     { "tree.follow", "Tree", "Follow the folder shown", "The tree opens down to the window's folder and keeps it in view.", Bool, 1, 0, 0, "" },
     { "tree.zebra", "Tree", "Zebra rows", "Every other row of the tree a shade apart. Its two colours are below.", Bool, 0, 0, 0, "" },
     { "tree.zebraFirst", "Tree", "Zebra first colour", "The first, third, fifth... row of the tree. Transparent: no colour. Auto: the tree's own background.", Text, 0, 0, 0, "",
@@ -192,14 +192,14 @@ const Def kDefs[] = {
     // ---- File operations
     { "ops.engine", "File operations", "Engine for copies, moves and deletes for good", "Filo's own: many files at once (more on SSDs, fewer on hard disks), big files first; a move to another drive deletes each original only once its copy checks out; a copy cut off when Filo was killed can be resumed at the next start. It works with Filo's own progress window and, for copies and moves, Filo's own dialog for names already taken. What it cannot do -- links and junctions inside, files in use or needing administrator rights -- goes to Windows' engine at the end. The Recycle Bin is always Windows'. Windows': Explorer's engine for everything.", Choice, 0, 0, 0,
       "Filo's own|Windows'" },
-    { "ops.confirmDelete", "File operations", "Ask before moving to the Recycle Bin", "Filo asks before Delete moves the selected items to the Recycle Bin.", Bool, 1, 0, 0, "" },
-    { "ops.confirmDeleteForever", "File operations", "Ask before deleting for good", "Filo asks before the selected items are deleted without the Recycle Bin (Shift+Delete).", Bool, 1, 0, 0, "" },
-    { "ops.recycle", "File operations", "Delete moves to the Recycle Bin", "Off: the Delete key deletes for good, as Shift+Delete always does (Filo asks first, unless \"Ask before deleting for good\" is off).", Bool, 1, 0, 0, "" },
+    { "ops.confirmDelete", "File operations", "Ask before moving to the {bin}", "Filo asks before Delete moves the selected items to the {bin}.", Bool, 1, 0, 0, "" },
+    { "ops.confirmDeleteForever", "File operations", "Ask before deleting for good", "Filo asks before the selected items are deleted without the {bin} (Shift+Delete).", Bool, 1, 0, 0, "" },
+    { "ops.recycle", "File operations", "Delete moves to the {bin}", "Off: the Delete key deletes for good, as Shift+Delete always does (Filo asks first, unless \"Ask before deleting for good\" is off).", Bool, 1, 0, 0, "" },
     { "ops.progress", "File operations", "Progress of copies, moves, deletes and zips", "Filo's own window: every operation in one window, with pause, cancel and the queue. Windows' window: the one Explorer shows.", Choice, 0, 0, 0,
       "Filo's own window|Windows' progress window" },
     { "ops.progressStays", "File operations", "Progress window stays after the last one ends", "How long Filo's own progress window stays once every operation in it has finished well, so the finished rows can be read. One that failed stays until it is dismissed.", Choice, 2, 0, 0,
       "Goes at once|0.5 seconds|1 second|2 seconds|3 seconds|4 seconds|5 seconds|10 seconds" },
-    { "ops.taskbarProgress", "File operations", "Show progress on the taskbar button", "The taskbar button of the window an operation was started from shows how far it is: green as it goes, yellow while it is paused or asks about a name, red when it failed (until it is dismissed). While Filo's progress window is open, its own button shows it. Not for operations shown in Windows' progress window.", Bool, 1, 0, 0, "" },
+    { "ops.taskbarProgress", "File operations", "Show progress on the {bar}", "{bar hint}", Bool, 1, 0, 0, "" },
     { "ops.conflicts", "File operations", "When a name is already taken", "Filo's own dialog: replace, skip, keep both or replace if newer, for one name or all of them; folders are merged. Windows' dialog: the one Explorer shows.", Choice, 0, 0, 0,
       "Filo's own dialog|Windows' dialog" },
     { "ops.queue", "File operations", "Queue operations that share a disk", "A copy, move, delete or zip waits while another one works on any of the same physical disks, then starts; those on other disks run at once. A move within one drive never waits.", Bool, 1, 0, 0, "" },
@@ -293,7 +293,7 @@ int clamp(const Def& d, int v)
     if (d.kind == Bool)
         return v ? 1 : 0;
     if (d.kind == Choice) {
-        const int n = (int)split(d.text).size();
+        const int n = (int)split(os::worded(d.text).c_str()).size();   // ("{fonts}" is nine names)
         return v < 0 || v >= n ? d.def : v;
     }
     return v < d.min ? d.min : v > d.max ? d.max : v;
@@ -358,7 +358,8 @@ fx::PathStr flat_name(fx::PathStr dir)
 }
 
 // Beside the exe when a settings.json is there: a portable Filo. Otherwise
-// %APPDATA%\Filo\<the exe's folder, flat>. Worked out on first use: what
+// %APPDATA%\Filo\<the exe's folder, flat> (~/.config/filo, ~/Library/Application
+// Support/Filo: one folder a user there). Worked out on first use: what
 // asked before load() (the device asides, at start) got "" and wrote at the
 // drive's root.
 fx::PathStr folder_now()
@@ -371,12 +372,15 @@ fx::PathStr folder_now()
     const size_t cut    = beside.find_last_of(fx::kSep);
     if (cut != fx::PathStr::npos)
         beside.erase(cut);
-    if (!beside.empty() && os::attrs(long_path(beside + FX_SEP FX_T("settings.json"))) != os::kAttrNone)
-        g_folder = beside;
+    // (Where a portable one's would be, and the folder's name otherwise, are
+    // the system's to say: src/os.h portable_folder(), settings_leaf().)
+    const fx::PathStr own = beside.empty() ? beside : os::portable_folder(beside);
+    if (!own.empty() && os::attrs(long_path(own + FX_SEP FX_T("settings.json"))) != os::kAttrNone)
+        g_folder = own;
     else {
         const fx::PathStr roaming = os::known_folder(os::Folder::Settings, os::Known::Made);
         if (!roaming.empty())
-            g_folder = roaming + FX_SEP FX_T("Filo") FX_SEP + flat_name(beside);
+            g_folder = roaming + FX_SEP + os::settings_leaf(flat_name(beside));
         else
             g_folder = beside;
     }
@@ -455,7 +459,7 @@ std::string value_text(const Def& d, int v, const std::string& text)
     if (d.kind == Bool)
         return v ? "on" : "off";
     if (d.kind == Choice) {
-        const std::vector<std::string> names = split(d.text);
+        const std::vector<std::string> names = split(os::worded(d.text).c_str());
         return std::to_string(v) + (v >= 0 && v < (int)names.size() ? " (" + names[v] + ")" : std::string());
     }
     if (d.tenths) {
@@ -781,8 +785,9 @@ ui::SettingRow row_of(const Def& d, bool with_category)
 {
     ui::SettingRow r;
     r.key   = d.key;
-    r.label = d.label;
-    r.hint  = with_category ? std::string(d.category) + "  -  " + d.hint : std::string(d.hint);
+    // (The texts name this system's things by src/os.h's words: "{bin}".)
+    r.label = os::worded(d.label);
+    r.hint  = with_category ? std::string(d.category) + "  -  " + os::worded(d.hint) : os::worded(d.hint);
     r.kind  = (int)d.kind;
     if (d.kind == Text)
         r.text = g_texts[d.key];
@@ -808,7 +813,7 @@ ui::SettingRow row_of(const Def& d, bool with_category)
     else if (strcmp(d.key, "ui.fontOther") == 0)
         r.browse = 2;   // a font
     if (d.kind == Choice)
-        r.choices = split(d.text);
+        r.choices = split(os::worded(d.text).c_str());
     // Start folder's last choice, Overview, only while Overview is on; set to
     // it meanwhile, the home folder is what starts (default_folder()) and shows.
     // When Filo starts' last choice, the loaded session, only while Sessions are
@@ -882,7 +887,7 @@ void refresh_rows()
         if (needle.empty() && strcmp(d.key, "start.windows") == 0 && g_ints["sessions.enabled"] != 0)
             continue;
         if (needle.empty() ? g_category == d.category
-                           : holds(d.label, needle) || holds(d.hint, needle) || holds(d.category, needle))
+                           : holds(os::worded(d.label).c_str(), needle) || holds(os::worded(d.hint).c_str(), needle) || holds(d.category, needle))
             rows.push_back(row_of(d, !needle.empty()));
     }
     // A search finds the Keys page's actions and the user's commands too (it

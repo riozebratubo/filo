@@ -23,6 +23,7 @@
 
 #include "dil/runtime/dil.h"
 #include "dil/runtime/dil_after.h"
+#include "dil/runtime/dil_flick.h"
 #include "dil/support/linux/dil_desktop_linux.h"
 #include "dil/runtime/dil_grab.h"
 #include "dil/runtime/dil_input.h"
@@ -563,6 +564,73 @@ PathStr pick_folder(void*, const Char* title, const PathStr& dir)
 }
 
 void set_text_render(int) {}
+
+// The lines a notch of the wheel scrolls, where the desktop has such a
+// setting: KDE's (System Settings, Mouse: "WheelScrollLines" under [KDE] in
+// kdeglobals, which Qt's programs follow). GNOME and the rest have none --
+// their programs scroll a fixed step -- so 3 there, the usual default. Asked
+// at each notch: the files are looked at again when one's date has changed.
+namespace {
+
+float kde_wheel_lines()
+{
+    static PathStr  files[2];
+    static int64_t  stamps[2] = { -1, -1 };
+    static float    lines     = 3.0f;
+    if (files[0].empty()) {
+        const PathStr config = os::known_folder(os::Folder::Settings);
+        files[0]             = config + "/kdeglobals";
+        files[1]             = config + "/kdedefaults/kdeglobals";
+    }
+    bool changed = false;
+    for (int i = 0; i < 2; ++i) {
+        struct stat st;
+        const int64_t now = ::stat(files[i].c_str(), &st) == 0 ? (int64_t)st.st_mtime * 1000000000LL + (int64_t)st.st_mtim.tv_nsec : 0;
+        changed           = changed || now != stamps[i];
+        stamps[i]         = now;
+    }
+    if (!changed)
+        return lines;
+    lines = 3.0f;
+    // (The user's own file first; the defaults' only where it does not say.)
+    for (int i = 0; i < 2; ++i) {
+        std::string text;
+        if (!stamps[i] || !os::read_file(files[i], text, 4 << 20))
+            continue;
+        bool   in_kde = false, found = false;
+        size_t at     = 0;
+        while (at < text.size() && !found) {
+            size_t end = text.find('\n', at);
+            if (end == std::string::npos)
+                end = text.size();
+            std::string line = text.substr(at, end - at);
+            at               = end + 1;
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t'))
+                line.pop_back();
+            if (!line.empty() && line[0] == '[')
+                in_kde = line == "[KDE]";
+            else if (in_kde && line.compare(0, 17, "WheelScrollLines=") == 0) {
+                const int n = atoi(line.c_str() + 17);
+                if (n >= 1 && n <= 100) {
+                    lines = (float)n;
+                    found = true;
+                }
+            }
+        }
+        if (found)
+            break;
+    }
+    return lines;
+}
+
+} // namespace
+
+void follow_wheel()
+{
+    if (os::env("XDG_CURRENT_DESKTOP").find("KDE") == PathStr::npos)
+        return;   // (DIL's own answer without a hook: 3)
+    dil::set_wheel_lines_hook(+[]() -> float { return kde_wheel_lines(); });
+}
 
 // ---- windows and keys ---------------------------------------------------------------
 

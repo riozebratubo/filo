@@ -517,10 +517,10 @@ std::string title_of(const Request& r)
     case Kind::Move: t = "Moving " + count_text(n, first) + " to " + narrow(to); break;
     case Kind::Recycle:
         // (A device has no Recycle Bin: what is on one is deleted.)
-        t = on_device ? "Deleting " + count_text(n, first) : "Moving " + count_text(n, first) + " to the Recycle Bin";
+        t = on_device ? "Deleting " + count_text(n, first) : "Moving " + count_text(n, first) + " to the " + os::words().bin;
         break;
     case Kind::Delete: t = "Deleting " + count_text(n, first); break;
-    case Kind::Restore: t = "Restoring " + count_text(n, first) + " from the Recycle Bin"; break;
+    case Kind::Restore: t = "Restoring " + count_text(n, first) + " from the " + os::words().bin; break;
     case Kind::Compress: t = "Compressing to " + narrow(leaf_of(r.zip)); break;
     case Kind::Extract: t = "Extracting " + narrow(leaf_of(r.zip)) + " to " + narrow(leaf_of(r.dest)); break;
     case Kind::Props: t = "Changing the properties of " + count_text(n, first) + (r.props.recursive ? " and what is inside" : ""); break;
