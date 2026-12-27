@@ -233,6 +233,8 @@ const Def kDefs[] = {
     { "menu.hashKeys", "", "", "", Bool, 0, 0, 0, "" },
     // ...and the mark entries (Mark / Unmark; Unmark all here in the folder menu), once.
     { "menu.markKeys", "", "", "", Bool, 0, 0, 0, "" },
+    // ...and "Open with", where Filo's menu lists the programs (os::Caps::openWith), once.
+    { "menu.openWithKey", "", "", "", Bool, 0, 0, 0, "" },
 };
 const int kCount = (int)(sizeof kDefs / sizeof *kDefs);
 

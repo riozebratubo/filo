@@ -423,6 +423,8 @@ bool offered(const std::string& action)
         { "restoreWhole", &os::Caps::trash },
         { "purge", &os::Caps::trash },
         { "emptyBin", &os::Caps::trash },
+        // The programs that open an item, where no menu of the system's lists them.
+        { "openWith", &os::Caps::openWith },
         // A phone's storage.
         { "sizeStorage", &os::Caps::devices },
     };

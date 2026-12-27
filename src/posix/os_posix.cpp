@@ -118,6 +118,7 @@ const Caps& caps()
         w.permissions   = true;
         w.trash          = true;   // src/posix/bin_posix.h
         w.trashPerVolume = true;
+        w.openWith       = true;   // src/linux/apps_linux.cpp
         w.dilDrops       = true;   // src/linux/dnd_linux.cpp
         w.caseSensitive = true;
         return w;

@@ -27,6 +27,7 @@
 #include "src/session.h"
 #include "src/sessions.h"
 #include "src/shellfolder.h"
+#include "src/openwith.h"
 #include "src/shellmenu.h"
 #include "src/sizes.h"
 #include "src/tree.h"
@@ -6006,6 +6007,7 @@ void push_caps()
     ui::Caps::set_taskbarPerWindow(c.taskbarPerWindow);
     ui::Caps::set_caseSensitive(c.caseSensitive);
     ui::Caps::set_dilDrops(c.dilDrops);
+    ui::Caps::set_openWith(c.openWith);
 }
 
 void push_settings()
@@ -10273,6 +10275,38 @@ void shell_menu(int pane, const std::vector<int>& rows)
     if (!p)
         return;
     shell::context_menu(paths_of(*p, rows), p->path, shift_down(), [] { reread_unwatched(); }, no_menu(pane));
+}
+
+// The programs the "Open with" submenu last listed (one menu is open at a time).
+static std::vector<openwith::App> g_open_with;
+
+std::vector<std::string> open_with_names(const std::string& path, bool folder)
+{
+    g_open_with.clear();
+    std::vector<std::string> names;
+    if (!os::caps().openWith || path.empty())
+        return names;
+    openwith::apps_for(widen(path), folder, g_open_with);
+    for (const openwith::App& a : g_open_with) {
+        std::string name;   // (a menu item's text: a name's '&' kept)
+        for (const char c : a.name)
+            name += c == '&' ? std::string("&&") : std::string(1, c);
+        names.push_back(name);
+    }
+    return names;
+}
+
+void open_with(int pane, int index, const std::vector<int>& rows)
+{
+    Pane* p = find(pane);
+    if (!p || index < 0 || (size_t)index >= g_open_with.size())
+        return;
+    const std::vector<fx::PathStr> paths = paths_of(*p, rows);
+    if (paths.empty())
+        return;
+    std::string why;
+    if (!openwith::start(g_open_with[(size_t)index].id, paths, why))
+        note(pane, "Could not start " + g_open_with[(size_t)index].name + (why.empty() ? "" : ": " + why), 5000);
 }
 
 // The pane's own window (the system's), null when it has none (any more).

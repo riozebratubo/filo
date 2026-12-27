@@ -405,6 +405,13 @@ bool drop_files(int pane, const std::vector<fx::PathStr>& paths, const fx::PathS
 // trash's row the items go there.
 void drop_here(int pane, const std::vector<std::string>& files);
 
+// "Open with" (os::caps().openWith, src/openwith.h): what the programs for the
+// item at `path` are called, the desktop's own choice first -- asked as the
+// items menu opens on it; and the rows opened with the one at `index` of the
+// names last asked for.
+std::vector<std::string> open_with_names(const std::string& path, bool folder);
+void open_with(int pane, int index, const std::vector<int>& rows);
+
 // Whether `path` is `folder` itself or somewhere inside it (case aside; a
 // last backslash aside) -- a folder cannot be copied or moved there.
 bool path_within(const fx::PathStr& path, const fx::PathStr& folder);

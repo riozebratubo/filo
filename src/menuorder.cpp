@@ -141,7 +141,7 @@ const char* const kEmpty = "-";
 // The menus as Filo had them before they could be edited. "@cmds" is where the
 // commands switched on for the menu go.
 const char* const kItemsDefault[] = {
-    "open", "openNewWindow", "sep",
+    "open", "openWith", "openNewWindow", "sep",
     "restore", "restoreWhole", "purge", "cut", "copy", "copyPath", "copyHash", "sep",
     "rename", "batchRename", "delete", "editProps", "hashes", "computeHashes", "sep",
     "compress", "extractHere", "extractTo", "extractAsk", "sep",
@@ -170,7 +170,13 @@ bool never_in(int rule, int which)
 
 bool is_sep(const std::string& k) { return k == "sep"; }
 bool is_cmd(const std::string& k) { return k.size() > 4 && k.compare(0, 4, "cmd:") == 0; }
-bool is_sub(const std::string& k) { return k == "sortBy" || k == "moreCmds" || k == "copyHash"; }
+// ("openWith": the programs that open the item, where Filo's menu lists them: os::Caps::openWith.)
+bool is_sub(const std::string& k)
+{
+    return k == "sortBy" || k == "moreCmds" || k == "copyHash" || (k == "openWith" && keys::offered(k));
+}
+// The submenus about items: never in the folder menu.
+bool items_sub(const std::string& k) { return k == "copyHash" || k == "openWith"; }
 // The entries about files' hashes: shown only while the setting menu.hashes is on.
 bool is_hash_key(const std::string& k) { return k == "hashes" || k == "computeHashes" || k == "copyHash"; }
 
@@ -360,6 +366,7 @@ struct One
     dil::Item*               sort   = nullptr;
     dil::Item*               more   = nullptr;
     dil::Item*               hash   = nullptr;   // the Copy hash submenu's row (the items menu's)
+    dil::Item*               open   = nullptr;   // the Open with submenu's row (the items menu's)
     std::vector<dil::Item*>  rows;   // by the entries Repeater's index
     std::vector<dil::Item*>  seps;   // by the separators Repeater's index
     std::vector<std::string> keys;
@@ -425,6 +432,8 @@ void order_children(void* ctx, std::vector<dil::Item*>& kids)
             take(m.more);
         } else if (k == "copyHash") {
             take(m.hash);
+        } else if (k == "openWith") {
+            take(m.open);
         } else {
             if (entry < m.rows.size())
                 take(m.rows[entry]);
@@ -473,7 +482,7 @@ std::vector<std::string> order(int which, const std::string& saved, const std::v
             out.push_back(k);
             continue;
         }
-        const bool known = (is_sub(k) && (which == Items || k != "copyHash")) || def_of(k) ||
+        const bool known = (is_sub(k) && (which == Items || !items_sub(k))) || def_of(k) ||
                            (is_cmd(k) && index_of(cmd_ids, k.substr(4)) >= 0);
         if (known && index_of(out, k) < 0)
             out.push_back(k);
@@ -538,6 +547,11 @@ ui::MenuPlan plan(int which, const std::vector<std::string>& keys, int ctx, int 
         if (k == "copyHash") {
             shown[at]   = hashes_on && shown_by(RItems | RFileRow | RNotBin | RNotDevice, which, ctx);
             p.hashShown = shown[at] != 0;
+            continue;
+        }
+        if (k == "openWith") {
+            shown[at]       = is_sub(k) && (ctx & COpenWith) && shown_by(RItems | RNotBin | RNotDevice, which, ctx);
+            p.openWithShown = shown[at] != 0;
             continue;
         }
         std::string text;
@@ -617,6 +631,10 @@ void refresh()
             r.kind  = 2;
             r.label = "Copy hash";
             r.note  = "submenu: the Hash column's algorithm; files only";
+        } else if (k == "openWith" && is_sub(k)) {
+            r.kind  = 2;
+            r.label = "Open with";
+            r.note  = "submenu: the programs that open the item";
         } else if (is_cmd(k)) {
             r.kind  = 3;
             r.label = cmd_label(k.substr(4));
@@ -726,8 +744,8 @@ std::vector<std::string> addable(int which, int kind)
         return out;
     }
     out.push_back("sep");
-    for (const char* k : { "sortBy", "moreCmds", "copyHash" })
-        if (index_of(keys, k) < 0 && (which == Items || std::string(k) != "copyHash"))
+    for (const char* k : { "sortBy", "moreCmds", "copyHash", "openWith" })
+        if (is_sub(k) && index_of(keys, k) < 0 && (which == Items || !items_sub(k)))
             out.push_back(k);
     for (const Def& d : kDefs)
         if (index_of(keys, d.key) < 0 && !never_in(d.rule, which) && keys::offered(d.key))
@@ -747,6 +765,8 @@ std::vector<std::string> addable_labels(int which, int kind)
             out.push_back("More commands (submenu)");
         else if (k == "copyHash")
             out.push_back("Copy hash (submenu)");
+        else if (k == "openWith" && is_sub(k))
+            out.push_back("Open with (submenu)");
         else if (is_cmd(k))
             out.push_back(menu_safe(cmd_label(k.substr(4))));   // (the Add menu's items: a name's '&' kept)
         else if (const Def* d = def_of(k)) {
@@ -787,6 +807,14 @@ void migrate()
             put(keys, "hashes", { "editProps" }, "properties");
             put(keys, "computeHashes", { "hashes" }, nullptr);
             cfg::set_text(kSettingKey[Items], join(keys), "menus: hash entries added once");
+        }
+    }
+    // "Open with", where Filo's menu lists the programs: into a saved items menu, once.
+    if (keys::offered("openWith") && !cfg::b("menu.openWithKey")) {
+        cfg::set_bool("menu.openWithKey", true, "menus: Open with added once");
+        if (saved(Items, keys)) {
+            put(keys, "openWith", { "open" }, "openNewWindow");
+            cfg::set_text(kSettingKey[Items], join(keys), "menus: Open with added once");
         }
     }
     // Marks (2026-12): Mark / Unmark into a saved items menu, Unmark all here
@@ -842,7 +870,8 @@ void command_off(const std::string& id)
 
 // ---- a window's menus ----------------------------------------------------------
 
-void attach(int pane, int which, dil::BoxLayout* column, dil::Item* sort_row, dil::Item* more_row, dil::Item* hash_row)
+void attach(int pane, int which, dil::BoxLayout* column, dil::Item* sort_row, dil::Item* more_row, dil::Item* hash_row,
+            dil::Item* open_row)
 {
     if (!valid_which(which))
         return;
@@ -851,6 +880,7 @@ void attach(int pane, int which, dil::BoxLayout* column, dil::Item* sort_row, di
     m.sort   = sort_row;
     m.more   = more_row;
     m.hash   = hash_row;
+    m.open   = open_row;
     if (column) {
         column->order_ctx = &m;
         column->order_fn  = &order_children;

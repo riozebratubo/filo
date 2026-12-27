@@ -95,6 +95,8 @@ else()
         src/linux/bridge_linux.cpp
         src/linux/bin_linux.cpp
         src/linux/dnd_linux.cpp
+        src/linux/thumbs_linux.cpp
+        src/linux/apps_linux.cpp
         src/linux/places_linux.cpp
         src/linux/mime_linux.cpp
         src/linux/icons_linux.cpp

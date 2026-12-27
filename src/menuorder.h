@@ -63,6 +63,7 @@ enum Ctx
     CMarkable  = 1 << 15,   // items can be marked here (src/marks.h)
     CMarkedAll = 1 << 16,   // the items menu: every item it is about is marked (Unmark)
     CHasMarks  = 1 << 17,   // the folder has marked items
+    COpenWith  = 1 << 18,   // the items menu: the desktop names programs for the item it was opened on
 };
 
 // ---- the order ---------------------------------------------------------------
@@ -117,7 +118,7 @@ void refresh();
 
 // The Menu's column, and the rows of its two submenus ("sortBy", "moreCmds").
 void attach(int pane, int which, dil::BoxLayout* column, dil::Item* sort_row, dil::Item* more_row,
-            dil::Item* hash_row);
+            dil::Item* hash_row, dil::Item* open_row = nullptr);
 void forget(int pane);
 void apply(int pane, int which, const std::vector<std::string>& keys);
 // A Repeater's copy made or gone: `kind` 0 an entry's row, 1 a separator.

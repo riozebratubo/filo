@@ -353,7 +353,17 @@ void start_drive()
                         dil::log_info("filo", "drop: %s", took ? "taken" : "not taken");
                     }
                 }
-                else if (verb == "renamepath") {
+                else if (verb == "openwith") {       // <path>: the programs that open it, into the log
+                    struct stat st;
+                    const bool  folder = ::stat(arg.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+                    std::string all;
+                    for (const std::string& n : open_with_names(arg, folder))
+                        all += (all.empty() ? "" : " | ") + n;
+                    dil::log_info("filo", "openwith: %s -> %s", arg.c_str(), all.c_str());
+                } else if (verb == "openwithrun") {  // <index>,<row>: the row opened with one of them
+                    const size_t comma = arg.find(',');
+                    open_with(pane, atoi(arg.c_str()), { comma == std::string::npos ? 0 : atoi(arg.c_str() + comma + 1) });
+                } else if (verb == "renamepath") {
                     const size_t eq = arg.rfind('=');
                     if (eq != PathStr::npos)
                         rename_path(pane, arg.substr(0, eq), arg.substr(eq + 1));

@@ -10,13 +10,16 @@
 // while running and loaded only when such a picture is first wanted; without
 // it those themes give nothing and the rows keep Filo's glyphs.
 //
-// Not yet: thumbnails (the Icons view shows each item's icon, larger), and a
-// theme changed while Filo runs.
+// The Icons view's picture of a file is its thumbnail from the desktop's cache
+// (src/linux/thumbs_linux.h), its icon, larger, where it has none.
+//
+// Not yet: a theme changed while Filo runs.
 #include "src/icons.h"
 
 #include "src/bridge_os.h"
 #include "src/shellfolder.h"
 #include "src/linux/mime_linux.h"
+#include "src/linux/thumbs_linux.h"
 
 #include "dil/runtime/dil.h"
 
@@ -667,15 +670,18 @@ bool provide(const char* id, int want_w, int want_h, std::vector<uint8_t>& rgba,
     if (!usable())
         return false;
     int want = want_w > want_h ? want_w : want_h;
-    // The Icons view's picture: the item's icon at that size (after a unit
-    // separator, what the file was when its row was made: not its path).
+    // The Icons view's picture: the item's thumbnail, or its icon at that size
+    // (after a unit separator, what the file was when its row was made: not
+    // its path).
     if (key[0] == 'h' || key[0] == 'H') {
         const size_t stamp = key.find('\x1f');
         if (stamp != std::string::npos)
             key.erase(stamp);
-        key[0] = 'i';
         if (want <= 0)
             want = 96;
+        if (key[0] == 'h' && thumbs::get(key.substr(1), want, rgba, width, height))
+            return true;
+        key[0] = 'i';
     }
     if (want <= 0)
         want = 16;
@@ -709,6 +715,7 @@ std::string lower(const char* s, int len)
 
 void start()
 {
+    thumbs::set_loader(&load_scaled);
     dil::add_image_sized_provider("fxicon", &provide);
     std::thread(find_themes).detach();
 }

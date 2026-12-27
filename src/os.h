@@ -237,6 +237,7 @@ struct Caps
     bool caseSensitive   = false;   // names differing only by case are different items (the usual volume's rule)
     bool textRender      = false;   // a choice of who draws the letters (DirectWrite, ClearType, GDI)
     bool watchModes      = false;   // a choice of how a folder is followed (a handle, the drive's root, the change journal)
+    bool openWith        = false;   // Filo's own menu lists the programs that open an item (src/openwith.h)
     bool dilDrops        = false;   // drops come through DIL's DropArea, drags go out by its host (no drop target of Filo's own)
 };
 const Caps& caps();

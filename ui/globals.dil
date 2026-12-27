@@ -615,6 +615,7 @@ struct MenuPlan
     seps: list<bool>           // each separator, by its place among the order's: shown
     sortShown: bool            // the Sort by submenu
     hashShown: bool            // the Copy hash submenu
+    openWithShown: bool        // the Open with submenu (its names: the window's own)
     moreShown: bool            // the More commands submenu, and what it lists
     moreNames: list<string>
     moreIndex: list<int>
@@ -701,6 +702,7 @@ global Caps
     readonly property bool devices: true           // phones and cameras
     readonly property bool taskbarPerWindow: true
     readonly property bool caseSensitive: false    // names differing only by case are different items
+    readonly property bool openWith: false         // Filo's own menu lists the programs that open an item
     readonly property bool dilDrops: false         // drops come through a DropArea of the window's (not a drop target of Filo's own)
 }
 
@@ -933,6 +935,10 @@ global Fx
     function dragAt(pane: int, x: real, y: real) native { fx::bridge::drag_at(pane, (float)x, (float)y); }
     function dragLeft(pane: int) native { fx::bridge::drag_left(pane); }
     function dropHere(pane: int, paths: list<string>) native { fx::bridge::drop_here(pane, paths); }
+    // "Open with" (Caps.openWith): the programs for an item, by name; and the
+    // rows opened with the one at `index` of the names last asked for.
+    function openWithNames(path: string, folder: bool) -> list<string> native { return fx::bridge::open_with_names(path, folder); }
+    function openWith(pane: int, index: int, rows: list<int>) native { fx::bridge::open_with(pane, index, rows); }
 
     // Runs one of the user's commands on the rows selected. False when it does not take them.
     function runCommand(pane: int, command: int, rows: list<int>) -> bool native { return fx::bridge::run_command(pane, command, rows); }
