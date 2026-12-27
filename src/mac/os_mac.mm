@@ -55,6 +55,9 @@ const Words& words()
         t.barHint  = "Filo's icon in the Dock shows how far the operations are: a bar in the accent colour as they go, yellow while one is paused "
                      "or asks about a name, red when one failed (until it is dismissed).";
         t.wheel    = "a row for each line the system counts, at the scrolling speed of its Mouse settings, as the Finder does";
+        t.kept     = "In your Library's Application Support folder.";
+        t.upElse   = "";   // (nowhere: "/" has nothing above it)
+        t.binNames = "gets the files where the Trash keeps them";
         return t;
     }();
     return w;

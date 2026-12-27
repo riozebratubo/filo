@@ -329,7 +329,7 @@ void actions(std::vector<Hit>& out, const fx::PathStr& typed)
     fold_search(needle);   // as names are searched: without case or accents
     int order = 0;
     for (const keys::Action& a : keys::actions())
-        add(out, Action, widen(a.label), a.keys, "a:" + a.id, std::string(), needle, order++);
+        add(out, Action, widen(a.label), keys::shown(a.keys), "a:" + a.id, std::string(), needle, order++);
     const std::vector<std::string> names = commands::names();
     for (size_t i = 0; i < names.size(); ++i)
         if (!names[i].empty())

@@ -6012,6 +6012,7 @@ void push_caps()
     ui::Words::set_system(os::words().system);
     ui::Words::set_drive(os::words().drive);
     ui::Words::set_drives(os::words().drives);
+    ui::Words::set_binNames(os::words().binNames);
 }
 
 void push_settings()

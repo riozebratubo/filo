@@ -92,6 +92,7 @@ const Caps& caps()
         w.caseSensitive    = false;
         w.textRender       = true;
         w.watchModes       = true;
+        w.codePages        = true;
         return w;
     }();
     return c;
@@ -111,9 +112,19 @@ const Words& words()
         t.bar      = "taskbar button";
         t.barHint  = "The taskbar button of the window an operation was started from shows how far it is: green as it goes, yellow while it is paused or asks about a name, red when it failed (until it is dismissed). While Filo's progress window is open, its own button shows it. Not for operations shown in Windows' progress window.";
         t.wheel    = "as many rows as Windows' mouse settings say (\"lines to scroll at a time\"; a page when set to one screen), as Explorer does";
+        t.kept     = "In your Roaming application data. A settings.json put beside the program makes a portable copy.";
+        t.upElse   = " (else to Windows' This PC)";
+        t.binNames = "gets the bin's own file names";
         return t;
     }();
     return w;
+}
+
+// (src/os.h Notice: nothing is built into Filo here that is not on every system.)
+const Notice* notices(int& count)
+{
+    count = 0;
+    return nullptr;
 }
 
 const Fonts& fonts()

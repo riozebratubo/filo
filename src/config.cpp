@@ -149,7 +149,7 @@ const Def kDefs[] = {
     { "tree.show", "Tree", "Show the tree in new windows", "The tree can be shown or hidden in each window with the bar's first button.", Bool, 1, 0, 0, "" },
     { "tree.pinned", "Tree", "Pinned section", "Desktop, Documents, Downloads and the other pinned folders.", Bool, 1, 0, 0, "" },
     { "tree.thisPC", "Tree", "{computer} section", "The {drives}, each opening to its folders.", Bool, 1, 0, 0, "" },
-    { "tree.overview", "Tree", "{computer} {drive} tiles", "A \"{computer}\" row first in the {computer} section: every {drive} and how full it is, as tiles in the file list. Up from a {drive} goes there (else to Windows' This PC). Also a choice of Start folder.", Bool, 1, 0, 0, "" },
+    { "tree.overview", "Tree", "{computer} {drive} tiles", "A \"{computer}\" row first in the {computer} section: every {drive} and how full it is, as tiles in the file list. Up from a {drive} goes there{up else}. Also a choice of Start folder.", Bool, 1, 0, 0, "" },
     { "tree.devices", "Tree", "Devices section", "Phones, tablets, cameras and players connected by USB, each opening to its storages and folders. Filo speaks to them itself (MTP): listings, copies and thumbnails do not wait for each other, and any copy can be stopped.", Bool, 1, 0, 0, "" },
     { "tree.recent", "Tree", "Recent section", "The folders gone to last, newest first. The palette (Ctrl+P) finds them too.", Bool, 1, 0, 0, "" },
     { "tree.recentCount", "Tree", "Recent folders shown", "How many the Recent section lists.", Int, 10, 1, 50, "", "tree.recent" },
@@ -861,6 +861,8 @@ bool offered(const Def& d)
         // Choices only one system gives.
         { "ui.textRender", &os::Caps::textRender },
         { "watch.mode", &os::Caps::watchModes },
+        // This computer's own code page against the zip format's.
+        { "ops.zipLegacyNames", &os::Caps::codePages },
     };
     for (const auto& n : kNeeds)
         if (strcmp(d.key, n.key) == 0)
@@ -899,7 +901,7 @@ void refresh_rows()
                 ui::SettingRow r;
                 r.key   = "keys:" + a.id;
                 r.label = a.label;
-                r.hint  = "Keys  -  " + (a.keys.empty() ? std::string("no key") : a.keys);
+                r.hint  = "Keys  -  " + (a.keys.empty() ? std::string("no key") : keys::shown(a.keys));
                 r.kind  = 5;
                 r.text  = "Keys";
                 rows.push_back(r);

@@ -242,6 +242,7 @@ struct Caps
     bool textRender      = false;   // a choice of who draws the letters (DirectWrite, ClearType, GDI)
     bool watchModes      = false;   // a choice of how a folder is followed (a handle, the drive's root, the change journal)
     bool openWith        = false;   // Filo's own menu lists the programs that open an item (src/openwith.h)
+    bool codePages       = false;   // the computer has a code page of its own, for names written before UTF-8 (a choice for old zips)
     bool dilDrops        = false;   // drops come through DIL's DropArea, drags go out by its host (no drop target of Filo's own)
 };
 const Caps& caps();
@@ -264,8 +265,23 @@ struct Words
     const char* bar      = "";   // "{bar}": where a job's progress shows beside Filo's windows: "taskbar button" / "launcher icon" / "Dock icon"
     const char* barHint  = "";   // "{bar hint}": that setting's hint (DIL's taskbar_progress says what each system draws)
     const char* wheel    = "";   // "{wheel follows}": what "Mouse wheel speed"'s first choice follows here (bridge_os.h follow_wheel())
+    const char* kept     = "";   // the About page: where Filo's files are when they are not beside the program
+    const char* upElse   = "";   // "{up else}": where Up from a root goes without the Overview ("" where there is nowhere)
+    const char* binNames = "";   // what a command also offered inside the bin is given there (the commands editor's switch)
 };
 const Words& words();
+
+// What is built into Filo on this system alone, with its licence, for the
+// About page (src/about.cpp lists what every system's Filo has): none on
+// Windows. `mit`: `text` is the copyright lines, and the MIT License's usual
+// terms follow them; else `text` is the whole notice.
+struct Notice
+{
+    const char* label = "";
+    const char* text  = "";
+    bool        mit   = false;
+};
+const Notice* notices(int& count);
 
 // The Font setting's nine fonts here (ui.font; the tenth choice is "Another,
 // named below"): what each is called in the list, '|' between them ("{fonts}"),
@@ -300,6 +316,7 @@ inline std::string worded(const char* text)
                   { "{wheel follows}", w.wheel },
                   { "{bar}", w.bar },
                   { "{bar hint}", w.barHint },
+                  { "{up else}", w.upElse },
                   { "{fonts}", fonts().names },
                   { "{font other}", fonts().other } };
     std::string out;

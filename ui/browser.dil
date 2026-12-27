@@ -716,7 +716,7 @@ BrowserWindow : Window {
     function keyOf(action: string, serial: int) -> string {
         let keys = KeyMap.of(action, serial)
         if keys.length == 0 || keys[0] == "" { return "" }
-        return " (" + keys[0] + ")"
+        return " (" + KeyMap.shown(keys[0]) + ")"
     }
 
     function columnTitle(column: int) -> string {

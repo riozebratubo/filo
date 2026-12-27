@@ -61,6 +61,10 @@ void        reset(const std::string& action);
 void        reset_all();
 std::string clash_text(const std::string& action, int slot, int key, int mods);
 std::string key_text(int key, int mods);
+// A key's text, or an action's keys ("Ctrl+L, Alt+D"), as this system writes
+// them where they are only read: the same but on a Mac (src/keys_os.h shown()).
+// Never what is saved, parsed or given to a Shortcut.
+std::string shown(const std::string& keys);
 
 // Something the keys depend on changed (a command took a key or gave it back):
 // the Shortcuts read them again.

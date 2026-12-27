@@ -214,6 +214,8 @@ const char kUnicodeLicence[] =
 std::vector<ui::AboutRow> device_rows()
 {
     std::vector<ui::AboutRow>      rows;
+    if (!os::caps().devices)   // no section where Filo reads none
+        return rows;
     const std::vector<mtp::Device> devices = mtp::devices();
     rows.push_back(row(Heading, "Devices", devices.empty() ? "No phone or camera is connected by USB now."
                                                            : "Read and written by Filo itself (MTP), not by Windows' Explorer."));
@@ -245,7 +247,10 @@ void make()
     const fx::PathStr exe      = exe_path();
     const fx::PathStr exe_dir  = folder_of(exe);
     const fx::PathStr  folder   = cfg::folder();
-    const bool         portable = fx::ticmp(folder.c_str(), exe_dir.c_str()) == 0;
+    // (Portable: the settings are where a portable Filo's would be -- beside
+    // the program, or what the system has for that: src/os.h portable_folder().)
+    const fx::PathStr  beside   = os::portable_folder(exe_dir);
+    const bool         portable = !beside.empty() && fx::ticmp(folder.c_str(), beside.c_str()) == 0;
     // The exe's time and size, asked once (they were asked apart, the exe's path each time).
     os::Info   exe_data;
     const bool exe_known = !exe.empty() && os::stat(long_path(exe), exe_data);
@@ -258,7 +263,7 @@ void make()
 
     rows.push_back(row(Heading, "Where things are kept", portable
         ? "Portable: settings.json is beside the program, so everything is kept there."
-        : "In your Roaming application data. A settings.json put beside the program makes a portable copy."));
+        : os::words().kept));
     rows.push_back(row(Fact, "Program", narrow(exe), narrow(exe_dir)));
     rows.push_back(row(Fact, "Settings folder", narrow(folder), narrow(folder)));
     rows.push_back(row(Fact, "Settings", kept(folder, FX_T("settings.json"))));
@@ -292,7 +297,7 @@ void make()
     }
 
     rows.push_back(row(Heading, "This computer", std::string()));
-    rows.push_back(row(Fact, "Windows", windows_text()));
+    rows.push_back(row(Fact, os::words().system, windows_text()));
     rows.push_back(row(Fact, "Program size", kb(exe_known ? exe_size(exe_data) : 0)));
     g_memory = (int)rows.size();
     rows.push_back(row(Fact, "Memory in use", memory_text()));
@@ -313,6 +318,14 @@ void make()
     rows.push_back(row(Licence, "stb_truetype and stb_rect_pack  -  MIT License or Public Domain", kStbLicence));
     rows.push_back(row(Licence, "rustyfiles (its copy, move and delete engines, ported to C++)  -  MIT License", kRustyfilesLicence));
     rows.push_back(row(Licence, "Unicode data (letter case and grapheme tables)  -  Unicode License v3", kUnicodeLicence));
+    // What this system's Filo has besides (src/os.h notices(): none on Windows).
+    {
+        int               count = 0;
+        const os::Notice* more  = os::notices(count);
+        for (int k = 0; k < count; ++k)
+            rows.push_back(row(Licence, more[k].label,
+                               more[k].mit ? std::string(more[k].text) + "\n\n" FX_MIT_TERMS : std::string(more[k].text)));
+    }
 
     g_rows.assign(std::move(rows));
     g_made = true;

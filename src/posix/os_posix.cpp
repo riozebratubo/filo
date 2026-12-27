@@ -150,6 +150,10 @@ const Words& words()
         t.barHint  = "Filo's icon in the desktop's launcher or dock shows how far the operations are, and asks for attention when one failed "
                      "(until it is dismissed). Drawn by KDE Plasma, Ubuntu's dock, Dash to Dock, Dash to Panel and Plank; GNOME by itself shows none of it.";
         t.wheel    = "as many rows as the desktop's mouse settings say (KDE's; 3 where the desktop has no such setting, as GNOME)";
+        t.kept     = "In your settings folder (~/.config, or where XDG_CONFIG_HOME says). A settings.json put beside the program -- beside the "
+                     ".AppImage file, for one -- makes a portable copy.";
+        t.upElse   = "";   // (nowhere: "/" has nothing above it)
+        t.binNames = "gets the files where the Trash keeps them";
         return t;
     }();
     return w;
@@ -166,6 +170,56 @@ const Fonts& fonts()
     return f;
 }
 #endif
+
+// (src/os.h Notice.) What CMakeLists.txt and DIL put into Filo off Windows:
+// the bars' icons (res/fonts/FiloIcons.ttf, with its licence beside it), and
+// on Linux the window system's protocol files DIL makes its bindings from
+// (dil/third_party/wayland-protocols) and libdecor's header (the library
+// itself is the desktop's, found when Filo runs). Nothing else: gdk-pixbuf,
+// fontconfig, xkbcommon and the display's libraries are the system's own.
+namespace {
+
+#ifndef __APPLE__
+// (Written by tools/wayland-notices.py from the protocol files themselves.)
+const char kWaylandNotice[] =
+#include "src/posix/wayland_notice.inc"
+
+// dil/third_party/libdecor/libdecor.h's own first lines.
+const char kLibdecorNotice[] =
+    "Copyright \xC2\xA9" " 2017-2018 Red Hat Inc.\n"
+    "Copyright \xC2\xA9" " 2018 Jonas \xC3\x85" "dahl\n"
+    "Copyright \xC2\xA9" " 2019 Christian Rauch\n"
+    "\n"
+    "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated "
+    "documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation "
+    "the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to "
+    "permit persons to whom the Software is furnished to do so, subject to the following conditions:\n"
+    "\n"
+    "The above copyright notice and this permission notice (including the next paragraph) shall be included in all "
+    "copies or substantial portions of the Software.\n"
+    "\n"
+    "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO "
+    "THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE "
+    "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, "
+    "TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE "
+    "SOFTWARE.";
+#endif
+
+const Notice kNotices[] = {
+    { "Fluent UI System Icons (the icons of the bars and menus)  -  MIT License", "Copyright (c) 2020 Microsoft Corporation", true },
+#ifndef __APPLE__
+    { "Wayland and its protocols (what Filo and the desktop say to each other)  -  MIT License, and its older form", kWaylandNotice, false },
+    { "libdecor (its header; a window's frame on GNOME)  -  MIT License", kLibdecorNotice, false },
+#endif
+};
+
+} // namespace
+
+const Notice* notices(int& count)
+{
+    count = (int)(sizeof kNotices / sizeof *kNotices);
+    return kNotices;
+}
 
 // ---- times and attributes ---------------------------------------------------------
 

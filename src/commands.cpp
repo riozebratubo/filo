@@ -134,7 +134,7 @@ bool plain_key(int key, int mods) { return key >= 0x20 && key < 0x7F && !(mods &
 // yet made), as the settings page says it. "" for nothing.
 std::string clash_text(int index, int key, int mods, bool over)
 {
-    const std::string hotkey = key_text(key, mods);
+    const std::string hotkey = keys::shown(key_text(key, mods));   // (only said, below)
     if (hotkey.empty())
         return std::string();
     if (plain_key(key, mods))
@@ -228,7 +228,7 @@ void publish(bool save, bool tell_keys = true)
         r.start      = c.start;
         r.parameters = c.parameters;
         r.extensions = c.extensions;
-        r.hotkey     = c.hotkey;
+        r.hotkey     = keys::shown(c.hotkey);   // (read only: the editor has `key` and `mods`)
         r.each       = c.each;
         r.menu       = c.menu;
         r.toolbar    = c.toolbar;
@@ -244,7 +244,7 @@ void publish(bool save, bool tell_keys = true)
             taken.push_back(c.hotkey);
         const std::string label = (c.name.empty() ? c.program : c.name);
         if (c.menu && !c.program.empty()) {
-            const std::string shown = c.hotkey.empty() ? label : label + "    " + c.hotkey;
+            const std::string shown = c.hotkey.empty() ? label : label + "    " + keys::shown(c.hotkey);
             menu_names.push_back(shown);
             menu_index.push_back((int)i);
             menu_ids.push_back(c.id);
@@ -256,7 +256,7 @@ void publish(bool save, bool tell_keys = true)
         }
         if (c.toolbar && !c.program.empty()) {
             const std::string icon = icon_of(c.program);
-            const std::string tip  = c.hotkey.empty() ? label : label + " (" + c.hotkey + ")";
+            const std::string tip  = c.hotkey.empty() ? label : label + " (" + keys::shown(c.hotkey) + ")";
             bar_icons.push_back(icon);
             bar_tips.push_back(tip);
             bar_index.push_back((int)i);

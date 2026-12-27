@@ -221,6 +221,8 @@ global KeyMap
         return fx::keys::edits_text(action);
     }
     function text(key: int, modifiers: int) -> string reads() native { return fx::keys::key_text(key, modifiers); }
+    // A key's text as this system writes it, to be read (a Mac's signs: src/keys.h shown()).
+    function shown(key: string) -> string reads() native { return fx::keys::shown(key); }
     function clash(action: string, slot: int, key: int, modifiers: int) -> string reads() native {
         return fx::keys::clash_text(action, slot, key, modifiers);
     }
@@ -563,7 +565,7 @@ global Cmd
     function duplicate(index: int) native { fx::commands::duplicate(index); }
     // A picker (0 the program, 1 a folder) opened on `current`.
     function browse(asker: int, what: int, current: string) native { fx::commands::browse(asker, what, current); }
-    function keyText(key: int, modifiers: int) -> string reads() native { return fx::commands::hotkey_text(key, modifiers); }
+    function keyText(key: int, modifiers: int) -> string reads() native { return fx::keys::shown(fx::commands::hotkey_text(key, modifiers)); }
     // A key that types a character, without Ctrl or Alt: never a hotkey.
     function plainKey(key: int, modifiers: int) -> bool reads() native { return fx::commands::is_plain_key(key, modifiers); }
     function isOwnKey(key: int, modifiers: int) -> bool reads() native { return fx::commands::is_own_key(key, modifiers); }
@@ -728,6 +730,7 @@ global Words
     readonly property string system: "Windows"     // "Linux", "macOS"
     readonly property string drive: "drive"        // what a root is: "volume"
     readonly property string drives: "drives"
+    readonly property string binNames: "gets the bin's own file names"   // the commands editor's "Also in the ..." switch
 }
 
 // The settings the windows read, kept by src/bridge.cpp push_settings(), and

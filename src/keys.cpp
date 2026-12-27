@@ -236,8 +236,8 @@ void publish(bool save)
         ui::KeyRow r;
         r.id          = kDefs[i].id;
         r.label       = kDefs[i].label;
-        r.main        = k.first;
-        r.alt         = k.second;
+        r.main        = shown(k.first);     // (only read on the page: the boxes set a key by its codes)
+        r.alt         = shown(k.second);
         r.isDefault   = k.first == def_main(i) && k.second == def_alt(i);
         std::string clash;
         for (const std::string& t : { k.first, k.second }) {
@@ -487,10 +487,27 @@ dil::Model<ui::KeyRow>* rows() { return &g_rows; }
 
 std::string key_text(int key, int mods) { return commands::hotkey_text(key, mods); }
 
+std::string shown(const std::string& keys)
+{
+    // (", " parts an action's two keys; a key that is a comma is "Ctrl+,", and
+    // the comma found before a space is then the list's.)
+    std::string out;
+    size_t      at = 0;
+    for (;;) {
+        const size_t cut = keys.find(", ", at);
+        out += sys::shown(keys.substr(at, cut == std::string::npos ? cut : cut - at));
+        if (cut == std::string::npos)
+            break;
+        out += ", ";
+        at = cut + 2;
+    }
+    return out;
+}
+
 std::string clash_text(const std::string& action, int slot, int key, int mods)
 {
     (void)slot;
-    const std::string text = key_text(key, mods);
+    const std::string text = shown(key_text(key, mods));
     if (text.empty())
         return std::string();
     if (fixed(key, mods))
