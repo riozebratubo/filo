@@ -166,6 +166,10 @@ const uint32_t kAttrNotIndexed = 0x2000;
 const uint32_t kAttrEncrypted  = 0x4000;
 const uint32_t kAttrPinned     = 0x00080000;   // a cloud file kept on this device
 const uint32_t kAttrUnpinned   = 0x00100000;
+// Not one of Windows': a folder the system shows as a single item and opens as
+// one (an application, a bundle: macOS). Set where a folder is read
+// (src/listing.h); it is still a folder to everything that goes into it.
+const uint32_t kAttrPackage    = 0x01000000;
 const uint32_t kAttrNone       = 0xFFFFFFFFu;   // INVALID_FILE_ATTRIBUTES: there is no such item
 
 // Listing::error and every other error number (ERROR_*).

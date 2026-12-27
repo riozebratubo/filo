@@ -32,6 +32,10 @@
 #include <sys/sendfile.h>
 #include <sys/syscall.h>
 #endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#include <sys/attr.h>
+#endif
 
 namespace fx {
 namespace os {
@@ -52,7 +56,10 @@ struct ErrPair
 const ErrPair kErrors[] = {
     { ENOENT, err::not_found },        { ENOTDIR, err::path_not_found }, { EACCES, err::access_denied },
     { EPERM, err::access_denied },     { EISDIR, err::access_denied },   { EXDEV, err::not_same_device },
-    { EROFS, err::write_protect },     { ENOMEDIUM, err::not_ready },    { EIO, err::failure },
+    { EROFS, err::write_protect },     { EIO, err::failure },
+#ifdef ENOMEDIUM
+    { ENOMEDIUM, err::not_ready },
+#endif
     { ETXTBSY, err::in_use },          { ENOTSUP, err::not_supported },  { ENOSYS, err::not_supported },
     { ENODEV, err::no_device },        { ENXIO, err::no_device },        { ESTALE, err::net_name_gone },
     { ENOTCONN, err::net_name_gone },  { EINVAL, err::bad_parameter },   { ENOSPC, err::disk_full },
@@ -111,6 +118,7 @@ PathStr error_text(uint32_t code)
 
 // ---- what this system has -------------------------------------------------------
 
+#ifndef __APPLE__   // (the Mac's: src/mac/os_mac.mm)
 const Caps& caps()
 {
     static const Caps c = [] {
@@ -125,6 +133,7 @@ const Caps& caps()
     }();
     return c;
 }
+#endif
 
 // ---- times and attributes ---------------------------------------------------------
 
@@ -149,9 +158,16 @@ void unix_of(int64_t ticks, struct timespec& out)
     out.tv_nsec = (long)(rest * 100);
 }
 
-uint32_t attrs_of(mode_t mode, const char* leaf, bool link_to_dir)
+uint32_t attrs_of(mode_t mode, const char* leaf, bool link_to_dir, uint32_t flags)
 {
     uint32_t a = 0;
+#ifdef __APPLE__
+    // What the system itself keeps out of sight (~/Library, /private, /Volumes).
+    if (flags & UF_HIDDEN)
+        a |= kAttrHidden;
+#else
+    (void)flags;
+#endif
     if (S_ISDIR(mode) || link_to_dir)
         a |= kAttrDir;
     if (S_ISLNK(mode))
@@ -162,6 +178,24 @@ uint32_t attrs_of(mode_t mode, const char* leaf, bool link_to_dir)
     // Nobody may write it: what "read-only" is here.
     if (!S_ISDIR(mode) && !S_ISLNK(mode) && (mode & (S_IWUSR | S_IWGRP | S_IWOTH)) == 0)
         a |= kAttrReadOnly;
+#ifdef __APPLE__
+    // The system's own bookkeeping in a folder and at a volume's top -- how the
+    // Finder last showed it, its trash, its change log, a file's second half
+    // on a volume that keeps none: "system" items, out of sight unless asked
+    // for (list.showSystem), as Windows' desktop.ini is.
+    if (leaf && leaf[0] == '.' && leaf[1]) {
+        static const char* const kOwn[] = { ".DS_Store", ".localized", ".Trashes", ".Trash", ".fseventsd", ".Spotlight-V100",
+                                            ".DocumentRevisions-V100", ".TemporaryItems", ".VolumeIcon.icns", ".apdisk",
+                                            ".metadata_never_index", ".com.apple.timemachine.donotpresent", ".file", ".vol",
+                                            ".nofollow", ".resolve" };
+        bool own = leaf[1] == '_';   // "._name": the attributes of "name", beside it
+        for (const char* n : kOwn)
+            own = own || strcmp(leaf, n) == 0;
+        if (own)
+            a |= kAttrSystem | kAttrHidden;
+    } else if (leaf && strcmp(leaf, "Icon\r") == 0)
+        a |= kAttrSystem | kAttrHidden;   // a folder's own picture
+#endif
     return a ? a : kAttrNormal;
 }
 
@@ -178,7 +212,11 @@ const char* leaf_of(const PathStr& path)
 
 void info_of(const struct stat& st, const char* leaf, bool link_to_dir, Info& out)
 {
+#ifdef __APPLE__
+    out.attrs = attrs_of(st.st_mode, leaf, link_to_dir, st.st_flags);
+#else
     out.attrs = attrs_of(st.st_mode, leaf, link_to_dir);
+#endif
     out.size  = S_ISDIR(st.st_mode) ? 0 : (int64_t)st.st_size;
     out.mode  = (uint32_t)(st.st_mode & 07777);
     out.uid   = (uint32_t)st.st_uid;
@@ -186,7 +224,7 @@ void info_of(const struct stat& st, const char* leaf, bool link_to_dir, Info& ou
 #ifdef __APPLE__
     out.mtime = ticks_of(st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec);
     out.atime = ticks_of(st.st_atimespec.tv_sec, st.st_atimespec.tv_nsec);
-    out.ctime = ticks_of(st.st_birthtimespec.tv_sec, st.st_birthtimespec.tv_nsec);
+    out.ctime = st.st_birthtimespec.tv_sec ? ticks_of(st.st_birthtimespec.tv_sec, st.st_birthtimespec.tv_nsec) : 0;
 #else
     out.mtime = ticks_of(st.st_mtim.tv_sec, st.st_mtim.tv_nsec);
     out.atime = ticks_of(st.st_atim.tv_sec, st.st_atim.tv_nsec);
@@ -314,7 +352,11 @@ uint32_t attrs(const PathStr& path)
         struct stat target;
         to_dir = ::stat(path.c_str(), &target) == 0 && S_ISDIR(target.st_mode);
     }
+#ifdef __APPLE__
+    return attrs_of(st.st_mode, leaf_of(path), to_dir, st.st_flags);
+#else
     return attrs_of(st.st_mode, leaf_of(path), to_dir);
+#endif
 }
 
 // Read-only is the write bits (taken from everyone; given back to whoever may
@@ -431,6 +473,14 @@ bool rename(const PathStr& from, const PathStr& to)
     if (::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), 1 /* RENAME_NOREPLACE */) == 0)
         return true;
     if (errno != ENOSYS && errno != EINVAL)
+        return fail();
+#endif
+#ifdef __APPLE__
+    // (RENAME_EXCL lets the same item through under another spelling of its
+    // name -- "a" to "A" where names are found whatever their case.)
+    if (::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL) == 0)
+        return true;
+    if (errno != ENOTSUP && errno != EINVAL)
         return fail();
 #endif
     // (Where the system cannot refuse in one step: looked for, then moved.)
@@ -760,8 +810,37 @@ void Dir::close()
 }
 
 // Names are found by their own spelling only: the item there is, is the one named.
+// (On macOS the usual volume finds a name whatever its case: the name is asked
+// of the item itself.)
 bool spelled_name(const PathStr& path, PathStr& name)
 {
+#ifdef __APPLE__
+    struct
+    {
+        uint32_t       length;
+        attrreference_t ref;
+        char           text[NAME_MAX * 3 + 1];
+    } __attribute__((aligned(4), packed)) buf;
+    struct attrlist want{};
+    want.bitmapcount = ATTR_BIT_MAP_COUNT;
+    want.commonattr  = ATTR_CMN_NAME;
+    if (::getattrlist(path.c_str(), &want, &buf, sizeof buf, FSOPT_NOFOLLOW) == 0 && buf.ref.attr_length > 1) {
+        const char* at = (const char*)&buf.ref + buf.ref.attr_dataoffset;
+        // (A volume's top answers with the volume's name, which need not be
+        // the folder's it is mounted on: taken only where it is the name asked
+        // for, case aside.)
+        if (at >= (const char*)&buf && at + buf.ref.attr_length <= (const char*)&buf + sizeof buf) {
+            PathStr leaf = leaf_of(path);
+            while (!leaf.empty() && leaf.back() == '/')
+                leaf.pop_back();
+            const PathStr said(at, buf.ref.attr_length - 1);
+            if (!leaf.empty() && strcasecmp(said.c_str(), leaf.c_str()) == 0) {
+                name = said;
+                return true;
+            }
+        }
+    }
+#endif
     struct stat st;
     if (::lstat(path.c_str(), &st) != 0)
         return fail();
@@ -849,8 +928,15 @@ PathStr exe_path()
     char          buf[PATH_MAX];
     const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf);
     return n > 0 && n < (ssize_t)sizeof buf ? PathStr(buf, (size_t)n) : PathStr();
+#elif defined(__APPLE__)
+    char     buf[PATH_MAX * 2];
+    uint32_t size = sizeof buf;
+    if (::_NSGetExecutablePath(buf, &size) != 0)
+        return PathStr();
+    char whole[PATH_MAX];
+    return ::realpath(buf, whole) ? PathStr(whole) : PathStr(buf);
 #else
-    return PathStr();   // (src/mac/os_mac.mm says it)
+    return PathStr();
 #endif
 }
 
@@ -1127,6 +1213,7 @@ bool utc_ticks(const DateTime& utc, int64_t& ticks)
     return true;
 }
 
+#ifndef __APPLE__   // (the Mac's settings are not in the environment: src/mac/os_mac.mm)
 // By the user's own settings for dates and times (LC_TIME), without changing
 // the program's locale: the numbers it writes elsewhere stay as they are.
 bool short_date_time(const DateTime& local, std::string& out)
@@ -1147,6 +1234,7 @@ bool short_date_time(const DateTime& local, std::string& out)
     out = std::string(d, nd) + " " + std::string(h, nt);
     return true;
 }
+#endif
 
 uint64_t ticks_ms()
 {
@@ -1176,6 +1264,7 @@ int64_t now_ticks()
 }
 
 // ---- the user's folders -----------------------------------------------------------
+#ifndef __APPLE__   // (the Mac's folders, screens and About lines: src/mac/os_mac.mm)
 
 namespace {
 
@@ -1306,6 +1395,7 @@ bool memory_use(uint64_t& priv, uint64_t& resident)
     return false;
 #endif
 }
+#endif   // !__APPLE__
 
 } // namespace os
 

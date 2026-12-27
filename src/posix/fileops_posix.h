@@ -6,8 +6,9 @@
 //
 // The same calls can be made by a helper that runs as root, for what the user
 // may not do: Elevated starts one -- this program again, through the
-// desktop's own "authentication is needed" prompt (polkit's pkexec) -- and
-// hands it one call at a time over a pipe. It lives as long as the Elevated
+// desktop's own "authentication is needed" prompt (polkit's pkexec on Linux,
+// AppleScript's "with administrator privileges" on macOS) -- and hands it one
+// call at a time over a pipe. It lives as long as the Elevated
 // does, and does nothing it is not handed.
 #pragma once
 

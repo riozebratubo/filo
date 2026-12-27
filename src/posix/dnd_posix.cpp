@@ -1,5 +1,6 @@
-// Drag and drop on Linux (src/dnd.h), through DIL's own: a drag out is handed
-// to the display (XDND, the Wayland data device) as a list of files, and what
+// Drag and drop on Linux and macOS (src/dnd.h), through DIL's own: a drag out
+// is handed to the display (XDND, the Wayland data device, Cocoa's dragging
+// session) as a list of files, and what
 // is dropped on a window comes to its DropArea (ui/browser.dil), which tells
 // the bridge as Windows' drop target does (bridge::drag_enter / drag_at /
 // drop_here). Nothing is installed.

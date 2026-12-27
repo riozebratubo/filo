@@ -8642,7 +8642,8 @@ void activate(int pane, int row)
     const Listing&     l    = shown(*p);
     const Entry&       e    = l.entries[p->order[(size_t)row]];
     const fx::PathStr  path = entry_path(*p, l, p->order[(size_t)row]);
-    if (Listing::is_dir(e))
+    // (A folder the system shows as one item -- an application -- is opened as one.)
+    if (Listing::is_dir(e) && !(e.attrs & os::kAttrPackage))
         navigate(*p, path, true);
     else
         open_file(*p, path, false);
@@ -8686,8 +8687,10 @@ void activate_rows(int pane, int row, const std::vector<int>& rows)
     const Listing& l = shown(*p);
     p->open_held.clear();
     for (int r : rows)
-        if (r >= 0 && r < (int)p->order.size())
-            p->open_held.push_back({ entry_path(*p, l, p->order[(size_t)r]), Listing::is_dir(l.entries[p->order[(size_t)r]]) });
+        if (r >= 0 && r < (int)p->order.size()) {
+            const Entry& e = l.entries[p->order[(size_t)r]];
+            p->open_held.push_back({ entry_path(*p, l, p->order[(size_t)r]), Listing::is_dir(e) && !(e.attrs & os::kAttrPackage) });
+        }
     const int most = cfg::i("ops.openAskCount");
     dil::log_info("filo", "open: %d items selected, asked first past %d", (int)p->open_held.size(), most);
     if (most > 0 && (int)p->open_held.size() > most) {

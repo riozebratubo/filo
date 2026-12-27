@@ -23,8 +23,9 @@ void    unix_of(int64_t ticks, struct timespec& out);
 // An item's mode as FILE_ATTRIBUTE_* bits: a folder, a link (`link_to_dir`: one
 // that leads to a folder is a folder too, as a junction is), hidden for a name
 // that starts with a dot (`leaf`, null: not asked), read-only for a file nobody
-// may write.
-uint32_t attrs_of(mode_t mode, const char* leaf, bool link_to_dir);
+// may write. `flags`: the item's own flags where the system keeps some
+// (st_flags on macOS: one marked hidden there is hidden, as ~/Library is).
+uint32_t attrs_of(mode_t mode, const char* leaf, bool link_to_dir, uint32_t flags = 0);
 
 // All of `len` bytes written to `fd`; the folder `path` is in put on the disk
 // (a rename there is then kept through a power cut).

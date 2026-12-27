@@ -26,6 +26,14 @@
 #define FICLONE _IOW(0x94, 9, int)
 #endif
 #endif
+#ifdef __APPLE__
+#include <copyfile.h>
+#include <crt_externs.h>
+#include <poll.h>
+#include <sys/clonefile.h>
+
+#include <functional>
+#endif
 
 extern char** environ;
 
@@ -56,6 +64,10 @@ void carry_xattrs_fd(int in, int out)
         if (::fgetxattr(in, name, value.data(), value.size()) == n)
             (void)::fsetxattr(out, name, value.data(), (size_t)n, 0);
     }
+#elif defined(__APPLE__)
+    // (The system's own: the attributes -- a file's tags, where it was
+    // downloaded from, its resource fork -- and its access list.)
+    (void)::fcopyfile(in, out, nullptr, COPYFILE_XATTR | COPYFILE_ACL);
 #else
     (void)in;
     (void)out;
@@ -80,6 +92,8 @@ void carry_xattrs_path(const char* src, const char* dst)
         if (::lgetxattr(src, name, value.data(), value.size()) == n)
             (void)::lsetxattr(dst, name, value.data(), (size_t)n, 0);
     }
+#elif defined(__APPLE__)
+    (void)::copyfile(src, dst, nullptr, COPYFILE_XATTR | COPYFILE_ACL | COPYFILE_NOFOLLOW);
 #else
     (void)src;
     (void)dst;
@@ -126,6 +140,40 @@ bool write_whole(int fd, const char* buf, size_t len)
     return true;
 }
 
+#ifdef __APPLE__
+// copyfile's word on how far it is: told on (every kChunk), and stopped when
+// the answer says so.
+struct CopyTold
+{
+    const std::function<int(uint64_t)>* told;
+    uint64_t                            last   = 0;
+    int                                 stop   = 0;
+    int                                 failed = 0;
+};
+
+int copy_said(int what, int stage, copyfile_state_t state, const char*, const char*, void* ctx)
+{
+    CopyTold& t = *static_cast<CopyTold*>(ctx);
+    // What went wrong ends the copy here: told to go on, copyfile tries the
+    // same write again and again (a full disk never ended).
+    if (stage == COPYFILE_ERR) {
+        t.failed = errno ? errno : EIO;
+        return COPYFILE_QUIT;
+    }
+    if (what != COPYFILE_COPY_DATA || stage != COPYFILE_PROGRESS)
+        return COPYFILE_CONTINUE;
+    off_t done = 0;
+    if (::copyfile_state_get(state, COPYFILE_STATE_COPIED, &done) != 0 || (uint64_t)done < t.last + kChunk)
+        return COPYFILE_CONTINUE;
+    t.last = (uint64_t)done;
+    if (const int e = (*t.told)(t.last)) {
+        t.stop = e;
+        return COPYFILE_QUIT;
+    }
+    return COPYFILE_CONTINUE;
+}
+#endif
+
 // A file's bytes from `off` on. 0, an errno, or ECANCELED with `keep` saying
 // whether what is there stays.
 int copy_bytes(int in, int out, uint64_t off, uint64_t size, const Step& step, bool& keep)
@@ -147,6 +195,32 @@ int copy_bytes(int in, int out, uint64_t off, uint64_t size, const Step& step, b
     bool by_kernel = true;
 #else
     bool by_kernel = false;
+#endif
+#ifdef __APPLE__
+    // The whole file by the system's own copy, which says how far it is; a
+    // copy carried on from its first part, and what that copy refuses, is
+    // read and written below.
+    if (off == 0 && size > 0) {
+        const std::function<int(uint64_t)> on = told;
+        CopyTold                           t;
+        t.told = &on;
+        copyfile_state_t state = ::copyfile_state_alloc();
+        ::copyfile_state_set(state, COPYFILE_STATE_STATUS_CB, (const void*)&copy_said);
+        ::copyfile_state_set(state, COPYFILE_STATE_STATUS_CTX, &t);
+        const int r = ::fcopyfile(in, out, state, COPYFILE_DATA);
+        const int e = errno;
+        ::copyfile_state_free(state);
+        if (t.stop)
+            return t.stop;
+        if (r == 0)
+            return t.last == size ? 0 : told(size);
+        if (t.failed)
+            return t.failed;
+        if (e != ENOTSUP && e != EINVAL)
+            return e ? e : EIO;
+        if (::lseek(in, 0, SEEK_SET) < 0 || ::lseek(out, 0, SEEK_SET) < 0 || ::ftruncate(out, 0) != 0)
+            return errno;
+    }
 #endif
     std::vector<char> buf;
     for (;;) {
@@ -216,6 +290,34 @@ int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step
         return 0;
     }
 
+    // Never onto itself: the same file under another spelling of its name (a
+    // volume that finds names whatever their case), or by a second name it
+    // has (a hard link) -- writing "over" it would empty the original.
+    {
+        struct stat there;
+        if (::lstat(dst.c_str(), &there) == 0 && there.st_dev == st.st_dev && there.st_ino == st.st_ino)
+            return (flags & kFresh) ? EEXIST : EINVAL;
+    }
+#ifdef __APPLE__
+    // The whole file as the original's own blocks, where the volume can (APFS,
+    // on one volume): made in one step with its mode, dates and attributes.
+    // Only where nothing has the name: what is there is written over as itself.
+    if (!(flags & kResume)) {
+        struct stat there;
+        if (::lstat(dst.c_str(), &there) != 0 &&
+            ::clonefile(src.c_str(), dst.c_str(), CLONE_NOFOLLOW | ((flags & kKeepOwner) ? 0u : (unsigned)CLONE_NOOWNERCOPY)) == 0) {
+            (void)::utimensat(AT_FDCWD, dst.c_str(), ts, AT_SYMLINK_NOFOLLOW);
+            // (Whole in one step: told once. Cancelled, it goes; stopped to
+            // be carried on, it stays -- there is nothing left to carry on.)
+            const Next next = step ? step((uint64_t)st.st_size) : Next::Go;
+            if (next == Next::Cancel)
+                (void)::unlink(dst.c_str());
+            return next == Next::Go ? 0 : ECANCELED;
+        }
+        if ((flags & kFresh) && errno == EEXIST)
+            return EEXIST;
+    }
+#endif
     const int in = ::open(src.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (in < 0)
         return errno;
@@ -277,6 +379,11 @@ int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step
             (void)::fchown(out, st.st_uid, st.st_gid);
         if (::fchmod(out, st.st_mode & 07777) != 0 && errno != EPERM && errno != EOPNOTSUPP)
             e = errno;
+#ifdef __APPLE__
+        // (Kept out of sight in the Finder: its copy too.)
+        if (st.st_flags & UF_HIDDEN)
+            (void)::fchflags(out, UF_HIDDEN);
+#endif
         (void)::futimens(out, ts);
     }
     if (::close(out) != 0 && e == 0)
@@ -300,6 +407,13 @@ int carry_meta(const PathStr& src, const PathStr& dst, bool owner)
     int e = 0;
     if (!S_ISLNK(st.st_mode) && ::chmod(dst.c_str(), st.st_mode & 07777) != 0 && errno != EPERM && errno != EOPNOTSUPP)
         e = errno;
+#ifdef __APPLE__
+    if (st.st_flags & UF_HIDDEN) {
+        struct stat there;
+        if (::lstat(dst.c_str(), &there) == 0)
+            (void)::lchflags(dst.c_str(), there.st_flags | UF_HIDDEN);
+    }
+#endif
     (void)::utimensat(AT_FDCWD, dst.c_str(), ts, AT_SYMLINK_NOFOLLOW);
     return e;
 }
@@ -331,6 +445,12 @@ int rename_item(const PathStr& from, const PathStr& to, bool replace)
     if (::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), 1 /* RENAME_NOREPLACE */) == 0)
         return 0;
     if (errno != ENOSYS && errno != EINVAL)
+        return errno;
+#endif
+#ifdef __APPLE__
+    if (::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL) == 0)
+        return 0;
+    if (errno != ENOTSUP && errno != EINVAL && errno != EEXIST)
         return errno;
 #endif
     // (Where it cannot be refused in one step: looked for, then moved. The
@@ -482,31 +602,199 @@ __attribute__((constructor)) static void helper_at_start()
         return;
     serve();
 }
+#elif defined(__APPLE__)
+// The same on macOS, where main is the host's and makes an application first.
+__attribute__((constructor)) static void helper_at_start()
+{
+    const int* const argc = ::_NSGetArgc();
+    char*** const    argv = ::_NSGetArgv();
+    if (argc && argv && *argv)
+        serve_if_helper(*argc, *argv);
+}
 #endif
+
+namespace {
+
+// This program's own file.
+bool own_file(char* exe, size_t cap)
+{
+#ifdef __linux__
+    const ssize_t n = ::readlink("/proc/self/exe", exe, cap - 1);
+    if (n <= 0)
+        return false;
+    exe[n] = 0;
+    return true;
+#else
+    const PathStr own = os::exe_path();
+    if (own.empty() || own.size() >= cap)
+        return false;
+    memcpy(exe, own.c_str(), own.size() + 1);
+    return true;
+#endif
+}
+
+// A pipe neither end of which a program started later is left holding.
+int own_pipe(int fd[2])
+{
+#ifdef __linux__
+    return ::pipe2(fd, O_CLOEXEC);
+#else
+    if (::pipe(fd) != 0)
+        return -1;
+    ::fcntl(fd[0], F_SETFD, FD_CLOEXEC);
+    ::fcntl(fd[1], F_SETFD, FD_CLOEXEC);
+    return 0;
+#endif
+}
+
+#ifdef __APPLE__
+// macOS' own prompt for an administrator's name and password is AppleScript's
+// "do shell script ... with administrator privileges". The script it runs is
+// handed none of the caller's pipes, so the helper's two ends are named ones
+// (FIFOs) in a folder only this user may enter, taken away once both are open.
+// `pid`: the prompt's process, which lasts as long as the helper does.
+// `admin` false: the same script without the prompt (FILO_HELPER_VIA=script:
+// to try the script and the pipes; the helper is then this user's).
+bool open_prompted(const char* exe, bool admin, pid_t& pid, int& to, int& from, PathStr& why)
+{
+    char dir[] = "/tmp/filo-helper-XXXXXX";
+    if (!::mkdtemp(dir)) {
+        why = "the prompt for administrator rights could not be started";
+        return false;
+    }
+    const PathStr in_path = PathStr(dir) + "/in", out_path = PathStr(dir) + "/out";
+    auto          tidy    = [&] {
+        ::unlink(in_path.c_str());
+        ::unlink(out_path.c_str());
+        ::rmdir(dir);
+    };
+    // (Both ends held here until the helper has its own: opening one end
+    // alone waits for the other, for ever when the prompt is dismissed.)
+    int hold_in = -1, hold_out = -1;
+    if (::mkfifo(in_path.c_str(), 0600) != 0 || ::mkfifo(out_path.c_str(), 0600) != 0 ||
+        (hold_in = ::open(in_path.c_str(), O_RDWR | O_CLOEXEC)) < 0 || (hold_out = ::open(out_path.c_str(), O_RDWR | O_CLOEXEC)) < 0) {
+        if (hold_in >= 0)
+            ::close(hold_in);
+        tidy();
+        why = "the prompt for administrator rights could not be started";
+        return false;
+    }
+    // A text as AppleScript writes one; the shell's own quoting is the script's ("quoted form of").
+    auto text = [](const PathStr& t) {
+        std::string out = "\"";
+        for (const char c : t) {
+            if (c == '\\' || c == '"')
+                out += '\\';
+            out += c;
+        }
+        return out + "\"";
+    };
+    const std::string script = "do shell script \"exec \" & quoted form of " + text(exe) + " & \" " + kHelperArg +
+                               " < \" & quoted form of " + text(in_path) + " & \" > \" & quoted form of " + text(out_path) +
+                               (admin ? " with administrator privileges" : "");
+    const char* argv[] = { "/usr/bin/osascript", "-e", script.c_str(), nullptr };
+    posix_spawn_file_actions_t acts;
+    posix_spawn_file_actions_init(&acts);
+    posix_spawn_file_actions_addopen(&acts, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&acts, 1, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&acts, 2, "/dev/null", O_WRONLY, 0);
+    const int e = ::posix_spawn(&pid, argv[0], &acts, nullptr, const_cast<char* const*>(argv), environ);
+    posix_spawn_file_actions_destroy(&acts);
+    if (e != 0) {
+        ::close(hold_in);
+        ::close(hold_out);
+        tidy();
+        why = "the prompt for administrator rights could not be started";
+        return false;
+    }
+    // Its first word, once the user has agreed -- or the prompt's end without one.
+    char   hello[sizeof kHello - 1];
+    size_t got = 0;
+    bool   up  = false;
+    for (;;) {
+        pollfd    p = { hold_out, POLLIN, 0 };
+        const int r = ::poll(&p, 1, 200);
+        if (r > 0) {
+            const ssize_t n = ::read(hold_out, hello + got, sizeof hello - got);
+            if (n > 0)
+                got += (size_t)n;
+            if (got == sizeof hello) {
+                up = memcmp(hello, kHello, sizeof hello) == 0;
+                break;
+            }
+            continue;
+        }
+        if (r < 0 && errno != EINTR)
+            break;
+        int status = 0;
+        if (::waitpid(pid, &status, WNOHANG) == pid) {
+            pid = 0;   // dismissed, or the name and password were not an administrator's
+            break;
+        }
+    }
+    if (up) {
+        // Ends of its own kind each: the helper gone is then the pipe's end.
+        to   = ::open(in_path.c_str(), O_WRONLY | O_CLOEXEC);
+        from = ::open(out_path.c_str(), O_RDONLY | O_CLOEXEC);
+        up   = to >= 0 && from >= 0;
+    }
+    ::close(hold_in);
+    ::close(hold_out);
+    tidy();
+    if (!up) {
+        if (to >= 0)
+            ::close(to);
+        if (from >= 0)
+            ::close(from);
+        to = from = -1;
+        if (pid > 0) {
+            int status = 0;
+            ::waitpid(pid, &status, 0);
+        }
+        pid = 0;
+        why = "administrator rights were not given";
+        return false;
+    }
+    ::signal(SIGPIPE, SIG_IGN);   // (the helper gone is an answer -- EPIPE --, not the end of Filo)
+    return true;
+}
+#endif
+
+} // namespace
 
 bool Elevated::open(PathStr& why)
 {
     if (ok())
         return true;
-    char          exe[4096];
-    const ssize_t n = ::readlink("/proc/self/exe", exe, sizeof exe - 1);
-    if (n <= 0) {
+    char exe[4096];
+    if (!own_file(exe, sizeof exe)) {
         why = "this program's own file could not be found";
-        return false;
-    }
-    exe[n] = 0;
-    int in[2], out[2];
-    if (::pipe2(in, O_CLOEXEC) != 0)
-        return false;
-    if (::pipe2(out, O_CLOEXEC) != 0) {
-        ::close(in[0]);
-        ::close(in[1]);
         return false;
     }
     // FILO_HELPER_VIA=direct: the helper started as the user it is (to try the
     // pipe's talk without a password; it can do no more than Filo itself).
     const char* via    = getenv("FILO_HELPER_VIA");
     const bool  direct = via && strcmp(via, "direct") == 0;
+#ifdef __APPLE__
+    if (!direct) {
+        pid_t pid = 0;
+        int   to = -1, from = -1;
+        if (!open_prompted(exe, !(via && strcmp(via, "script") == 0), pid, to, from, why))
+            return false;
+        pid_  = pid;
+        to_   = to;
+        from_ = from;
+        return true;
+    }
+#endif
+    int in[2], out[2];
+    if (own_pipe(in) != 0)
+        return false;
+    if (own_pipe(out) != 0) {
+        ::close(in[0]);
+        ::close(in[1]);
+        return false;
+    }
     const char* with_prompt[] = { "pkexec", exe, kHelperArg, nullptr };
     const char* plain[]       = { exe, kHelperArg, nullptr };
     const char** argv         = direct ? plain : with_prompt;

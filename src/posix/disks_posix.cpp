@@ -17,6 +17,9 @@
 #include <sys/sysmacros.h>
 #include <sys/vfs.h>
 #endif
+#ifdef __APPLE__
+#include "src/mac/mac.h"
+#endif
 
 namespace fx {
 
@@ -51,10 +54,22 @@ std::vector<PathStr> keys_of(const PathStr& path)
     dev_t dev = 0;
     if (!device_of(path, dev))
         return {};
+#ifdef __APPLE__
+    // The whole disk: every volume of one container is on the same one, each
+    // with a device number of its own.
+    const std::string key = mac::disk_facts(path).key;
+    if (!key.empty())
+        return { key };
+#endif
     return { "dev:" + std::to_string((unsigned long long)dev) };
 }
 
-void forget_all() {}
+void forget_all()
+{
+#ifdef __APPLE__
+    mac::volumes_changed();
+#endif
+}
 
 bool same_volume(const PathStr& a, const PathStr& b)
 {
@@ -129,6 +144,8 @@ int drive_kind(const PathStr& dir)
     }
 #ifdef __linux__
     const int kind = kind_of_device(dir, dev);
+#elif defined(__APPLE__)
+    const int kind = mac::disk_facts(dir).kind;
 #else
     const int kind = 0;
 #endif

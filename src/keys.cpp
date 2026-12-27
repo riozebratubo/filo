@@ -4,6 +4,7 @@
 
 #include "src/commands.h"
 #include "src/config.h"
+#include "src/keys_os.h"
 #include "src/listing.h"
 
 #include "dil/json/dil_json.h"
@@ -90,6 +91,36 @@ const Def kDefs[] = {
 };
 const int kCount = (int)(sizeof kDefs / sizeof *kDefs);
 
+// An action's two default keys on this system: the ones above, unless the
+// system has its own for it (src/keys_os.h: none on Windows and Linux).
+struct DefKeys
+{
+    const char* main[sizeof kDefs / sizeof *kDefs];
+    const char* alt[sizeof kDefs / sizeof *kDefs];
+};
+const DefKeys& def_keys()
+{
+    static const DefKeys keys = [] {
+        DefKeys k;
+        for (int i = 0; i < kCount; ++i) {
+            k.main[i] = kDefs[i].main;
+            k.alt[i]  = kDefs[i].alt;
+        }
+        int                     n     = 0;
+        const sys::Other* const other = sys::other_defaults(n);
+        for (int o = 0; o < n; ++o)
+            for (int i = 0; i < kCount; ++i)
+                if (strcmp(other[o].id, kDefs[i].id) == 0) {
+                    k.main[i] = other[o].main;
+                    k.alt[i]  = other[o].alt;
+                }
+        return k;
+    }();
+    return keys;
+}
+inline const char* def_main(int i) { return def_keys().main[i]; }
+inline const char* def_alt(int i) { return def_keys().alt[i]; }
+
 // The keys of the list itself, which no action can have: they move the cursor.
 // (Space was one: it is Mark / Unmark's now, which the Keys page can move.)
 const char* const kFixed[] = { "Return", "Enter", "Up", "Down", "Left", "Right", "Home", "End", "PageUp", "PageDown",
@@ -116,7 +147,7 @@ int index_of(const std::string& id)
 std::pair<std::string, std::string> keys_at(int i)
 {
     const auto it = g_own.find(kDefs[i].id);
-    return it != g_own.end() ? it->second : std::make_pair(std::string(kDefs[i].main), std::string(kDefs[i].alt));
+    return it != g_own.end() ? it->second : std::make_pair(std::string(def_main(i)), std::string(def_alt(i)));
 }
 
 bool parse(const std::string& text, int& key, int& mods)
@@ -207,7 +238,7 @@ void publish(bool save)
         r.label       = kDefs[i].label;
         r.main        = k.first;
         r.alt         = k.second;
-        r.isDefault   = k.first == kDefs[i].main && k.second == kDefs[i].alt;
+        r.isDefault   = k.first == def_main(i) && k.second == def_alt(i);
         std::string clash;
         for (const std::string& t : { k.first, k.second }) {
             int key = 0, mods = 0;
@@ -243,7 +274,7 @@ void put(int i, int slot, const std::string& text)
     (slot == 0 ? k.first : k.second) = text;
     if (k.first.empty() && !k.second.empty())
         std::swap(k.first, k.second);   // an alternative alone becomes the main key
-    if (k.first == kDefs[i].main && k.second == kDefs[i].alt)
+    if (k.first == def_main(i) && k.second == def_alt(i))
         g_own.erase(kDefs[i].id);
     else
         g_own[kDefs[i].id] = k;
@@ -296,7 +327,7 @@ void one_owner()
                                                     kept.size() > 1 ? kept[1] : std::string());
             if (now == k)
                 continue;
-            if (now.first == kDefs[i].main && now.second == kDefs[i].alt)
+            if (now.first == def_main(i) && now.second == def_alt(i))
                 g_own.erase(kDefs[i].id);
             else
                 g_own[kDefs[i].id] = now;
@@ -527,7 +558,7 @@ void reset(const std::string& action)
     if (i < 0)
         return;
     // Its defaults come back, taken from any action that has them now.
-    for (const char* d : { kDefs[i].main, kDefs[i].alt }) {
+    for (const char* d : { def_main(i), def_alt(i) }) {
         int key = 0, mods = 0;
         if (!parse(d, key, mods))
             continue;

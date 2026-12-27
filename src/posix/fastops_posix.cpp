@@ -14,8 +14,14 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#ifdef __linux__
 #include <sys/sysmacros.h>
+#endif
 #include <unistd.h>
+
+#ifdef __APPLE__
+#include "src/mac/mac.h"
+#endif
 
 namespace fx {
 namespace fastops {
@@ -127,6 +133,8 @@ bool removable(const PathStr& p)
         if (got)
             return mark == '1';
     }
+#elif defined(__APPLE__)
+    return mac::disk_facts(p).removable;
 #else
     (void)p;
 #endif
@@ -191,6 +199,11 @@ bool same_bytes(const PathStr& a, const PathStr& b, const std::function<bool()>&
     ::posix_fadvise(fb, 0, 0, POSIX_FADV_DONTNEED);
     ::posix_fadvise(fb, 0, 0, POSIX_FADV_SEQUENTIAL);
     ::posix_fadvise(fa, 0, 0, POSIX_FADV_SEQUENTIAL);
+#elif defined(__APPLE__)
+    ::fsync(fb);
+    ::fcntl(fb, F_NOCACHE, 1);   // read from the disk, past what the kernel keeps of it
+    ::fcntl(fb, F_RDAHEAD, 1);
+    ::fcntl(fa, F_RDAHEAD, 1);
 #endif
     const size_t      kChunk = 1u << 20;
     std::vector<char> ba(kChunk), bb(kChunk);

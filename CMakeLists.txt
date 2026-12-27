@@ -7,6 +7,8 @@
 # From a DIL checkout beside this folder (the exe goes to its out\filo-win64\filo.exe):
 #
 #     .\build.ps1 ..\filo -Platform windows -LocalDil
+#     ./build.sh ../filo --platform linux --local-dil
+#     ./build.sh ../filo --platform macos --local-dil     (out/filo-macos/Filo.app)
 #
 cmake_minimum_required(VERSION 3.22)
 # Which DIL: find-dil.cmake (a copy of DIL's) finds the checkout -- -DDIL_ROOT, DIL_ROOT,
@@ -18,12 +20,12 @@ project(filo LANGUAGES CXX C)
 
 include(${DIL_DIR}/CMakeLists.txt)
 
-if(ANDROID OR APPLE OR NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
-    message(FATAL_ERROR "Filo builds for Windows (build.ps1 ..\\filo -Platform windows) and Linux (build.sh ../filo --platform linux)")
+if(ANDROID OR IOS OR NOT (WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    message(FATAL_ERROR "Filo builds for Windows (build.ps1 ..\\filo -Platform windows), Linux (build.sh ../filo --platform linux) and macOS (build.sh ../filo --platform macos)")
 endif()
 
 # The shared half, and behind its headers one backend a system: src/win/ (Windows),
-# src/posix/ (what Linux and macOS share), src/linux/. (One list, in the order
+# src/posix/ (what Linux and macOS share), src/linux/, src/mac/. (One list, in the order
 # Windows has always linked it; the other systems take src/win/ out of it.)
 set(FILO_SOURCES
     main.cpp
@@ -92,16 +94,33 @@ else()
         src/posix/fileops_posix.cpp
         src/posix/jobs_posix.cpp
         src/posix/ops_posix.cpp
-        src/linux/bridge_linux.cpp
-        src/linux/bin_linux.cpp
-        src/linux/dnd_linux.cpp
-        src/linux/thumbs_linux.cpp
-        src/linux/apps_linux.cpp
-        src/linux/places_linux.cpp
-        src/linux/mime_linux.cpp
-        src/linux/icons_linux.cpp
-        src/linux/watch_linux.cpp
+        src/posix/dnd_posix.cpp
+        src/posix/drive_posix.cpp
     )
+    if(APPLE)
+        list(APPEND FILO_SOURCES
+            src/mac/os_mac.mm
+            src/mac/bridge_mac.mm
+            src/mac/bin_mac.mm
+            src/mac/apps_mac.mm
+            src/mac/places_mac.cpp
+            src/mac/disks_mac.cpp
+            src/mac/keys_mac.cpp
+            src/mac/icons_mac.mm
+            src/mac/watch_mac.cpp
+        )
+    else()
+        list(APPEND FILO_SOURCES
+            src/linux/bridge_linux.cpp
+            src/linux/bin_linux.cpp
+            src/linux/thumbs_linux.cpp
+            src/linux/apps_linux.cpp
+            src/linux/places_linux.cpp
+            src/linux/mime_linux.cpp
+            src/linux/icons_linux.cpp
+            src/linux/watch_linux.cpp
+        )
+    endif()
     # The bars' and menus' pictures: Segoe Fluent Icons is Windows' own font.
     # Elsewhere res/fonts/FiloIcons.ttf (Fluent UI System Icons, MIT: the
     # licence beside it) has the same pictures at the same code points, and is
@@ -134,6 +153,14 @@ dil_app(
 # are left out so nothing else's zlib can clash with them.
 target_compile_definitions(main PRIVATE MINIZ_NO_STDIO MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
 
+if(APPLE)
+    # FSEvents (src/mac/watch_mac.cpp); the disks under the volumes
+    # (src/mac/disks_mac.cpp); thumbnails as Quick Look makes them, and the
+    # kinds of files by their uniform types (src/mac/icons_mac.mm, apps_mac.mm).
+    target_link_libraries(main PRIVATE
+        "-framework CoreServices" "-framework DiskArbitration" "-framework IOKit"
+        "-framework QuickLookThumbnailing" "-framework UniformTypeIdentifiers")
+endif()
 if(WIN32)
     # ShellExecuteW (open a file), SHGetFileInfoW (type names), known folders;
     # mpr: WNetGetConnectionW (the server behind a mapped drive, for the queue);
