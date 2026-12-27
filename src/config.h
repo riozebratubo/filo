@@ -22,6 +22,10 @@ namespace cfg {
 // Reads the file (missing: the defaults) and starts watching it. Once, at start.
 void load();
 
+// Whether the file has been read (or there is none): until then the values are
+// the defaults because another program holds it, not because they were set so.
+bool was_read();
+
 // A setting's value by its key ("list.rowHeight"); a choice is its index.
 bool        b(const char* key);
 int         i(const char* key);

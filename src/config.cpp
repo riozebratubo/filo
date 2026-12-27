@@ -235,6 +235,10 @@ const Def kDefs[] = {
     { "menu.markKeys", "", "", "", Bool, 0, 0, 0, "" },
     // ...and "Open with", where Filo's menu lists the programs (os::Caps::openWith), once.
     { "menu.openWithKey", "", "", "", Bool, 0, 0, 0, "" },
+    // The permissions (src/perms.cpp): the version that has asked for them all,
+    // and which were asked for since, with '|' between them.
+    { "perm.version", "", "", "", Text, 0, 0, 0, "" },
+    { "perm.asked", "", "", "", Text, 0, 0, 0, "" },
 };
 const int kCount = (int)(sizeof kDefs / sizeof *kDefs);
 
@@ -931,6 +935,17 @@ void refresh_rows()
             r.text  = "Menus";
             rows.push_back(r);
         }
+        // The Permissions page: the same way.
+        if (names_page("permissions", needle) ||
+            (needle.size() >= 3 && (holds("full disk access", needle) || holds("privacy", needle) || holds("administrator rights", needle)))) {
+            ui::SettingRow r;
+            r.key   = "permissions:";
+            r.label = "Permissions";
+            r.hint  = "Permissions  -  what Filo needs the system's leave for, and asking for it";
+            r.kind  = 5;
+            r.text  = "Permissions";
+            rows.push_back(r);
+        }
     }
     // Only what changed is said, so a field being typed in keeps its cursor and
     // the page keeps its scroll: the settings the old and new lists start and
@@ -969,6 +984,8 @@ void changed(const std::string& key)
 } // namespace
 
 fx::PathStr folder() { return folder_now(); }
+
+bool was_read() { return g_read_once; }
 
 void load()
 {
@@ -1122,6 +1139,7 @@ std::vector<std::string> categories()
     out.push_back("Keys");       // a page of its own: Filo's actions and their keys (src/keys.h)
     out.push_back("Commands");   // a page of its own in the settings window (src/commands.h)
     out.push_back("Menus");      // a page of its own: the two context menus arranged (src/menuorder.h)
+    out.push_back("Permissions");   // a page of its own: what the system must allow, and asking for it (src/perms.h)
     out.push_back("Reset");      // a page of its own: every setting back to the start (it was a button under
                                  // the categories, which read as resetting the page in view)
     out.push_back("About");      // a page of its own: version, where things are kept, licences (src/about.h)

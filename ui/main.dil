@@ -86,6 +86,14 @@ FiloHost : Item {
         }
     }
 
+    // The Permissions page, shown as a new version asks for them (src/perms.cpp started()).
+    readonly property int permSerial: Perm.openSerial
+    onPermSerialChanged: {
+        if host.wantsShow(host.settingsW.visible, host.settingsW.visibility) { settings.show() }
+        settings.raise()
+        settings.pickCategory("Permissions")
+    }
+
     // The file operations' windows (ui/progress.dil): the progress window only
     // when asked for (src/jobs.cpp tick(): Ops.wanted follows show(), and it
     // goes with the last job); the conflict window while a name that is taken

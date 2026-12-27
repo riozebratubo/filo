@@ -15,6 +15,7 @@ native {
 #include "src/listing.h"
 #include "src/menuorder.h"
 #include "src/palette.h"
+#include "src/perms.h"
 #include "src/props.h"
 #include "src/sessions.h"
 #ifdef _WIN32
@@ -697,6 +698,27 @@ global About
 {
     // The live facts (memory, windows open) read again.
     function refresh() native { fx::about::refresh(); }
+}
+
+// A row of the settings window's Permissions page (src/perms.h).
+struct PermRow
+{
+    key: string
+    label: string
+    hint: string
+    state: int             // 0 not asked yet, 1 allowed, 2 not allowed, 3 nothing there to ask about, 4 asked each time
+    askable: bool          // asking could change it
+}
+
+global Perm
+{
+    readonly property bool asking: false     // the system is being asked: its answer is waited for
+    readonly property bool missing: false    // something askable is not given
+    readonly property int  openSerial: 0     // the page is wanted in front
+
+    function refresh() native { fx::perms::refresh(); }
+    function ask(key: string) native { fx::perms::ask(key); }
+    function askAll() native { fx::perms::ask_all(); }
 }
 
 // What the system Filo runs on has (src/os.h Caps, set once at start by

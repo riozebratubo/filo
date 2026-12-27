@@ -17,7 +17,7 @@
 #define DIL_WIN_APP_NAME "Filo"
 #endif
 #ifndef DIL_WIN_VERSION
-#define DIL_WIN_VERSION "0.1.0"
+#define DIL_WIN_VERSION FILO_VERSION   // (CMakeLists.txt)
 #endif
 
 #include <cstdio>

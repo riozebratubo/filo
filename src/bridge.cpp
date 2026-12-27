@@ -17,6 +17,7 @@
 #include "src/journal.h"
 #include "src/keys.h"
 #include "src/palette.h"
+#include "src/perms.h"
 #include "src/props.h"
 #include "src/hashes.h"
 #include "src/listing.h"
@@ -6882,6 +6883,8 @@ bool start()
     // Every window is a Window of its own: the app's window is never shown.
     dil::app_window::set_start_hidden(true);
     refresh_drives();
+    // This version's one asking for the permissions, once the first window is up.
+    dil::after(1200, [] { perms::started(); });
     tmark("start: done");
     return true;
 }

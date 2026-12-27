@@ -59,6 +59,7 @@ set(FILO_SOURCES
     src/palette.cpp
     src/batch.cpp
     src/props.cpp
+    src/perms.cpp
     src/hashes.cpp
     src/mtp.cpp
     src/win/devclip.cpp
@@ -71,6 +72,7 @@ set(FILO_SOURCES
     src/win/bridge_win.cpp
     src/win/mtp_wpd.cpp
     src/win/places_win.cpp
+    src/win/perms_win.cpp
     third_party/miniz/miniz.c
 )
 if(WIN32)
@@ -112,6 +114,7 @@ else()
             src/mac/icons_mac.mm
             src/mac/watch_mac.cpp
             src/mac/usb_mac.cpp
+            src/mac/perms_mac.mm
         )
     else()
         list(APPEND FILO_SOURCES
@@ -124,6 +127,7 @@ else()
             src/linux/icons_linux.cpp
             src/linux/watch_linux.cpp
             src/linux/usb_linux.cpp
+            src/linux/perms_linux.cpp
         )
     endif()
     # The bars' and menus' pictures: Segoe Fluent Icons is Windows' own font.
@@ -152,6 +156,11 @@ dil_app(
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/globals.dil
     NAMESPACE ui
     INCLUDES  ${CMAKE_CURRENT_SOURCE_DIR})
+
+# Filo's version, from Manifest.json: what asks for the permissions once a
+# version, and the About page (whose dil_windows_app.h only Windows has).
+set_source_files_properties(src/perms.cpp src/about.cpp PROPERTIES
+    COMPILE_DEFINITIONS "FILO_VERSION=\"${DIL_APP_VERSION}\"")
 
 # miniz (third_party/miniz, vendored 3.0.2): Filo's zips go through Win32
 # handles of its own, so none of miniz's stdio is linked; its zlib-style names

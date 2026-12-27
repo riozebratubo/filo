@@ -9,6 +9,7 @@ native {
 #include "src/config.h"
 #include "src/keys.h"
 #include "src/menuorder.h"
+#include "src/perms.h"
 }
 
 import "globals.dil"
@@ -129,6 +130,29 @@ SettingsWindow : Window {
     property model<AboutRow> aboutRows bind "fx::about::rows()"
     // The Reset page: every setting back to Filo's start (resetAsk says which).
     readonly property bool onReset: sw.category == "Reset" && find.text == ""
+
+    // The Permissions page: what the system must allow Filo, and asking for it (src/perms.h).
+    readonly property bool onPerms: sw.category == "Permissions" && find.text == ""
+    property model<PermRow> permRows bind "fx::perms::rows()"
+    readonly property real permAskW: Math.ceil(84 * sw.ctlGrow)
+    readonly property real permStateW: Math.ceil(150 * sw.textGrow)
+    readonly property real permAskX: sw.rowW - 10 - sw.permAskW
+    readonly property real permStateX: sw.permAskX - 12 - sw.permStateW
+    function permState(state: int) -> string {
+        if state == 1 { return dTr("Allowed") }
+        if state == 2 { return dTr("Not allowed") }
+        if state == 3 { return dTr("Not available now") }
+        if state == 4 { return dTr("Asked when needed") }
+        return dTr("Not asked yet")
+    }
+    // How they stand, read again while the page shows: they are given in the
+    // system's own windows, which say nothing back.
+    Timer {
+        interval: 3000
+        repeat: true
+        running: sw.onPerms && sw.me.visible
+        onTriggered: { Perm.refresh() }
+    }
 
     // The Menus page: the two context menus arranged, one at a time (src/menuorder.h).
     readonly property bool onMenus: sw.category == "Menus" && find.text == ""
@@ -319,6 +343,7 @@ SettingsWindow : Window {
             Cfg.showCategory(sw.pendCategory)
             if sw.pendCategory == "Menus" { sw.pickMenu(sw.menuWhich) }
             if sw.pendCategory == "About" { About.refresh() }
+            if sw.pendCategory == "Permissions" { Perm.refresh() }
         }
     }
     // Closed: once with the box's value taken, then for real.
@@ -507,7 +532,7 @@ SettingsWindow : Window {
             height: fill
 
             Text {
-                visible: sw.rows.count == 0 && !sw.onCommands && !sw.onKeys && !sw.onAbout && !sw.onMenus && !sw.onReset
+                visible: sw.rows.count == 0 && !sw.onCommands && !sw.onKeys && !sw.onAbout && !sw.onMenus && !sw.onReset && !sw.onPerms
                 anchors.centerIn: parent
                 text: dTr("No setting matches")
                 font.pixelSize: Cfg.fontSize
@@ -516,7 +541,7 @@ SettingsWindow : Window {
 
             ListView {
                 id: list
-                visible: !sw.onCommands && !sw.onKeys && !sw.onAbout && !sw.onMenus && !sw.onReset
+                visible: !sw.onCommands && !sw.onKeys && !sw.onAbout && !sw.onMenus && !sw.onReset && !sw.onPerms
                 anchors.fill: parent
                 anchors.margins: 8
                 clip: true
@@ -802,6 +827,94 @@ SettingsWindow : Window {
                 Button {
                     text: dTr("Reset every setting...")
                     onClicked: { resetAsk.open() }
+                }
+            }
+
+            // ---- the Permissions page ---------------------------------------------
+            // A row each: what it is for, how it stands, and Ask; Ask for all above.
+            Item {
+                visible: sw.onPerms
+                anchors.fill: parent
+                anchors.margins: 8
+
+                Text {
+                    id: permIntro
+                    x: 10
+                    y: 10
+                    width: permAll.x - 24
+                    wrapMode: Text.WordWrap
+                    text: Perm.asking ? dTr("Waiting for your answer in the system's own window...")
+                        : dTr("What Filo needs %1 to allow. After each update Filo asks for all of them once, and not again until the next one.").arg(Words.system)
+                    font.pixelSize: Cfg.fontSize - 2
+                    color: Theme.textSecondary
+                }
+                Button {
+                    id: permAll
+                    width: Math.ceil(130 * sw.ctlGrow)
+                    x: sw.rowW - 10 - permAll.width
+                    y: 6
+                    text: dTr("Ask for all")
+                    enabled: Perm.missing && !Perm.asking
+                    onClicked: { Perm.askAll() }
+                }
+
+                ListView {
+                    id: permList
+                    y: Math.max(permAll.height + 6, permIntro.implicitHeight + 10) + 10
+                    width: parent.width
+                    height: parent.height - permList.y
+                    clip: true
+                    model: sw.permRows
+                    ScrollBar.vertical: ScrollBar { dil_linger: Cfg.scrollbarMs }
+
+                    delegate: Item {
+                        width: sw.rowW
+                        height: sw.hintY + permHint.implicitHeight + 14
+
+                        Rectangle {
+                            width: sw.rowW
+                            height: 1
+                            color: Theme.dividerStroke
+                        }
+                        Text {
+                            x: 10
+                            y: 12
+                            width: sw.permStateX - 20
+                            text: model.label
+                            elide: Text.ElideRight
+                            font.pixelSize: Cfg.fontSize + 1
+                            color: Theme.textPrimary
+                        }
+                        Text {
+                            id: permHint
+                            x: 10
+                            y: sw.hintY
+                            width: sw.permStateX - 20
+                            text: model.hint
+                            wrapMode: Text.WordWrap
+                            font.pixelSize: Cfg.fontSize - 2
+                            color: Theme.textTertiary
+                        }
+                        Text {
+                            x: sw.permStateX
+                            width: sw.permStateW
+                            anchors.verticalCenter: parent.verticalCenter
+                            horizontalAlignment: Text.AlignRight
+                            text: sw.permState(model.state)
+                            elide: Text.ElideRight
+                            font.pixelSize: Cfg.fontSize - 1
+                            color: model.state == 1 ? Theme.accent : model.askable ? Theme.textPrimary : Theme.textTertiary
+                        }
+                        Button {
+                            visible: model.askable
+                            x: sw.permAskX
+                            width: sw.permAskW
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: dTr("Ask")
+                            enabled: !Perm.asking
+                            onClicked: { Perm.ask(model.key) }
+                        }
+                    }
                 }
             }
 

@@ -143,6 +143,8 @@ The same Filo, from the same code: the windows, the tree, type-to-filter and sea
 | Phones and cameras | through Windows' own driver, shared with Explorer | straight over USB: the phone is Filo's alone meanwhile (the desktop's phone folder is ejected for it, after asking) | straight over USB (macOS has no MTP of its own) |
 | Mouse wheel "follow the system" | the mouse settings' lines | KDE's lines; 3 elsewhere | the system's scrolling speed |
 
+**Settings → Permissions** lists what Filo needs the system to allow (on macOS: Full Disk Access, your folders, removable and network volumes, cloud folders; on Windows: Controlled folder access; on Linux: a phone's USB device), how each stands, and asks for one or for all. After an update Filo asks for all of them once, and not again until the next.
+
 Not there (yet, or by nature):
 
 - **Phones and cameras on Linux and macOS** are written and run against a simulated phone only; no real one has been plugged in yet. There a phone's items are copied, cut, pasted and dragged between Filo's windows, not out to other programs, and a device another program holds is shown with who holds it. Filo asks before it ejects a phone from the desktop's own phone folder, and with the Devices section switched off it leaves phones to the desktop.
