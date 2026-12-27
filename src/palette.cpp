@@ -130,7 +130,7 @@ void add(std::vector<Hit>& out, int kind, const fx::PathStr& name, const std::st
 // A path is being typed ("D:\dev\an", "\\server\sh"), not a name to find.
 bool path_like(const fx::PathStr& typed)
 {
-    return typed.find(fx::kSep) != fx::PathStr::npos || (typed.size() >= 2 && typed[1] == FX_T(':'));
+    return typed.find(fx::kSep) != fx::PathStr::npos || (typed.size() >= 2 && (fx::kDrivePaths && typed[1] == FX_T(':')));
 }
 
 // A typed path made whole: "sub\x" and "..\x" from the window's folder
@@ -140,12 +140,12 @@ bool path_like(const fx::PathStr& typed)
 // user typed stays as typed otherwise (a last '\' means "list it").
 fx::PathStr whole(const fx::PathStr& typed, const fx::PathStr& base)
 {
-    const bool drive = typed.size() >= 2 && typed[1] == FX_T(':');
+    const bool drive = typed.size() >= 2 && (fx::kDrivePaths && typed[1] == FX_T(':'));
     const bool unc   = typed.compare(0, 2, FX_T("\\\\")) == 0;
     if (drive || unc || base.empty())
         return typed;
     if (!typed.empty() && typed[0] == fx::kSep) {
-        if (base.size() >= 2 && base[1] == FX_T(':'))
+        if (base.size() >= 2 && (fx::kDrivePaths && base[1] == FX_T(':')))
             return base.substr(0, 2) + typed;
         if (base.compare(0, 2, FX_T("\\\\")) == 0) {
             const size_t server = base.find(fx::kSep, 2);
@@ -265,7 +265,7 @@ void folders(std::vector<Hit>& out, const fx::PathStr& typed, uint32_t hide, Dir
         const fx::PathStr typed_part = cut == fx::PathStr::npos ? fx::PathStr() : typed.substr(cut + 1);
         fx::PathStr part = typed_part;
         fold_search(part);
-        if (dir.size() == 2 && dir[1] == FX_T(':'))
+        if (dir.size() == 2 && (fx::kDrivePaths && dir[1] == FX_T(':')))
             dir += fx::kSep;
         DirList        own;
         const DirList& d = list_dir(dir, cache ? *cache : own);
@@ -472,7 +472,7 @@ void set_query(int pane, const std::string& text)
     // "D:dev" as "D:\dev" (as the path box): "D:" with more after it and no
     // '\' was listed as a folder called "D:dev" -- through "\\?\", nothing --
     // and Enter went to the drive's current folder of Filo's process.
-    if (!acts && typed.size() > 2 && typed[1] == FX_T(':') && typed[2] != fx::kSep &&
+    if (!acts && typed.size() > 2 && (fx::kDrivePaths && typed[1] == FX_T(':')) && typed[2] != fx::kSep &&
         ((typed[0] >= FX_T('A') && typed[0] <= FX_T('Z')) || (typed[0] >= FX_T('a') && typed[0] <= FX_T('z'))))
         typed.insert(2, 1, fx::kSep);
     const uint32_t gen  = ++g_asked[pane];
@@ -486,7 +486,7 @@ void set_query(int pane, const std::string& text)
         // to start from. It was listed from Filo's own current folder, which
         // nobody sees, and the pick then went elsewhere (or nowhere).
         const fx::PathStr  base     = bridge::folder_path(pane);
-        const bool         absolute = (typed.size() >= 2 && typed[1] == FX_T(':')) || typed.compare(0, 2, FX_T("\\\\")) == 0;
+        const bool         absolute = (typed.size() >= 2 && (fx::kDrivePaths && typed[1] == FX_T(':'))) || typed.compare(0, 2, FX_T("\\\\")) == 0;
         if (base.empty() && !absolute) {
             g_pending.erase(pane);
             std::vector<Hit> none;
@@ -494,7 +494,7 @@ void set_query(int pane, const std::string& text)
             return;
         }
         fx::PathStr full = tidy(whole(typed, base));
-        if (full.size() == 2 && full[1] == FX_T(':'))
+        if (full.size() == 2 && (fx::kDrivePaths && full[1] == FX_T(':')))
             full += fx::kSep;   // "D:" is D:\ (a quick Enter goes there too)
         g_pending[pane] = full;
         ask_worker(pane, gen, full, hide);

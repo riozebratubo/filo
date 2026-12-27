@@ -28,6 +28,8 @@
 #include <mutex>
 #include <sstream>
 #include <thread>
+#include <unordered_map>
+#include <vector>
 
 namespace fx {
 namespace bin {
@@ -200,13 +202,10 @@ int trash_for(const PathStr& dir, PathStr& trash, PathStr& top)
     return ready(trash) ? 0 : ENOTSUP;
 }
 
-// Every trash folder there is now: the home's, and each mounted volume's.
-std::vector<PathStr> all_trashes()
+// The top of every mounted volume that could keep a trash (each once).
+std::vector<PathStr> mount_tops()
 {
     std::vector<PathStr> out;
-    struct stat          st;
-    if (::stat((home_trash() + "/info").c_str(), &st) == 0)
-        out.push_back(home_trash());
     static const char* const kNot[] = { "proc", "sysfs", "devtmpfs", "devpts", "cgroup", "cgroup2", "securityfs", "pstore",
                                         "bpf", "debugfs", "tracefs", "configfs", "fusectl", "mqueue", "hugetlbfs", "autofs",
                                         "binfmt_misc", "efivarfs", "squashfs", "nsfs", "rpc_pipefs", "fuse.portal",
@@ -238,6 +237,23 @@ std::vector<PathStr> all_trashes()
             } else
                 at += f[4][i];
         }
+        bool had = at.empty();
+        for (const PathStr& o : out)
+            had = had || o == at;
+        if (!had)
+            out.push_back(at);
+    }
+    return out;
+}
+
+// Every trash folder there is now: the home's, and each mounted volume's.
+std::vector<PathStr> all_trashes()
+{
+    std::vector<PathStr> out;
+    struct stat          st;
+    if (::stat((home_trash() + "/info").c_str(), &st) == 0)
+        out.push_back(home_trash());
+    for (const PathStr& at : mount_tops())
         for (const PathStr& t : { join(at, ".Trash/" + uid_text()), join(at, ".Trash-" + uid_text()) }) {
             bool had = t == home_trash();
             for (const PathStr& o : out)
@@ -245,7 +261,6 @@ std::vector<PathStr> all_trashes()
             if (!had && ::lstat((t + "/info").c_str(), &st) == 0 && S_ISDIR(st.st_mode))
                 out.push_back(t);
         }
-    }
     return out;
 }
 
@@ -347,6 +362,122 @@ void say_changed()
     }
     if (f)
         f();
+}
+
+// Every trash followed, the home's and each volume's, on a thread of its own:
+// the records of each (its "info" folder) are listened to, and a change there
+// by any program is said (say_changed()). A volume that has no trash yet is
+// listened to where one would be made -- the folder that is there nearest to
+// it: the trash's own without its "info", an administrator's ".Trash" without
+// the user's folder, else the volume's top -- and volumes coming and going
+// are heard from the kernel's list of mounts. Whenever one of those says so,
+// what is listened to is worked out again. (Listening keeps no volume from
+// being let go.)
+void follow_trashes()
+{
+    (void)ready(home_trash());
+    const int fd = ::inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+    if (fd < 0)
+        return;
+    const int mounts = ::open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
+    // Each watch: true the records of a trash, false a place one may come to.
+    std::unordered_map<int, bool> wds;
+    std::vector<PathStr>          trashes;   // the ones whose records are followed, as last worked out
+    const PathStr                 uid = uid_text(), own = ".Trash-" + uid;
+    const uint32_t                kNames = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO;
+    const uint32_t                kSelf  = IN_DELETE_SELF | IN_MOVE_SELF;
+
+    // True when the trashes there are differ from the last time.
+    auto sync = [&]() -> bool {
+        for (const auto& it : wds)
+            ::inotify_rm_watch(fd, it.first);
+        wds.clear();
+        std::vector<PathStr> now;
+        auto                 is_dir = [](const PathStr& p) {
+            struct stat st;
+            return ::lstat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+        };
+        // `trash` (under `top`, "" for the home's, which has no top to wait at).
+        auto follow = [&](const PathStr& trash, const PathStr& top) {
+            const PathStr info = trash + "/info";
+            if (is_dir(info)) {
+                const int wd = ::inotify_add_watch(fd, info.c_str(), kNames | kSelf | IN_ONLYDIR);
+                if (wd >= 0) {
+                    wds[wd] = true;
+                    now.push_back(trash);
+                    return;
+                }
+            }
+            const PathStr up = parent_of(trash);
+            const PathStr at = is_dir(trash) ? trash : !top.empty() && up != top && is_dir(up) ? up : top;
+            if (at.empty())
+                return;
+            const int wd = ::inotify_add_watch(fd, at.c_str(), IN_CREATE | IN_MOVED_TO | kSelf | IN_ONLYDIR);
+            if (wd >= 0 && !wds.count(wd))
+                wds[wd] = false;
+        };
+        follow(home_trash(), PathStr());
+        for (const PathStr& top : mount_tops())
+            for (const PathStr& t : { join(top, ".Trash/" + uid), join(top, own) })
+                if (t != home_trash())
+                    follow(t, top);
+        const bool differs = now != trashes;
+        trashes.swap(now);
+        return differs;
+    };
+    sync();
+
+    std::vector<char> buf(16 * 1024);
+    for (;;) {
+        pollfd fds[2] = { { fd, POLLIN, 0 }, { mounts, POLLPRI | POLLERR, 0 } };
+        const int ready_n = ::poll(fds, mounts >= 0 ? 2 : 1, -1);
+        if (ready_n < 0 && errno != EINTR)
+            break;
+        if (ready_n <= 0)
+            continue;
+        bool changed = false, again = (fds[1].revents & (POLLPRI | POLLERR)) != 0;
+        if (again) {
+            // (Read to its end, so the next change of the mounts is told.)
+            char skip[4096];
+            ::lseek(mounts, 0, SEEK_SET);
+            while (::read(mounts, skip, sizeof skip) > 0) {
+            }
+        }
+        if (fds[0].revents & POLLIN) {
+            const ssize_t got = ::read(fd, buf.data(), buf.size());
+            for (ssize_t at = 0; got > 0 && at + (ssize_t)sizeof(inotify_event) <= got;) {
+                const inotify_event* ev = (const inotify_event*)(buf.data() + at);
+                at += (ssize_t)sizeof(inotify_event) + ev->len;
+                if (ev->mask & IN_Q_OVERFLOW) {
+                    changed = again = true;
+                    continue;
+                }
+                const auto it = wds.find(ev->wd);
+                if (it == wds.end())
+                    continue;   // (of a watch taken away by sync())
+                if (ev->mask & (kSelf | IN_IGNORED | IN_UNMOUNT)) {
+                    again = true;   // the folder itself went
+                    changed = changed || it->second;
+                } else if (it->second)
+                    changed = true;
+                else if (ev->len) {
+                    // A place a trash may come to: only its own names matter (a volume's top hears every name made there).
+                    const PathStr name = ev->name;
+                    again = again || name == own || name == ".Trash" || name == uid || name == "info";
+                }
+            }
+        }
+        if (again) {
+            // (A moment: a trash being made has its "info" next; a volume being mounted is there then.)
+            ::usleep(300 * 1000);
+            changed = sync() || changed;
+        }
+        if (changed)
+            say_changed();
+    }
+    ::close(fd);
+    if (mounts >= 0)
+        ::close(mounts);
 }
 
 // `work` on a thread of its own; `done(ok)` back on the frame thread.
@@ -486,32 +617,12 @@ void on_changed(std::function<void()> changed)
         std::lock_guard<std::mutex> g(g_changed_m);
         g_changed = std::move(changed);
     }
-    // What another program does to the home trash (the desktop's files
-    // program, a "gio trash"): its records come and go.
+    // What another program does to a trash (the desktop's files program, a
+    // "gio trash"): its records come and go.
     static std::atomic<bool> begun{ false };
     if (begun.exchange(true))
         return;
-    std::thread([] {
-        if (!ready(home_trash()))
-            return;
-        const int fd = ::inotify_init1(IN_CLOEXEC);
-        if (fd < 0)
-            return;
-        if (::inotify_add_watch(fd, (home_trash() + "/info").c_str(), IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO) < 0) {
-            ::close(fd);
-            return;
-        }
-        char buf[4096];
-        for (;;) {
-            const ssize_t n = ::read(fd, buf, sizeof buf);
-            if (n < 0 && errno == EINTR)
-                continue;
-            if (n <= 0)
-                break;
-            say_changed();
-        }
-        ::close(fd);
-    }).detach();
+    std::thread(follow_trashes).detach();
 }
 
 // ---- src/bin.h --------------------------------------------------------------------------

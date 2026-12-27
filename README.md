@@ -2,7 +2,7 @@
 
 **Fi-lo because qui-lo. A fast, lean file explorer for Windows, Linux and macOS.**
 
-Filo is one small `.exe`, no need to install it and it needs no runtime. It opens a folder with half a million files in an instant, has undo for every file operation, a copy queue that knows your disks, batch rename, your own commands triggered by hotkeys and fast phone browsing that you can cancel. The last one alone may restore your love for Android.
+Filo is one small `.exe` (one AppImage on Linux, one app on macOS), no need to install it and it needs no runtime. It opens a folder with half a million files in an instant, has undo for every file operation, a copy queue that knows your disks, batch rename, your own commands triggered by hotkeys and fast phone browsing that you can cancel. The last one alone may restore your love for Android.
 
 Filo began on Windows, and Windows is where it is released and where everything below holds. It now builds and runs on Linux and macOS too, from the same code: see [On Linux and macOS](#on-linux-and-macos) for what is the same there and what is not.
 
@@ -128,7 +128,19 @@ On macOS the defaults are the Mac's own where it has one, with Command for Ctrl:
 
 ## On Linux and macOS
 
-The same Filo, from the same code: the windows, the tree, type-to-filter and search, sorting and views, sessions, the settings window, keys, the palette, batch rename, your own commands, zip, the copy queue with pause and resume, undo and redo. Each system does the system's part its own way:
+The same Filo, from the same code: the windows, the tree, type-to-filter and search, sorting and views, sessions, the settings window, keys, the palette, batch rename, your own commands, zip, the copy queue with pause and resume, undo and redo.
+
+It is not a Windows program carried over. On each system Filo does things the way that system does them best:
+
+- **One file to run.** An AppImage on Linux, one universal `Filo.app` on macOS (Apple Silicon and Intel). Nothing to install, and nothing else to bring.
+- **Copies that take no time.** On a volume that can clone (APFS on a Mac; Btrfs and XFS on Linux) a copy on the same volume is done at once and takes no space until one of the two changes.
+- **Delete is the Trash, and undo brings it back.** The desktop's own Trash, so what Filo deletes is where your other programs look for it.
+- **It looks and feels at home.** Light or dark and the accent colour follow the desktop. On a Mac the keys are the Mac's (`Cmd+[`, `Cmd+I`, `Cmd+Backspace`) and are shown with the Mac's signs.
+- **Your programs, your pictures.** "Open with" lists the applications the desktop knows for a file, and thumbnails are the ones the desktop already made (Quick Look on a Mac).
+- **"Permission denied" is not the end.** "Try as administrator" asks through the system's own prompt.
+- **Phones without extra software.** Filo speaks to a phone or a camera straight over USB. On a Mac, which has no way of its own to open an Android phone, nothing else is needed. (Newly written, and not yet tried on a real phone: see below.)
+
+Each system does the system's part its own way:
 
 | | Windows | Linux | macOS |
 | --- | --- | --- | --- |

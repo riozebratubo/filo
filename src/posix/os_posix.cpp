@@ -35,6 +35,7 @@
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #include <sys/attr.h>
+#include <sys/mount.h>
 #endif
 
 namespace fx {
@@ -1200,16 +1201,193 @@ PathStr dos_text(const char* s, bool)
 void upper(PathStr& s) { recase(s, true); }
 void lower(PathStr& s) { recase(s, false); }
 
-// "A" and "a" are two names here: a key is the name itself.
-void name_key(PathStr&) {}
-void name_key_low(PathStr&) {}
+// ---- names, by the volume they are on ----------------------------------------------
+// Whether "A" and "a" are one name is the volume's to say, not the system's:
+// a FAT or exFAT stick on Linux finds a name whatever its case, the usual Mac
+// volume does too, and a Mac volume made case-sensitive does not. A PATH's
+// key (name_key, and src/listing.h fold(), which is the same question) and two
+// paths compared (same_text) go by the volume the path is on. A name by
+// itself -- no "/" first -- says nothing of where it is and is its own bytes
+// (kNamesFold: the folder's own read gives a name as the disk has it).
+//
+// The volumes are read from the kernel's list, again when three seconds have
+// passed since the last time; nothing on a volume is asked on Linux, and on a
+// Mac only a volume of this computer's own, once.
+namespace {
+
+struct Volume
+{
+    PathStr  at;      // where it is mounted
+    uint64_t id = 0;  // which one (a Mac's: the same place can be another volume later)
+    bool     folds = false;
+};
+struct Volumes
+{
+    std::vector<Volume> list;
+    bool                any = false;   // one of them folds
+    uint64_t            read_at = 0;
+    bool                read = false;
+};
+
+#ifdef __APPLE__
+const bool kFoldsUsually = true;
+
+void read_volumes(Volumes& v)
+{
+    int n = ::getfsstat(nullptr, 0, MNT_NOWAIT);
+    if (n <= 0)
+        return;
+    std::vector<struct statfs> all((size_t)n + 8);
+    n = ::getfsstat(all.data(), (int)(all.size() * sizeof(struct statfs)), MNT_NOWAIT);
+    if (n <= 0)
+        return;
+    std::vector<Volume> now;
+    for (int i = 0; i < n; ++i) {
+        Volume one;
+        one.at = all[(size_t)i].f_mntonname;
+        one.id = ((uint64_t)(uint32_t)all[(size_t)i].f_fsid.val[0] << 32) | (uint32_t)all[(size_t)i].f_fsid.val[1];
+        bool known = false;
+        for (const Volume& o : v.list)
+            if (o.at == one.at && o.id == one.id) {
+                one.folds = o.folds;
+                known     = true;
+            }
+        if (!known) {
+            // (A share is not asked: a server that does not answer would hold the caller. Most find a name whatever its case.)
+            one.folds = !(all[(size_t)i].f_flags & MNT_LOCAL) || ::pathconf(one.at.c_str(), _PC_CASE_SENSITIVE) != 1;
+        }
+        now.push_back(std::move(one));
+    }
+    v.list.swap(now);
+}
+#else
+const bool kFoldsUsually = false;
+
+void read_volumes(Volumes& v)
+{
+    FILE* f = ::fopen("/proc/self/mountinfo", "re");
+    if (!f)
+        return;
+    std::vector<Volume> now;
+    char                line[8192];
+    while (::fgets(line, sizeof line, f)) {
+        // "36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 - ext3 /dev/root rw,errors=continue"
+        std::vector<std::string> words;
+        for (char* at = line; *at;) {
+            while (*at == ' ' || *at == '\n')
+                ++at;
+            char* end = at;
+            while (*end && *end != ' ' && *end != '\n')
+                ++end;
+            if (end > at)
+                words.emplace_back(at, (size_t)(end - at));
+            at = end;
+        }
+        size_t dash = 6;
+        while (dash < words.size() && words[dash] != "-")
+            ++dash;
+        if (words.size() < 7 || dash + 1 >= words.size())
+            continue;
+        Volume one;
+        // (A space in a mount's path is written "\040".)
+        const std::string& w = words[4];
+        for (size_t i = 0; i < w.size(); ++i) {
+            if (w[i] == '\\' && i + 3 < w.size() && w[i + 1] >= '0' && w[i + 1] <= '3') {
+                one.at += (char)strtol(w.substr(i + 1, 3).c_str(), nullptr, 8);
+                i += 3;
+            } else
+                one.at += w[i];
+        }
+        // FAT and exFAT find a name whatever its case; so does any volume
+        // mounted to (ntfs3's, cifs's and jfs's "nocase"). The rest do not --
+        // NTFS as Linux mounts it keeps "A" and "a" apart.
+        const std::string& type = words[dash + 1];
+        const std::string  opts = "," + words[5] + "," + (dash + 3 < words.size() ? words[dash + 3] : std::string()) + ",";
+        one.folds = type == "vfat" || type == "msdos" || type == "exfat" || opts.find(",nocase,") != std::string::npos;
+        now.push_back(std::move(one));
+    }
+    ::fclose(f);
+    v.list.swap(now);
+}
+#endif
+
+// The volume `path` (absolute) is on finds a name whatever its case.
+bool folds_at(const Char* path, size_t n)
+{
+    if (n == 0 || path[0] != '/')
+        return false;
+    static std::mutex m;
+    static Volumes    v;
+    std::lock_guard<std::mutex> lock(m);
+    const uint64_t              now = ticks_ms();
+    if (!v.read || now - v.read_at > 3000) {
+        read_volumes(v);
+        v.read    = true;
+        v.read_at = now;
+        v.any     = false;
+        for (const Volume& o : v.list)
+            v.any = v.any || o.folds;
+    }
+    if (v.list.empty())
+        return kFoldsUsually;
+    if (!v.any)
+        return false;
+    // The volume mounted deepest on the way to it.
+    const Volume* best = nullptr;
+    for (const Volume& o : v.list) {
+        const size_t len = o.at.size();
+        if (len > n || memcmp(o.at.data(), path, len) != 0 || (len > 1 && len < n && path[len] != '/'))
+            continue;
+        if (!best || len >= best->at.size())   // (the later of two at one place lies over the earlier)
+            best = &o;
+    }
+    return best ? best->folds : kFoldsUsually;
+}
+
+// `s` in one case, each letter kept at its length (a key stands where its
+// path stood: src/bridge.cpp cuts one by the other's lengths). A letter whose
+// other case is longer or shorter in UTF-8 stays as it is.
+void recase_in_place(PathStr& s, bool up)
+{
+    const locale_t loc = case_locale();
+    std::string    one;
+    for (size_t i = 0; i < s.size();) {
+        const size_t from  = i;
+        bool         plain = false;
+        const uint32_t c   = take_utf8(s, i, plain);
+        if (!plain)
+            continue;
+        uint32_t to = c;
+        if (c < 0x80)
+            to = up ? (c >= 'a' && c <= 'z' ? c - 32 : c) : (c >= 'A' && c <= 'Z' ? c + 32 : c);
+        else if (loc)
+            to = (uint32_t)(up ? ::towupper_l((wint_t)c, loc) : ::towlower_l((wint_t)c, loc));
+        if (to == c)
+            continue;
+        one.clear();
+        put_utf8(one, to);
+        if (one.size() == i - from)
+            memcpy(&s[from], one.data(), one.size());
+    }
+}
+
+} // namespace
+
+void name_key(PathStr& s)
+{
+    if (folds_at(s.data(), s.size()))
+        recase_in_place(s, true);
+}
+void name_key_low(PathStr& s)
+{
+    if (folds_at(s.data(), s.size()))
+        recase_in_place(s, false);
+}
 
 // (One unit of the path's text: a letter of UTF-8 past ASCII is several, and
 // is left to upper() / lower().)
 Char upper_char(Char c) { return c >= 'a' && c <= 'z' ? (Char)(c - 32) : c; }
 bool is_alnum(Char c) { return (unsigned char)c >= 0x80 || isalnum((unsigned char)c) != 0; }
-
-bool same_text(const PathStr& a, const PathStr& b) { return a == b; }
 
 bool same_text(const Char* a, int na, const Char* b, int nb)
 {
@@ -1217,8 +1395,20 @@ bool same_text(const Char* a, int na, const Char* b, int nb)
         na = (int)strlen(a);
     if (nb < 0)
         nb = (int)strlen(b);
-    return na == nb && memcmp(a, b, (size_t)na) == 0;
+    if (na != nb)
+        return false;
+    if (memcmp(a, b, (size_t)na) == 0)
+        return true;
+    // Two paths on a volume that finds a name whatever its case (see above).
+    if (!folds_at(a, (size_t)na) || !folds_at(b, (size_t)nb))
+        return false;
+    PathStr ka(a, (size_t)na), kb(b, (size_t)nb);
+    recase_in_place(ka, true);
+    recase_in_place(kb, true);
+    return ka == kb;
 }
+
+bool same_text(const PathStr& a, const PathStr& b) { return same_text(a.data(), (int)a.size(), b.data(), (int)b.size()); }
 
 bool same_ext(const Char* a, int na, const Char* b, int nb)
 {
@@ -1433,11 +1623,7 @@ PathStr known_folder(Folder which, Known how)
     return out;
 }
 
-// A window is put where the system's own window manager wants it: where the
-// screens are, and what a panel takes of them, is not a program's to ask on
-// every desktop (Wayland says neither).
-bool work_area_at_pointer(Rect&) { return false; }
-bool work_area_near(const Rect&, Rect&) { return false; }
+// (The screens' work areas: src/posix/windows_posix.cpp.)
 
 // ---- for the About page -----------------------------------------------------------
 

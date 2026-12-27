@@ -134,11 +134,7 @@ PathStr known_folder(Folder which, Known how)
     return out;
 }
 
-// A window is put where the system's own placing wants it: what the screens
-// are is the frame thread's to ask here (NSScreen), and these are asked from
-// any.
-bool work_area_at_pointer(Rect&) { return false; }
-bool work_area_near(const Rect&, Rect&) { return false; }
+// (The screens' work areas: src/posix/windows_posix.cpp.)
 
 // ---- time -------------------------------------------------------------------------
 

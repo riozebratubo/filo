@@ -45,8 +45,13 @@ void listing_init()
 
 void fold(fx::PathStr& s)
 {
-    if (!fx::kNamesFold)
-        return;   // a name is told from another by its case too
+    if (!fx::kNamesFold) {
+        // A name is told from another by its case too -- but for a path on a
+        // volume that finds one whatever its case (a FAT stick, the usual Mac
+        // volume): the helper knows the volumes.
+        fx::os::name_key(s);
+        return;
+    }
     for (fx::Char& c : s)
         c = (fx::Char)g_upper[(uint16_t)c];
 }

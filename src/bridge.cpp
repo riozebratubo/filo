@@ -1039,7 +1039,7 @@ bool is_root(const fx::PathStr& p)
 {
     if (!fx::kDrivePaths)
         return p.size() == 1 && p[0] == fx::kSep;   // "/"
-    if (p.size() == 3 && p[1] == FX_T(':') && p[2] == fx::kSep)
+    if (p.size() == 3 && (fx::kDrivePaths && p[1] == FX_T(':')) && p[2] == fx::kSep)
         return true;
     if (p.compare(0, 2, FX_T("\\\\")) == 0) {   // "\\server\share"
         const size_t share = p.find(fx::kSep, 2);
@@ -1114,7 +1114,7 @@ fx::PathStr clean_path(const fx::PathStr& in, const fx::PathStr& base = fx::Path
             fx::PathStr root;
             if (!fx::kDrivePaths)
                 ;   // "/etc": from the one root there is
-            else if (base.size() >= 2 && base[1] == FX_T(':'))
+            else if (base.size() >= 2 && (fx::kDrivePaths && base[1] == FX_T(':')))
                 root = base.substr(0, 2);
             else if (base.compare(0, 2, FX_T("\\\\")) == 0) {
                 const size_t server = base.find(fx::kSep, 2);
@@ -1149,7 +1149,7 @@ fx::PathStr parent_of(const fx::PathStr& p)
     if (!fx::kDrivePaths) {
         if (up.empty())
             up += fx::kSep;   // "/home" is in "/"
-    } else if (up.size() == 2 && up[1] == FX_T(':'))
+    } else if (up.size() == 2 && (fx::kDrivePaths && up[1] == FX_T(':')))
         up += fx::kSep;
     return up;
 }
@@ -1248,7 +1248,7 @@ fx::PathStr real_case(const fx::PathStr& p)
     if (parts.empty())
         return p;
     fx::PathStr out = parts[0];
-    if (out.size() == 2 && out[1] == FX_T(':')) {
+    if (out.size() == 2 && (fx::kDrivePaths && out[1] == FX_T(':'))) {
         if (out[0] >= FX_T('a') && out[0] <= FX_T('z'))
             out[0] = (fx::Char)(out[0] - FX_T('a') + FX_T('A'));
         out += fx::kSep;
@@ -1292,7 +1292,7 @@ void say_place(Pane& p)
             if (i > 0 && to.back() != fx::kSep)   // ("/" is its own separator)
                 to += fx::kSep;
             to += crumbs[i];
-            p.crumb_paths.push_back(to.size() == 2 && to[1] == FX_T(':') ? to + fx::kSep : to);
+            p.crumb_paths.push_back(to.size() == 2 && (fx::kDrivePaths && to[1] == FX_T(':')) ? to + fx::kSep : to);
         }
     }
     p.st.crumbs.clear();
@@ -5563,7 +5563,7 @@ void load_view(Pane& p)
     // Thumbnails: by the setting, and "local disks only" by the drive.
     const int how = cfg::i("view.thumbnails");
     p.thumbs_ok   = how == 0;
-    if (how == 1 && p.path.size() >= 3 && p.path[1] == FX_T(':')) {
+    if (how == 1 && p.path.size() >= 3 && (fx::kDrivePaths && p.path[1] == FX_T(':'))) {
         const uint32_t kind = os::drive_type(p.path.substr(0, 3));
         p.thumbs_ok         = kind == os::kDriveFixed || kind == os::kDriveRemovable || kind == os::kDriveRam;
     } else if (how == 1 && !fx::kDrivePaths)
@@ -6420,7 +6420,7 @@ fx::PathStr usable_start(fx::PathStr f)
         // share gone away held the new window for seconds before it opened.
         // The window goes there and its read says why it cannot be shown.
         bool remote = f.compare(0, 2, FX_T("\\\\")) == 0;
-        if (!remote && f.size() >= 2 && f[1] == FX_T(':')) {
+        if (!remote && f.size() >= 2 && (fx::kDrivePaths && f[1] == FX_T(':'))) {
             const fx::Char root[4] = { f[0], FX_T(':'), fx::kSep, 0 };
             remote                = os::drive_type(root) == os::kDriveRemote;
         }

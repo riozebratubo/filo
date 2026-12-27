@@ -101,6 +101,7 @@ else()
         src/posix/drive_posix.cpp
         src/posix/mtp_usb.cpp
         src/posix/devclip_posix.cpp
+        src/posix/windows_posix.cpp
     )
     if(APPLE)
         list(APPEND FILO_SOURCES

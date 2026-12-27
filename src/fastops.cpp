@@ -69,7 +69,7 @@ fx::PathStr parent_of(const fx::PathStr& p)
     const size_t cut = p.find_last_of(fx::kSep);
     if (cut == fx::PathStr::npos)
         return fx::PathStr();
-    if (cut == 2 && p.size() > 3 && p[1] == FX_T(':'))
+    if (cut == 2 && p.size() > 3 && (fx::kDrivePaths && p[1] == FX_T(':')))
         return p.substr(0, 3);
     if (cut == 0 && !fx::kDrivePaths)
         return p.substr(0, 1);   // "/a" -> "/"
@@ -139,7 +139,7 @@ bool is_root(const fx::PathStr& path)
     // folder is on one volume, the folder it is in on another).
     if (!fx::kDrivePaths)
         return p.size() <= 1 || !disks::same_volume(p, parent_of(p));
-    if (p.size() == 2 && p[1] == FX_T(':'))
+    if (p.size() == 2 && (fx::kDrivePaths && p[1] == FX_T(':')))
         return true;
     if (p.size() > 2 && p[0] == fx::kSep && p[1] == fx::kSep) {
         const size_t a = p.find(fx::kSep, 2);
@@ -174,7 +174,7 @@ fx::PathStr volume_key(const fx::PathStr& p)
         s = FX_T("\\\\") + s.substr(8);
     else if (s.compare(0, 4, FX_T("\\\\?\\")) == 0)
         s = s.substr(4);
-    if (s.size() >= 2 && s[1] == FX_T(':'))
+    if (s.size() >= 2 && (fx::kDrivePaths && s[1] == FX_T(':')))
         return upper(s.substr(0, 2));
     if (s.compare(0, 2, FX_T("\\\\")) == 0) {
         const size_t a = s.find(fx::kSep, 2);
@@ -1720,7 +1720,7 @@ bool plain_path(const fx::PathStr& p)
 {
     if (!fx::kDrivePaths)
         return !p.empty() && p[0] == fx::kSep;   // (the bin's own folders: with the stage that brings the bin)
-    const bool drive = p.size() >= 3 && p[1] == FX_T(':') && p[2] == fx::kSep &&
+    const bool drive = p.size() >= 3 && (fx::kDrivePaths && p[1] == FX_T(':')) && p[2] == fx::kSep &&
                        ((p[0] >= FX_T('A') && p[0] <= FX_T('Z')) || (p[0] >= FX_T('a') && p[0] <= FX_T('z')));
     const bool unc = p.size() > 2 && p[0] == fx::kSep && p[1] == fx::kSep && p[2] != FX_T('?') && p[2] != FX_T('.');
     if (!drive && !unc)

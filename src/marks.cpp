@@ -81,7 +81,7 @@ bool split_path(const fx::PathStr& given, fx::PathStr& parent, fx::PathStr& leaf
     if (cut == fx::PathStr::npos || cut + 1 >= path.size())
         return false;
     parent = path.substr(0, cut);
-    if (parent.size() == 2 && parent[1] == FX_T(':'))
+    if (parent.size() == 2 && (fx::kDrivePaths && parent[1] == FX_T(':')))
         parent += fx::kSep;
     leaf = path.substr(cut + 1);
     return !parent.empty();

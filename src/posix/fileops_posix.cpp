@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #ifdef __linux__
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #ifndef FICLONE
 #define FICLONE _IOW(0x94, 9, int)
@@ -760,6 +761,63 @@ bool open_prompted(const char* exe, bool admin, pid_t& pid, int& to, int& from, 
 }
 #endif
 
+#ifdef __linux__
+// Filo run from an AppImage is a file inside the image's own mount, which is
+// the user's alone (FUSE: not even root may look into it), so the helper
+// cannot be started from there. A copy of the program is: put in a folder of
+// its own that only this user may enter, on a volume programs may be run
+// from, and taken away once the helper runs (or did not). "" when this is no
+// AppImage, or no such copy could be made (`exe` is then tried as it is).
+PathStr helper_copy(const char* exe, PathStr& folder)
+{
+    const char* const appdir = ::getenv("APPDIR");
+    if (!::getenv("APPIMAGE") || !appdir || appdir[0] != '/' || strncmp(exe, appdir, strlen(appdir)) != 0)
+        return PathStr();
+    std::vector<PathStr> where;
+    if (const char* run = ::getenv("XDG_RUNTIME_DIR"))
+        if (run[0] == '/')
+            where.push_back(run);
+    const PathStr home = os::known_folder(os::Folder::Home);
+    if (!home.empty())
+        where.push_back(home + "/.cache");
+    where.push_back("/tmp");
+    for (const PathStr& at : where) {
+        struct statvfs vfs;
+        if (::statvfs(at.c_str(), &vfs) != 0 || (vfs.f_flag & (ST_NOEXEC | ST_RDONLY)))
+            continue;
+        PathStr dir = at + "/filo-helper-XXXXXX";
+        if (!::mkdtemp(&dir[0]))
+            continue;
+        const PathStr to  = dir + "/filo";
+        const int     in  = ::open(exe, O_RDONLY | O_CLOEXEC);
+        const int     out = in < 0 ? -1 : ::open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0700);
+        bool          ok  = out >= 0;
+        std::vector<char> buf(256 * 1024);
+        while (ok) {
+            const ssize_t n = ::read(in, buf.data(), buf.size());
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0) {
+                ok = n == 0;
+                break;
+            }
+            ok = os::write_all(out, buf.data(), (size_t)n);
+        }
+        if (in >= 0)
+            ::close(in);
+        if (out >= 0)
+            ok = ::close(out) == 0 && ok;
+        if (ok) {
+            folder = dir;
+            return to;
+        }
+        ::unlink(to.c_str());
+        ::rmdir(dir.c_str());
+    }
+    return PathStr();
+}
+#endif
+
 } // namespace
 
 bool Elevated::open(PathStr& why)
@@ -771,6 +829,28 @@ bool Elevated::open(PathStr& why)
         why = "this program's own file could not be found";
         return false;
     }
+#ifdef __linux__
+    // (The copy an AppImage's helper is started from, gone again when this returns.)
+    struct Copy
+    {
+        PathStr file, folder;
+        ~Copy()
+        {
+            if (!file.empty()) {
+                ::unlink(file.c_str());
+                ::rmdir(folder.c_str());
+            }
+        }
+    } copy;
+    {
+        const char* const how = getenv("FILO_HELPER_VIA");
+        if (!(how && strcmp(how, "direct") == 0)) {
+            copy.file = helper_copy(exe, copy.folder);
+            if (!copy.file.empty() && copy.file.size() < sizeof exe)
+                memcpy(exe, copy.file.c_str(), copy.file.size() + 1);
+        }
+    }
+#endif
     // FILO_HELPER_VIA=direct: the helper started as the user it is (to try the
     // pipe's talk without a password; it can do no more than Filo itself).
     const char* via    = getenv("FILO_HELPER_VIA");

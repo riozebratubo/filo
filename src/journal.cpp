@@ -83,7 +83,7 @@ fx::PathStr parent_of(const fx::PathStr& p)
         return fx::PathStr();
     if (cut == 0 && !fx::kDrivePaths)
         return p.substr(0, 1);   // "/a" -> "/"
-    return cut == 2 && p.size() > 1 && p[1] == FX_T(':') ? p.substr(0, 3) : p.substr(0, cut);
+    return cut == 2 && p.size() > 1 && (fx::kDrivePaths && p[1] == FX_T(':')) ? p.substr(0, 3) : p.substr(0, cut);
 }
 
 std::string what_of(const Step& s)

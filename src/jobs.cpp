@@ -421,7 +421,7 @@ fx::PathStr parent_of(const fx::PathStr& p)
         return fx::PathStr();
     if (cut == 0 && !fx::kDrivePaths)
         return s.substr(0, 1);   // "/a" -> "/"
-    return cut == 2 && s[1] == FX_T(':') ? s.substr(0, 3) : s.substr(0, cut);
+    return cut == 2 && (fx::kDrivePaths && s[1] == FX_T(':')) ? s.substr(0, 3) : s.substr(0, cut);
 }
 
 } // namespace

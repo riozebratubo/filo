@@ -9,9 +9,10 @@
 // user at the screen (the "uaccess" tag systemd and libmtp's rules put on MTP
 // and PTP devices). The one claim to the interface is usually the desktop's
 // already -- GNOME mounts every phone as it is plugged in (gvfs), KDE when its
-// folder is opened (kio) -- so who holds the device is said, and gvfs's mount
-// can be asked to let go (`gio mount -u`, what "Eject" in the file manager
-// does) once the user has said yes to that.
+// folder is opened (kio) -- so who holds the device is said, and either can
+// be asked to let go once the user has said yes to that: gvfs's mount by
+// `gio mount -u` (what "Eject" in the file manager does), KDE's helper by
+// being asked to end (let_go_kio()).
 #include "src/posix/usb_pipe.h"
 
 #include <algorithm>
@@ -232,6 +233,29 @@ void let_go(const std::string& node)
         run({ "gio", "mount", "-u", uri }, nullptr);
 }
 
+// KDE's phone folder is kept by the session's I/O helper (kiod6, kiod5 before
+// Plasma 6: kio-extras' "kmtpd" module opens every phone once the folder is
+// looked at, and has no call that lets one go). The helper itself is asked to
+// end -- what `kquitapp6 kiod6` does: its application's quit, over the
+// session's bus -- which closes the device; the desktop starts it again by
+// itself when a program next needs it. By the first of the tools that is
+// installed (no bus library is linked).
+bool is_kio(const std::string& who) { return who == "kiod6" || who == "kiod5"; }
+
+void let_go_kio(const std::string& who)
+{
+    const std::string service = "org.kde." + who;
+    if (run({ "kquitapp" + who.substr(4), who }, nullptr))
+        return;
+    if (run({ "busctl", "--user", "call", service, "/MainApplication", "org.qtproject.Qt.QCoreApplication", "quit" }, nullptr))
+        return;
+    if (run({ "dbus-send", "--session", "--type=method_call", "--dest=" + service, "/MainApplication",
+              "org.qtproject.Qt.QCoreApplication.quit" }, nullptr))
+        return;
+    run({ "gdbus", "call", "--session", "--dest", service, "--object-path", "/MainApplication", "--method",
+          "org.qtproject.Qt.QCoreApplication.quit" }, nullptr);
+}
+
 // The program that has the device open (another one of this user's), "" unknown.
 std::string holder_of(const std::string& node)
 {
@@ -434,7 +458,11 @@ Pipe* open(const PathStr& id, bool ask, Why& why, PathStr& said, bool& can_ask)
             ::ioctl(fd, USBDEVFS_IOCTL, &off);
             mine = claim(fd, spot->interface);
         } else if (ask) {
-            let_go(spot->node);
+            const std::string who = holder_of(spot->node);
+            if (is_kio(who))
+                let_go_kio(who);
+            else
+                let_go(spot->node);
             for (int i = 0; i < 30 && !(mine = claim(fd, spot->interface)) && errno == EBUSY; ++i)
                 ::usleep(100 * 1000);
         }
@@ -444,7 +472,8 @@ Pipe* open(const PathStr& id, bool ask, Why& why, PathStr& said, bool& can_ask)
         if (error == EBUSY) {
             const std::string who = holder_of(spot->node);
             why     = Why::Held;
-            can_ask = who.compare(0, 5, "gvfsd") == 0;   // (gvfs's mount: `gio mount -u` ejects it)
+            // (gvfs's mount: `gio mount -u` ejects it; KDE's helper is asked to end.)
+            can_ask = who.compare(0, 5, "gvfsd") == 0 || is_kio(who);
             said = (who.empty() ? std::string("Another program") : "Another program (" + who + ")") +
                    " is using this device. Eject it there, or close that program: Filo takes the device then";
         } else

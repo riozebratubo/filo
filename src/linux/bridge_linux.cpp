@@ -638,7 +638,8 @@ void follow_wheel()
 // (A window is known here by DIL's own: the desktop gives a program neither
 // its windows' order nor where on the screen they are.)
 void* native_window(const void* window) { return const_cast<void*>(window); }
-int   last_used(const std::vector<void*>&) { return -1; }
+// (last_used(): src/posix/windows_posix.cpp. to_screen() is asked for the
+// system's own menu alone, which only Windows has.)
 bool  to_screen(void*, double, double, int&, int&) { return false; }
 
 bool shift_down() { return (dil::input::held_modifiers() & dil::keys::ShiftModifier) != 0; }
