@@ -8,6 +8,7 @@ Steps, ';' between them:
     key:<vk>             a key press (0x.. or decimal), without Ctrl, Alt or Shift
     text:<characters>    typed, a WM_CHAR each
     click:<x>,<y>        in the current window's client area
+    rclick:<x>,<y>       the same with the right button
     win:<title>          later steps go to the process's visible window whose title begins so
                          ("win:" alone: the first window again); waits up to 10 s for it
     need:<n>             stops here unless the process has that many visible windows (waits up to 3 s):
@@ -137,6 +138,13 @@ def main():
                 user32.PostMessageW(h, WM_LBUTTONDOWN, 1, lparam(x, y))
                 time.sleep(0.08)
                 user32.PostMessageW(h, WM_LBUTTONUP, 0, lparam(x, y))
+            elif kind == "rclick":
+                x, y = map(int, arg.split(","))
+                user32.PostMessageW(h, WM_MOUSEMOVE, 0, lparam(x, y))
+                time.sleep(0.05)
+                user32.PostMessageW(h, 0x0204, 2, lparam(x, y))   # WM_RBUTTONDOWN
+                time.sleep(0.08)
+                user32.PostMessageW(h, 0x0205, 0, lparam(x, y))   # WM_RBUTTONUP
             elif kind == "win":
                 if not arg:
                     h = main_window

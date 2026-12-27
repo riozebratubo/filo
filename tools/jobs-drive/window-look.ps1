@@ -6,7 +6,10 @@
 # forward (drive.py; needs Pillow).
 #
 #   pwsh tools\jobs-drive\window-look.ps1 -Before old\filo.exe -After new\filo.exe
-#       [-Action editProps] [-Root <scratch>]
+#       [-Action editProps] [-Then 'win:Filo settings;click:60,570;wait:1500'] [-Root <scratch>]
+#
+# -Then: more of drive.py's steps after the action, before the pictures (here:
+# the settings window's Menus page, by a click posted to its name).
 #
 # The main window's picture is compared without its status bar (it says how
 # long the folder took to read).
@@ -14,6 +17,7 @@ param(
     [Parameter(Mandatory)][string]$Before,
     [Parameter(Mandatory)][string]$After,
     [string]$Action = 'editProps',
+    [string]$Then = '',
     [string]$Root = (Join-Path $env:TEMP 'filo-window-look')
 )
 $ErrorActionPreference = 'Stop'
@@ -42,7 +46,7 @@ function Get-Shots([string]$exe, [string]$tag) {
     [IO.File]::WriteAllText((Join-Path $app 'settings.json'), '{}')
     [IO.File]::WriteAllText((Join-Path $app 'keys.json'), "{ `"selectAll`": [`"F4`",`"`"], `"$Action`": [`"F6`",`"`"] }")
     $prefix = Join-Path $Root $tag
-    $said = & python $driver "wait:4000;size:1100,700;wait:3000;key:0x73;wait:600;key:0x75;wait:3000;shots:$prefix" `
+    $said = & python $driver "wait:4000;size:1100,700;wait:3000;key:0x73;wait:600;key:0x75;wait:3000;$(if ($Then) { "$Then;" })shots:$prefix" `
         (Join-Path $app 'filo.exe') '--instance=windowlook' $tree 2>&1
     if ($LASTEXITCODE) { throw "the driver: $($said -join ' ')" }
     $said | ForEach-Object { "   $tag  $_" } | Write-Host
