@@ -10309,6 +10309,68 @@ void open_with(int pane, int index, const std::vector<int>& rows)
         note(pane, "Could not start " + g_open_with[(size_t)index].name + (why.empty() ? "" : ": " + why), 5000);
 }
 
+// "Other application...": every program, the ones the filter leaves, and what is to be opened.
+static std::vector<openwith::App> g_other_all, g_other_shown;
+static std::vector<fx::PathStr>   g_other_paths;
+static std::string                g_other_kind;
+static int                        g_other_pane = -1;
+
+void open_with_filter(const std::string& text)
+{
+    const auto low = [](std::string s) {
+        for (char& c : s)
+            if (c >= 'A' && c <= 'Z')
+                c = (char)(c - 'A' + 'a');
+        return s;
+    };
+    const std::string want = low(text);
+    g_other_shown.clear();
+    std::vector<std::string> names;
+    for (const openwith::App& a : g_other_all)
+        if (want.empty() || low(a.name).find(want) != std::string::npos) {
+            g_other_shown.push_back(a);
+            names.push_back(a.name);
+        }
+    ui::Apps::set_names(names);
+}
+
+void open_with_other(int pane, const std::vector<int>& rows, const std::string& path, bool folder)
+{
+    Pane* p = find(pane);
+    if (!p || !os::caps().openWith)
+        return;
+    g_other_paths = paths_of(*p, rows);
+    if (g_other_paths.empty())
+        return;
+    g_other_pane = pane;
+    g_other_all.clear();
+    openwith::all_apps(g_other_all);
+    g_other_kind             = openwith::kind_of(widen(path), folder);
+    const std::string called = openwith::kind_name(g_other_kind);
+    const std::string first  = narrow(g_other_paths[0]);
+    ui::Apps::set_file(g_other_paths.size() > 1 ? std::to_string(g_other_paths.size()) + " items"
+                                                : first.substr(first.find_last_of('/') + 1));
+    ui::Apps::set_kind(g_other_kind.empty() ? std::string()
+                                            : called.empty() ? g_other_kind : called + " (" + g_other_kind + ")");
+    open_with_filter(std::string());
+    ui::Apps::set_openSerial(ui::Apps::openSerial() + 1);
+}
+
+bool open_with_pick(int index, bool always)
+{
+    if (index < 0 || (size_t)index >= g_other_shown.size() || g_other_paths.empty())
+        return false;
+    const openwith::App app = g_other_shown[(size_t)index];
+    std::string         why;
+    if (!openwith::start(app.id, g_other_paths, why)) {
+        note(g_other_pane, "Could not start " + app.name + (why.empty() ? "" : ": " + why), 5000);
+        return false;
+    }
+    if (always && !g_other_kind.empty() && !openwith::set_default(g_other_kind, app.id, why))
+        note(g_other_pane, "Could not make " + app.name + " the default" + (why.empty() ? "" : ": " + why), 5000);
+    return true;
+}
+
 // The pane's own window (the system's), null when it has none (any more).
 void* pane_hwnd(int pane)
 {

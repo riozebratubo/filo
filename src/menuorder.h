@@ -63,7 +63,7 @@ enum Ctx
     CMarkable  = 1 << 15,   // items can be marked here (src/marks.h)
     CMarkedAll = 1 << 16,   // the items menu: every item it is about is marked (Unmark)
     CHasMarks  = 1 << 17,   // the folder has marked items
-    COpenWith  = 1 << 18,   // the items menu: the desktop names programs for the item it was opened on
+    COpenWith  = 1 << 18,   // the items menu: opened on an item a program could be picked for
 };
 
 // ---- the order ---------------------------------------------------------------

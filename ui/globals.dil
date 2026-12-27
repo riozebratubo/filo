@@ -335,6 +335,19 @@ global Hash
     function verify(text: string) native { fx::hashes::verify(text); }
 }
 
+// "Other application..." (Caps.openWith; ui/tools.dil AppsWindow): every
+// installed program, to open the items the menu was about with one of them.
+global Apps
+{
+    readonly property int    openSerial: 0
+    readonly property string file: ""        // the item's name, or "3 items"
+    readonly property string kind: ""        // "PNG image (image/png)"; "" when the item has no kind
+    readonly property list<string> names: [] // the programs the filter leaves
+
+    function filter(text: string) native { fx::bridge::open_with_filter(text); }
+    function pick(index: int, always: bool) -> bool native { return fx::bridge::open_with_pick(index, always); }
+}
+
 // File operations: the progress window, the conflict window and undo / redo.
 global Ops
 {
@@ -939,6 +952,7 @@ global Fx
     // rows opened with the one at `index` of the names last asked for.
     function openWithNames(path: string, folder: bool) -> list<string> native { return fx::bridge::open_with_names(path, folder); }
     function openWith(pane: int, index: int, rows: list<int>) native { fx::bridge::open_with(pane, index, rows); }
+    function openWithOther(pane: int, rows: list<int>, path: string, folder: bool) native { fx::bridge::open_with_other(pane, rows, path, folder); }
 
     // Runs one of the user's commands on the rows selected. False when it does not take them.
     function runCommand(pane: int, command: int, rows: list<int>) -> bool native { return fx::bridge::run_command(pane, command, rows); }

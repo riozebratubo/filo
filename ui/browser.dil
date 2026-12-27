@@ -1048,7 +1048,7 @@ BrowserWindow : Window {
     readonly property string       redoMenuText: (Ops.canRedo ? Ops.redoText : dTr("Redo")) + win.keyOf("redo", KeyMap.serial)
     readonly property MenuPlan     itemsPlanNow: !win.itemsLive ? win.noPlan : Mnu.plan(0, win.itemsKeys,
                                                        win.menuCtxAll + (win.menuFolder ? 16 : 0) + (win.menuZip && win.selectedRows == 1 ? 32 : 0)
-                                                       + (win.openWithNames.length > 0 ? 262144 : 0),
+                                                       + (win.openWithOn ? 262144 : 0),
                                                        win.st.view, win.zipBase, win.zipStem, win.undoMenuText, win.redoMenuText,
                                                        Cmd.menuIds, Cmd.menuNames, Cmd.menuIndex, Cmd.menuBin)
     readonly property MenuPlan     folderPlanNow: !win.folderLive ? win.noPlan : Mnu.plan(1, win.folderKeys, win.menuCtxAll, win.st.view, "", "",
@@ -1216,6 +1216,7 @@ BrowserWindow : Window {
     // Zips in the row menu: what "Compress to" makes, what "Extract to" makes.
     property bool   menuZip: false
     property list<string> openWithNames: []   // the Open with submenu's programs, read as the items menu opens
+    property bool   openWithOn: false         // ...and whether it shows at all (it has "Other application..." even with none)
     property string zipBase: ""
     property string zipStem: ""
 
@@ -1310,7 +1311,8 @@ BrowserWindow : Window {
         win.menuZip = r >= 0 && Fx.rowIsZip(win.pane, r)
         // (And, where Filo's menu lists them, the programs that open the item.)
         if Caps.openWith {
-            win.openWithNames = r >= 0 && !win.st.inBin && !win.st.onDevice ? Fx.openWithNames(win.menuPath, win.menuFolder) : []
+            win.openWithOn = r >= 0 && !win.st.inBin && !win.st.onDevice
+            win.openWithNames = win.openWithOn ? Fx.openWithNames(win.menuPath, win.menuFolder) : []
         }
         if r < 0 { return }
         let name = Fx.nameOfRow(win.pane, r)
@@ -3343,6 +3345,11 @@ BrowserWindow : Window {
                                                 text: modelData
                                                 onTriggered: { Fx.openWith(win.pane, index, win.selection()) }
                                             }
+                                        }
+                                        MenuSeparator { visible: win.openWithNames.length > 0; height: visible ? implicitHeight : 0 }
+                                        MenuItem {
+                                            text: dTr("Other application...")
+                                            onTriggered: { Fx.openWithOther(win.pane, win.selection(), win.menuPath, win.menuFolder) }
                                         }
                                     }
                                 }

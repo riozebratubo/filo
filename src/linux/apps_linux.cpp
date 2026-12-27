@@ -15,6 +15,7 @@
 #include "src/linux/thumbs_linux.h"
 #include "src/posix/os_posix.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/stat.h>
@@ -22,6 +23,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
+#include <functional>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -588,6 +591,149 @@ void apps_for(const PathStr& path, bool folder, std::vector<App>& out)
         if (out.size() >= 24)
             break;
     }
+}
+
+void all_apps(std::vector<App>& out)
+{
+    // Every .desktop file under each applications folder; its id is its path
+    // there with dashes for the slashes. entry() reads the one that counts.
+    std::unordered_set<std::string> seen;
+    for (const Place& p : places()) {
+        if (!p.apps)
+            continue;
+        std::vector<std::string> todo{ std::string() };
+        for (size_t i = 0; i < todo.size() && i < 64; ++i) {
+            const std::string sub = todo[i];
+            DIR*              d   = ::opendir((p.dir + "/" + sub).c_str());
+            if (!d)
+                continue;
+            while (const dirent* e = ::readdir(d)) {
+                const std::string n = e->d_name;
+                if (n == "." || n == "..")
+                    continue;
+                const std::string rel = sub.empty() ? n : sub + "/" + n;
+                struct stat       st;
+                if (::stat((p.dir + "/" + rel).c_str(), &st) != 0)
+                    continue;
+                if (S_ISDIR(st.st_mode)) {
+                    todo.push_back(rel);
+                    continue;
+                }
+                if (n.size() < 9 || n.compare(n.size() - 8, 8, ".desktop") != 0)
+                    continue;
+                std::string id = rel;
+                std::replace(id.begin(), id.end(), '/', '-');
+                if (!seen.insert(id).second)
+                    continue;
+                const Entry en = entry(id);
+                if (en.file.empty() || en.no_display)
+                    continue;
+                bool files = false, several = false;
+                exec_takes(exec_words(en.exec), files, several);
+                if (files)
+                    out.push_back({ id, en.name });
+            }
+            ::closedir(d);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const App& a, const App& b) {
+        const std::string la = lower(a.name), lb = lower(b.name);
+        return la != lb ? la < lb : a.id < b.id;
+    });
+}
+
+std::string kind_of(const PathStr& path, bool folder)
+{
+    const std::vector<std::string> types = types_of(path, folder);
+    return types.empty() ? std::string() : types[0];
+}
+
+std::string kind_name(const std::string& kind) { return mime::comment(kind); }
+
+bool set_default(const std::string& kind, const std::string& id, std::string& why)
+{
+    const std::string dir = os::known_folder(os::Folder::Settings, os::Known::Made);
+    if (dir.empty() || kind.empty() || id.empty()) {
+        why = os::error_text(os::err::not_found);
+        return false;
+    }
+    const std::string file = dir + "/mimeapps.list";
+    std::string       text;
+    os::read_file(file, text, 16 << 20);
+    std::vector<std::string> lines;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos)
+            end = text.size();
+        lines.push_back(text.substr(at, end - at));
+        at = end + 1;
+    }
+    // `key`'s line in `section` made `value(old)`; the section, and the line,
+    // added when they are not there.
+    const auto put = [&](const char* section, const std::function<std::string(const std::string&)>& value) {
+        const std::string head = std::string("[") + section + "]";
+        size_t            from = lines.size(), to = lines.size();
+        for (size_t i = 0; i < lines.size(); ++i)
+            if (trimmed(lines[i]) == head) {
+                from = i + 1;
+                for (to = from; to < lines.size() && trimmed(lines[to]).compare(0, 1, "[") != 0; ++to) {
+                }
+                break;
+            }
+        if (from == lines.size() && to == lines.size()) {
+            if (!lines.empty() && !trimmed(lines.back()).empty())
+                lines.push_back(std::string());
+            lines.push_back(head);
+            lines.push_back(kind + "=" + value(std::string()));
+            return;
+        }
+        for (size_t i = from; i < to; ++i) {
+            const size_t eq = lines[i].find('=');
+            if (eq != std::string::npos && trimmed(lines[i].substr(0, eq)) == kind) {
+                lines[i] = kind + "=" + value(trimmed(lines[i].substr(eq + 1)));
+                return;
+            }
+        }
+        // (After the section's last line that says something.)
+        size_t at = to;
+        while (at > from && trimmed(lines[at - 1]).empty())
+            --at;
+        lines.insert(lines.begin() + (ptrdiff_t)at, kind + "=" + value(std::string()));
+    };
+    put("Default Applications", [&](const std::string&) { return id; });
+    // ...and among the kind's programs, where it may not have been: first.
+    put("Added Associations", [&](const std::string& old) {
+        std::vector<std::string> ids;
+        split(old, ';', ids);
+        std::string out = id + ";";
+        for (const std::string& i : ids)
+            if (i != id)
+                out += i + ";";
+        return out;
+    });
+    std::string out;
+    for (const std::string& l : lines)
+        out += l + "\n";
+    const std::string tmp = file + "." + std::to_string((long)::getpid()) + ".tmp";
+    const int         fd  = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        why = os::error_text(os::error_of(errno));
+        return false;
+    }
+    size_t done = 0;
+    while (done < out.size()) {
+        const ssize_t n = ::write(fd, out.data() + done, out.size() - done);
+        if (n <= 0)
+            break;
+        done += (size_t)n;
+    }
+    const int e = done == out.size() ? 0 : errno;
+    ::close(fd);
+    if (e == 0 && ::rename(tmp.c_str(), file.c_str()) == 0)
+        return true;
+    why = os::error_text(os::error_of(e ? e : errno));
+    ::unlink(tmp.c_str());
+    return false;
 }
 
 bool start(const std::string& id, const std::vector<PathStr>& paths, std::string& why)

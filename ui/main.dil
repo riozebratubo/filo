@@ -75,6 +75,7 @@ FiloHost : Item {
     property Window batchW: batchWin
     property Window propsW: propsWin
     property Window hashW: hashWin
+    property Window appsW: appsWin
     property Window sessionsW: sessionsWin
 
     Connections {
@@ -136,6 +137,11 @@ FiloHost : Item {
         if host.wantsShow(host.propsW.visible, host.propsW.visibility) { propsWin.show() }
         propsWin.raise()
     }
+    readonly property int appsSerial: Apps.openSerial
+    onAppsSerialChanged: {
+        if host.wantsShow(host.appsW.visible, host.appsW.visibility) { appsWin.show() }
+        appsWin.raise()
+    }
     readonly property int hashSerial: Hash.openSerial
     onHashSerialChanged: {
         if host.wantsShow(host.hashW.visible, host.hashW.visibility) { hashWin.show() }
@@ -158,5 +164,6 @@ FiloHost : Item {
     BatchWindow { id: batchWin }
     PropsWindow { id: propsWin }
     HashesWindow { id: hashWin }
+    AppsWindow { id: appsWin }
     SessionsWindow { id: sessionsWin }
 }

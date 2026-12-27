@@ -363,6 +363,16 @@ void start_drive()
                 } else if (verb == "openwithrun") {  // <index>,<row>: the row opened with one of them
                     const size_t comma = arg.find(',');
                     open_with(pane, atoi(arg.c_str()), { comma == std::string::npos ? 0 : atoi(arg.c_str() + comma + 1) });
+                } else if (verb == "openother") {    // <row>: "Other application..." for it
+                    const std::string path = path_of_row(pane, n);
+                    open_with_other(pane, { n }, path, row_is_folder(pane, n));
+                } else if (verb == "otherfilter")    // <text>: typed into its window
+                    open_with_filter(arg);
+                else if (verb == "otherpick") {      // <index>,<always 0|1>: one of the list shown
+                    const size_t comma = arg.find(',');
+                    const bool   ok    = open_with_pick(n, comma != std::string::npos && atoi(arg.c_str() + comma + 1) != 0);
+                    dil::log_info("filo", "otherpick: %s, %d shown", ok ? "started" : "not started",
+                                  (int)ui::Apps::names().size());
                 } else if (verb == "renamepath") {
                     const size_t eq = arg.rfind('=');
                     if (eq != PathStr::npos)

@@ -411,6 +411,15 @@ void drop_here(int pane, const std::vector<std::string>& files);
 // names last asked for.
 std::vector<std::string> open_with_names(const std::string& path, bool folder);
 void open_with(int pane, int index, const std::vector<int>& rows);
+// "Other application..." (the Apps global, ui/tools.dil AppsWindow): the
+// window opened for the rows, with every installed program; `path`: the item
+// the menu was opened on, whose kind a default would be set for. Its list
+// narrowed to the names that have `text`; and the one at `index` of the list
+// shown started -- with `always`, also made the kind's default. False when it
+// could not be started (said in the pane's status line).
+void open_with_other(int pane, const std::vector<int>& rows, const std::string& path, bool folder);
+void open_with_filter(const std::string& text);
+bool open_with_pick(int index, bool always);
 
 // Whether `path` is `folder` itself or somewhere inside it (case aside; a
 // last backslash aside) -- a folder cannot be copied or moved there.
