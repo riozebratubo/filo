@@ -172,6 +172,13 @@ set_source_files_properties(src/perms.cpp src/about.cpp PROPERTIES
 # are left out so nothing else's zlib can clash with them.
 target_compile_definitions(main PRIVATE MINIZ_NO_STDIO MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
 
+# zstd's decoder (third_party/zstd, for an AppImage's icon: src/appicons.cpp)
+# unpacks a few small blocks a file, so it is built for its size, not its
+# speed: one Huffman decoder and one sequence decoder in place of two each
+# picked by the data, nothing forced inline, no words for its errors.
+set_source_files_properties(third_party/zstd/zstddeclib.c PROPERTIES
+    COMPILE_DEFINITIONS "HUF_FORCE_DECOMPRESS_X1;ZSTD_FORCE_DECOMPRESS_SEQUENCES_SHORT;ZSTD_NO_INLINE;ZSTD_STRIP_ERROR_STRINGS")
+
 if(APPLE)
     # FSEvents (src/mac/watch_mac.cpp); the disks under the volumes
     # (src/mac/disks_mac.cpp); thumbnails as Quick Look makes them, and the

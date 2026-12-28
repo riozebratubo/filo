@@ -138,7 +138,7 @@ std::vector<Item> items(const std::set<std::string>& asked)
                     "Everything below at once, and what else the system keeps closed: the whole Trash, Mail, Safari, other programs' "
                     "data. The system does not ask for this one: Ask opens System Settings, where you switch Filo on. It may only "
                     "count once Filo is started again.",
-                    full ? State::Allowed : State::Refused, true });
+                    full ? State::Allowed : State::Refused, true, false });   // (Ask opens System Settings)
     for (const Place& p : places()) {
         Item it{ p.id, p.label, p.hint, State::Unknown };
         if (full)

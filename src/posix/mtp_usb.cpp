@@ -75,6 +75,11 @@ const uint8_t kToDevice = 0x21, kFromDevice = 0xA1;
 // once; one that only hangs is waited for this long, or until the engine
 // says it left.)
 const int kAnswerWait = 15 * 60 * 1000;
+// ...but not that long for what the device is asked to send (a list, a file,
+// a picture): it has nothing to do first but find it, and a Cancel pressed
+// meanwhile is only heard once this wait is over. (A folder of tens of
+// thousands of items is a minute or two to list on a slow phone.)
+const int kReadWait = 5 * 60 * 1000;
 // ...and for the next piece of data that has begun to come, or to be taken.
 const int kDataWait = 30 * 1000;
 // (ERROR_TIMEOUT: os::err has no name for it.)
@@ -252,7 +257,7 @@ Resp run(Link* d, uint16_t op, const std::vector<uint32_t>& params, const std::f
     };
     for (int tries = 0; tries < 12 && !answered; ++tries) {
         // (Not for long where the device refused the data: its answer is on its way.)
-        const int n = in_wait(d, h, out_rc < 0 ? 5000 : kAnswerWait);
+        const int n = in_wait(d, h, out_rc < 0 ? 5000 : sink && !source ? kReadWait : kAnswerWait);
         if (n == 0)
             continue;   // an empty packet: the end of data whose last packet was a full one
         if (n < 0) {

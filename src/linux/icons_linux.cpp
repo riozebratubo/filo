@@ -19,6 +19,7 @@
 #include "src/bridge_os.h"
 #include "src/shellfolder.h"
 #include "src/appicons.h"
+#include "src/listing.h"   // make_folders(), save_file()
 #include "src/linux/mime_linux.h"
 #include "src/linux/thumbs_linux.h"
 #include "src/posix/devthumb_posix.h"
@@ -504,16 +505,49 @@ std::string theme_name()
         }
     // GNOME and what follows it (Cinnamon, MATE, Budgie, Xfce by its own daemon)
     // keep it where only their own tool reads: asked of it, two seconds at most.
-    if (FILE* p = ::popen("timeout 2 gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null", "r")) {
-        char   buf[256];
-        size_t n = fread(buf, 1, sizeof buf - 1, p);
-        ::pclose(p);
-        buf[n] = 0;
-        name   = trimmed(buf);
-        if (name.size() >= 2 && name.front() == '\'' && name.back() == '\'')
-            name = name.substr(1, name.size() - 2);
-        if (!name.empty())
-            return name;
+    // That is a program started, and the first folder's rows waited for it at
+    // every start: what it said the last time is kept ("icon-theme" in Filo's
+    // cache folder) and taken at once, and it is asked again behind the rows,
+    // for the next start (a theme changed is one start late).
+    const auto ask = []() -> std::string {
+        std::string said;
+        if (FILE* p = ::popen("timeout 2 gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null", "r")) {
+            char   buf[256];
+            size_t n = fread(buf, 1, sizeof buf - 1, p);
+            ::pclose(p);
+            buf[n] = 0;
+            said   = trimmed(buf);
+            if (said.size() >= 2 && said.front() == '\'' && said.back() == '\'')
+                said = said.substr(1, said.size() - 2);
+        }
+        return said;
+    };
+    std::string cache = os::env("XDG_CACHE_HOME");
+    if (cache.empty() || cache[0] != '/')
+        cache = os::known_folder(os::Folder::Home) + "/.cache";
+    cache += "/filo";
+    const std::string kept_at = cache + "/icon-theme";
+    const auto        keep    = [cache, kept_at](const std::string& theme) {
+        if (make_folders(cache))
+            save_file(kept_at, theme + "\n", nullptr, false);
+    };
+    std::string kept;
+    os::read_file(kept_at, kept, 4096);
+    kept = trimmed(kept);
+    while (!kept.empty() && (kept.back() == '\n' || kept.back() == '\r'))
+        kept.pop_back();
+    if (!kept.empty() && kept.find('/') == std::string::npos) {
+        std::thread([ask, keep, kept] {
+            const std::string now = ask();
+            if (!now.empty() && now != kept)
+                keep(now);
+        }).detach();
+        return kept;
+    }
+    name = ask();
+    if (!name.empty()) {
+        keep(name);
+        return name;
     }
     for (const char* file : { "/gtk-4.0/settings.ini", "/gtk-3.0/settings.ini" }) {
         each_ini(config + file, [&](const std::string&, const std::string& key, const std::string& value) {

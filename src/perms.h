@@ -30,7 +30,9 @@ void ask_all();
 
 // Filo has started: when this version has not asked yet, it does, once --
 // remembered before anything is asked, so whatever comes of it, it is not
-// asked again until the version changes. Nothing to ask for: nothing is shown.
+// asked again until the version changes. Only for what the system itself asks
+// about (Item::asks): its settings are not opened, nor a password asked for,
+// with nobody having pressed anything. Nothing to ask for: nothing is shown.
 void started();
 
 // ---- each system's half (a worker) ------------------------------------------------
@@ -51,6 +53,11 @@ struct Item
     std::string hint;
     State       state = State::Unknown;
     bool        last  = false;   // of several, asked for after the others: it opens the system's settings, over any prompt
+    // The system has a question of its own for it, put in a window of its own
+    // and answered there. False: asking opens the system's settings, or wants
+    // an administrator's password -- done when the user presses Ask, never by
+    // Filo itself at a start (started()).
+    bool        asks  = true;
 };
 
 namespace sys {

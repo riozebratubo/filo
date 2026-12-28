@@ -844,7 +844,7 @@ SettingsWindow : Window {
                     width: permAll.x - 24
                     wrapMode: Text.WordWrap
                     text: Perm.asking ? dTr("Waiting for your answer in the system's own window...")
-                        : dTr("What Filo needs %1 to allow. After each update Filo asks for all of them once, and not again until the next one.").arg(Words.system)
+                        : dTr("What Filo needs %1 to allow. After each update Filo asks once, by itself, for those %1 has a question of its own for; the others are asked for with Ask.").arg(Words.system)
                     font.pixelSize: Cfg.fontSize - 2
                     color: Theme.textSecondary
                 }

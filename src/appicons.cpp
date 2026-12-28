@@ -734,7 +734,9 @@ struct Apk
                 const size_t   offs  = c + head;
                 uint32_t       off   = 0xFFFFFFFFu;
                 if (flags & 1) {   // sparse: (index, offset / 4) pairs
-                    for (uint32_t i = 0; i < count && off == 0xFFFFFFFFu; ++i)
+                    // (No more of them than the chunk has room for: the count is the file's own word.)
+                    const uint32_t pairs = (uint32_t)std::min<size_t>(count, (size - head) / 4);
+                    for (uint32_t i = 0; i < pairs && off == 0xFFFFFFFFu; ++i)
                         if (b.b16(offs + (size_t)i * 4) == entry)
                             off = (uint32_t)b.b16(offs + (size_t)i * 4 + 2) * 4;
                 } else if (entry < count && (flags & 2)) {

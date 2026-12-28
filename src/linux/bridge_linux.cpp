@@ -84,8 +84,15 @@ PathStr socket_path()
 {
     PathStr dir = os::env("XDG_RUNTIME_DIR");
     struct stat st;
-    if (dir.empty() || dir[0] != '/' || ::stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
-        dir = "/tmp";
+    if (dir.empty() || dir[0] != '/' || ::stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+        // No runtime folder: one of this user's own in /tmp, which is everyone's --
+        // a folder, not a link, the user's, closed to the others. Where it cannot
+        // be had there is no socket ("": this Filo is one of its own).
+        dir = "/tmp/filo-" + std::to_string((unsigned long)::getuid());
+        ::mkdir(dir.c_str(), 0700);
+        if (::lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::getuid() || (st.st_mode & 077) != 0)
+            return PathStr();
+    }
     PathStr name = "filo-" + std::to_string((unsigned long)::getuid());
     for (const char c : g_instance)
         name += isalnum((unsigned char)c) || c == '-' || c == '_' ? c : '_';
@@ -98,7 +105,7 @@ bool fill(sockaddr_un& addr, const PathStr& path)
 {
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
-    if (path.size() >= sizeof addr.sun_path)
+    if (path.empty() || path.size() >= sizeof addr.sun_path)
         return false;
     memcpy(addr.sun_path, path.c_str(), path.size() + 1);
     return true;
@@ -297,7 +304,9 @@ void stop_listening()
         os::sleep_ms(10);
     ::close(g_listen_fd);
     g_listen_fd = -1;
-    ::unlink(socket_path().c_str());
+    const PathStr at = socket_path();
+    if (!at.empty())
+        ::unlink(at.c_str());
 }
 
 // ---- this process ------------------------------------------------------------------
@@ -421,7 +430,16 @@ bool browsable(const Mount& m)
             return false;
     if (m.at == "/")
         return true;
-    for (const char* sys : { "/boot", "/proc", "/sys", "/dev", "/snap", "/var/lib", "/var/snap", "/run", "/tmp", "/usr", "/nix" })
+    // (/var itself and its system folders, /opt, /srv, /root, /etc, /.snapshots:
+    // the parts of the system's own disk a Btrfs or ZFS installation mounts one
+    // by one -- each was a "volume" in the list. /home stays: a disk of its own
+    // for many, and its free space is the user's to see. So does what is under
+    // /var/mnt and /var/home, where some systems keep the user's.)
+    if (m.at == "/var")
+        return false;
+    for (const char* sys : { "/boot", "/proc", "/sys", "/dev", "/snap", "/var/lib", "/var/snap", "/var/log", "/var/cache", "/var/tmp",
+                             "/var/spool", "/var/crash", "/run", "/tmp", "/usr", "/nix", "/opt", "/srv", "/root", "/etc",
+                             "/.snapshots" })
         if (starts(m.at, sys) && !starts(m.at, "/run/media") && !starts(m.at, "/run/user"))
             return false;
     if (starts(m.at, "/run/user"))
@@ -540,23 +558,14 @@ bool is_program(const PathStr& file)
 // would look for its files in Filo's.
 bool run_program(const PathStr& file, const PathStr& dir)
 {
-    std::vector<char*> env;
-    for (char** e = environ; e && *e; ++e) {
-        static const char* const kOwn[] = { "APPIMAGE=", "APPDIR=", "ARGV0=", "OWD=" };
-        bool                     own    = false;
-        for (const char* k : kOwn)
-            own = own || strncmp(*e, k, strlen(k)) == 0;
-        if (!own)
-            env.push_back(*e);
-    }
-    env.push_back(nullptr);
+    // (os::spawn_program leaves the image's own variables out.)
     const char* argv[] = { file.c_str(), nullptr };
     posix_spawn_file_actions_t acts;
     posix_spawn_file_actions_init(&acts);
     if (!dir.empty())
         posix_spawn_file_actions_addchdir_np(&acts, dir.c_str());
     pid_t     pid = 0;
-    const int e   = ::posix_spawn(&pid, file.c_str(), &acts, nullptr, const_cast<char* const*>(argv), env.data());
+    const int e   = os::spawn_program(&pid, file.c_str(), false, &acts, const_cast<char* const*>(argv));
     posix_spawn_file_actions_destroy(&acts);
     if (e != 0)
         return false;
@@ -587,7 +596,7 @@ void shell_open(const PathStr& file, const PathStr& dir)
         if (!dir.empty())
             posix_spawn_file_actions_addchdir_np(&acts, dir.c_str());
         pid_t pid = 0;
-        if (::posix_spawnp(&pid, "xdg-open", &acts, nullptr, const_cast<char* const*>(argv), environ) == 0) {
+        if (os::spawn_program(&pid, "xdg-open", true, &acts, const_cast<char* const*>(argv)) == 0) {
             int status = 0;
             ::waitpid(pid, &status, 0);
         }
@@ -850,7 +859,14 @@ void clip_watch()
 {
     g_clip_seen = offered();
     g_clip_watch.cancel();
-    g_clip_watch = dil::every(700, [] { clip_look(); });
+    // Only while a window of Filo's has the keyboard: Paste is nobody's to
+    // press otherwise, and on X11 each look is a question put to the program
+    // that owns the clipboard, waited for on this thread. (clip_serial() looks
+    // by itself whenever it is asked.)
+    g_clip_watch = dil::every(700, [] {
+        if (dil::windows::active())
+            clip_look();
+    });
 }
 
 bool clip_set(const std::vector<PathStr>& paths, bool cut)

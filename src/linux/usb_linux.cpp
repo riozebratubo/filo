@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -259,7 +260,33 @@ void let_go_kio(const std::string& who)
 
 // The program that has the device open (another one of this user's), "" unknown;
 // `pid`, when asked for, its process.
+std::string holder_scan(const std::string& node, pid_t* pid);
+
+// (A device left with the program that holds it is tried again every few
+// seconds -- src/posix/mtp_usb.cpp -- and each try asked who holds it: every
+// process's open files gone through, again and again. Who it is, is kept for
+// half a minute; asked with `pid`, to end that process, it is looked for anew.)
 std::string holder_of(const std::string& node, pid_t* pid = nullptr)
+{
+    static std::mutex  m;
+    static std::string kept_node, kept_who;
+    static uint64_t    kept_at = 0;
+    const uint64_t     now     = os::ticks_ms();
+    if (!pid) {
+        std::lock_guard<std::mutex> g(m);
+        if (kept_node == node && now - kept_at < 30000)
+            return kept_who;
+    }
+    const std::string who = holder_scan(node, pid);
+    std::lock_guard<std::mutex> g(m);
+    // (Nobody found is not kept: the desktop may be a moment from opening it.)
+    kept_node = who.empty() ? std::string() : node;
+    kept_who  = who;
+    kept_at   = now;
+    return who;
+}
+
+std::string holder_scan(const std::string& node, pid_t* pid)
 {
     const pid_t self = ::getpid();
     for (const std::string& name : names_in("/proc")) {

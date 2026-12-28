@@ -4,6 +4,7 @@
 
 #include "src/os.h"
 
+#include <spawn.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -40,6 +41,13 @@ void sync_parent(const PathStr& path);
 // renames it through a name of its own beside it, 0 or errno.
 bool same_item_respelled(const PathStr& from, const PathStr& to);
 int  respell(const PathStr& from, const PathStr& to);
+
+// Another program started for the user (one that opens a file, a command, a
+// program run): posix_spawn -- posix_spawnp, by PATH, with `search` -- with
+// the environment Filo was started in, but for what an AppImage's runtime set
+// for Filo's own image, and with SIGPIPE as a program finds it (the host has
+// Filo ignore it, and what is ignored is handed down). 0 or an errno.
+int spawn_program(pid_t* pid, const char* file, bool search, const posix_spawn_file_actions_t* acts, char* const argv[]);
 
 } // namespace os
 

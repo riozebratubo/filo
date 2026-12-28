@@ -112,16 +112,17 @@ void run(std::vector<std::string> ids, bool alone)
 }
 
 // What is not given now, on a worker; then `then` with it, on the frame thread.
-void look(std::function<void(std::vector<std::string> ids)> then)
+// `by_itself`: only those the system has a question of its own for (Item::asks).
+void look(std::function<void(std::vector<std::string> ids)> then, bool by_itself = false)
 {
-    std::thread([was = asked(), then = std::move(then)] {
+    std::thread([was = asked(), then = std::move(then), by_itself] {
         const std::vector<Item> items = sys::items(was);
-        dil::post([items, then] {
+        dil::post([items, then, by_itself] {
             show(items);
             std::vector<std::string> ids;
             for (const bool last : { false, true })
                 for (const Item& it : items)
-                    if (wanted(it) && it.last == last)
+                    if (wanted(it) && it.last == last && (it.asks || !by_itself))
                         ids.push_back(it.id);
             then(std::move(ids));
         });
@@ -168,7 +169,7 @@ void started()
             return;
         ui::Perm::set_openSerial(ui::Perm::openSerial() + 1);   // the page, so what asks is seen
         run(std::move(ids), false);
-    });
+    }, true);
 }
 
 } // namespace perms

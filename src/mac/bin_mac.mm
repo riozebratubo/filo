@@ -148,6 +148,8 @@ PathStr unescaped(const std::string& s)
     return out;
 }
 
+void ledger_save();
+
 // Under the lock.
 void ledger_load()
 {
@@ -156,6 +158,9 @@ void ledger_load()
     g_ledger_read = true;
     std::string text;
     os::read_file(ledger_file(), text, 64 << 20);
+    // Read in order: a later line of an entry counts, and one with nothing
+    // after its tab takes the entry out (see ledger_add()).
+    bool taken_out = false;
     for (size_t at = 0; at < text.size();) {
         const size_t      end  = std::min(text.find('\n', at), text.size());
         const std::string line = text.substr(at, end - at);
@@ -163,8 +168,16 @@ void ledger_load()
         const size_t tab = line.find('\t');
         if (tab == std::string::npos || tab == 0)
             continue;
-        g_ledger[unescaped(line.substr(0, tab))] = unescaped(line.substr(tab + 1));
+        const PathStr was = unescaped(line.substr(tab + 1));
+        if (was.empty()) {
+            g_ledger.erase(unescaped(line.substr(0, tab)));
+            taken_out = true;
+        } else
+            g_ledger[unescaped(line.substr(0, tab))] = was;
     }
+    // (Written out whole once, so the lines that take out do not pile up.)
+    if (taken_out)
+        ledger_save();
 }
 
 // Under the lock.
@@ -178,12 +191,23 @@ void ledger_save()
         dil::log_info("filo", "trash: the record of what was put there could not be written");
 }
 
+// Under the lock. One line added at the file's end: an entry and where it was,
+// or (`was` empty) an entry taken out. The whole record was written again for
+// every item -- ten thousand items put in the trash wrote it ten thousand
+// times, each longer than the last.
+void ledger_add(const PathStr& entry, const PathStr& was)
+{
+    make_folders(cfg::folder());
+    if (!os::append_file(ledger_file(), escaped(entry) + "\t" + escaped(was) + "\n"))
+        dil::log_info("filo", "trash: the record of what was put there could not be written");
+}
+
 void ledger_put(const PathStr& entry, const PathStr& was)
 {
     std::lock_guard<std::mutex> g(g_ledger_m);
     ledger_load();
     g_ledger[entry] = was;
-    ledger_save();
+    ledger_add(entry, was);
 }
 
 bool ledger_drop(const PathStr& entry)
@@ -192,7 +216,7 @@ bool ledger_drop(const PathStr& entry)
     ledger_load();
     if (g_ledger.erase(entry) == 0)
         return false;
-    ledger_save();
+    ledger_add(entry, PathStr());
     return true;
 }
 
@@ -254,7 +278,9 @@ std::vector<PathStr> all_trashes()
 
 // The trash folder for what is in folder `dir`, made if need be: 0 or an
 // errno (ENOTSUP: its volume has none, and none could be made there).
-int trash_for(const PathStr& dir, PathStr& trash)
+// `make` false: only asked whether there is one or one could be made (before
+// a delete is confirmed) -- nothing is made on the volume for the asking.
+int trash_for(const PathStr& dir, PathStr& trash, bool make = true)
 {
     struct stat   at, home;
     struct statfs fs;
@@ -270,11 +296,17 @@ int trash_for(const PathStr& dir, PathStr& trash)
     // it, nobody may list it.)
     const PathStr shared = join(fs.f_mntonname, ".Trashes");
     struct stat   st;
-    if (::lstat(shared.c_str(), &st) != 0 && (::mkdir(shared.c_str(), 01333) != 0 || ::chmod(shared.c_str(), 01333) != 0))
-        return ENOTSUP;
+    if (::lstat(shared.c_str(), &st) != 0) {
+        if (!make)
+            return ::access(fs.f_mntonname, W_OK | X_OK) == 0 ? 0 : ENOTSUP;
+        if (::mkdir(shared.c_str(), 01333) != 0 || ::chmod(shared.c_str(), 01333) != 0)
+            return ENOTSUP;
+    }
     trash = shared + "/" + uid_text();
     if (::lstat(trash.c_str(), &st) == 0)
         return S_ISDIR(st.st_mode) && st.st_uid == ::getuid() ? 0 : ENOTSUP;
+    if (!make)
+        return ::access(shared.c_str(), W_OK | X_OK) == 0 ? 0 : ENOTSUP;
     return ::mkdir(trash.c_str(), 0700) == 0 || errno == EEXIST ? 0 : ENOTSUP;
 }
 
@@ -461,7 +493,7 @@ void unrecorded(const std::unordered_map<PathStr, PathStr>& known, const std::fu
 bool none_for(const PathStr& dir)
 {
     PathStr trash;
-    return !dir.empty() && dir[0] == '/' && trash_for(dir, trash) == ENOTSUP;
+    return !dir.empty() && dir[0] == '/' && trash_for(dir, trash, false) == ENOTSUP;
 }
 
 int put(const PathStr& path, PathStr& entry, const std::function<int(const PathStr&, const PathStr&)>& mover)

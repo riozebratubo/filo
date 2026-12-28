@@ -353,7 +353,11 @@ public:
         const PathStr base = dir == "/" ? dir : dir + "/";
         if (!overflow) {
             for (const PathStr& name : names) {
-                if (went.count(name) && !spelled_so(dir, name))
+                // (Looked for first: spelled_so() reads the whole folder, and was asked
+                // for every name that went -- two thousand reads of a large folder for
+                // one batch of deletes -- where it is only for one found all the same.)
+                struct stat st;
+                if (went.count(name) && (::lstat((base + name).c_str(), &st) != 0 || !spelled_so(dir, name)))
                     b->gone.push_back(name);
                 else if (listing_append(b->present, base + name)) {
                     if (came.count(name))

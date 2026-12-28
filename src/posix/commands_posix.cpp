@@ -126,7 +126,7 @@ size_t start_lines(const PathStr& program, const PathStr& dir, const std::vector
         if (!dir.empty())
             posix_spawn_file_actions_addchdir_np(&acts, dir.c_str());
         pid_t     pid = 0;
-        const int e   = ::posix_spawnp(&pid, argv[0], &acts, nullptr, const_cast<char* const*>(argv.data()), environ);
+        const int e   = os::spawn_program(&pid, argv[0], true, &acts, const_cast<char* const*>(argv.data()));
         posix_spawn_file_actions_destroy(&acts);
         if (e != 0) {
             ++failed;

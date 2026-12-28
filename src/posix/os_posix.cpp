@@ -28,10 +28,16 @@
 #include <unistd.h>
 #include <wctype.h>
 
+#include <signal.h>
+#include <spawn.h>
+
 #ifdef __linux__
 #include <sys/sendfile.h>
 #include <sys/syscall.h>
+#include <sys/vfs.h>
 #endif
+
+extern char** environ;
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #include <sys/attr.h>
@@ -478,7 +484,9 @@ bool read_file(const PathStr& path, std::string& out, int64_t limit, unsigned fl
     out.clear();
     if (whole)
         *whole = false;
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    // (O_NONBLOCK: a named pipe opened for reading would wait for a writer,
+    // for ever when none comes. A file reads the same with it.)
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) {
         fail();
         if (error)
@@ -487,7 +495,7 @@ bool read_file(const PathStr& path, std::string& out, int64_t limit, unsigned fl
     }
     (void)flags;
     struct stat st;
-    bool        read_ok = ::fstat(fd, &st) == 0 && !S_ISDIR(st.st_mode);
+    bool        read_ok = ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
     if (read_ok && st.st_size > 0 && st.st_size < limit) {
         out.resize((size_t)st.st_size);
         size_t got = 0;
@@ -625,13 +633,18 @@ bool rename(const PathStr& from, const PathStr& to)
 
 bool copy_file(const PathStr& from, const PathStr& to, bool keep)
 {
-    const int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
+    // (O_NONBLOCK: a named pipe is not waited on -- see read_file().)
+    const int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (in < 0)
         return fail();
     struct stat st;
-    if (::fstat(in, &st) != 0 || S_ISDIR(st.st_mode)) {
-        if (S_ISDIR(st.st_mode))
-            errno = EISDIR;
+    if (::fstat(in, &st) != 0) {
+        fail();
+        ::close(in);
+        return false;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        errno = S_ISDIR(st.st_mode) ? EISDIR : ENOTSUP;   // (a file's bytes only: a pipe or a device has none to copy)
         fail();
         ::close(in);
         return false;
@@ -687,13 +700,18 @@ inline void* handle_of(int fd) { return (void*)(intptr_t)fd; }
 bool File::open_read(const PathStr& path, unsigned flags)
 {
     close();
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    // Only what has bytes of its own to read. A named pipe opened plainly
+    // waits for a writer -- for ever when none comes, and nothing could cancel
+    // the icon reader, the zip or the hashes that asked -- so it is opened
+    // without waiting, looked at, and refused; so is a device or a socket.
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0)
         return fail();
-    struct stat st;
-    if (::fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) {
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        const bool dir = S_ISDIR(st.st_mode);
         ::close(fd);
-        t_error = err::access_denied;
+        t_error = dir ? err::access_denied : err::not_supported;
         return false;
     }
 #ifdef POSIX_FADV_SEQUENTIAL
@@ -1048,6 +1066,38 @@ void expand_env(PathStr& s)
         i = end;
     }
     s.swap(out);
+}
+
+// (src/posix/os_posix.h.)
+int spawn_program(pid_t* pid, const char* file, bool search, const posix_spawn_file_actions_t* acts, char* const argv[])
+{
+    // What an AppImage's runtime told Filo about Filo's own image is not the
+    // other program's: one that reads APPDIR would look for its files in Filo's.
+    const bool         image = ::getenv("APPIMAGE") && ::getenv("APPDIR");
+    std::vector<char*> env;
+    for (char** e = environ; e && *e; ++e) {
+        static const char* const kOwn[] = { "APPIMAGE=", "APPDIR=", "ARGV0=", "OWD=" };
+        bool                     own    = false;
+        if (image)
+            for (const char* k : kOwn)
+                own = own || strncmp(*e, k, strlen(k)) == 0;
+        if (!own)
+            env.push_back(*e);
+    }
+    env.push_back(nullptr);
+    // A pipe's end is a signal again there: the host has Filo take it as an
+    // error, and what is ignored stays ignored in a program started (a shell's
+    // "yes | head" then wrote "Broken pipe" and went on).
+    posix_spawnattr_t attr;
+    ::posix_spawnattr_init(&attr);
+    sigset_t plain;
+    sigemptyset(&plain);
+    sigaddset(&plain, SIGPIPE);
+    ::posix_spawnattr_setsigdefault(&attr, &plain);
+    ::posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF);
+    const int e = search ? ::posix_spawnp(pid, file, acts, &attr, argv, env.data()) : ::posix_spawn(pid, file, acts, &attr, argv, env.data());
+    ::posix_spawnattr_destroy(&attr);
+    return e;
 }
 
 PathStr exe_path()
@@ -1783,7 +1833,17 @@ bool save_file(const PathStr& path, const std::string& text, unsigned long* erro
             *error = os::last_error();
         return false;
     };
-    const PathStr tmp = path + ".tmp";
+    // A file that is a link (settings kept in a folder of the user's own, and
+    // linked from here) is written where the link leads: put in place by a
+    // rename under its own name, the link would be a plain file after.
+    PathStr     real = path;
+    struct stat was;
+    if (::lstat(path.c_str(), &was) == 0 && S_ISLNK(was.st_mode)) {
+        char whole[PATH_MAX];
+        if (::realpath(path.c_str(), whole))
+            real = whole;
+    }
+    const PathStr tmp = real + ".tmp";
     const int     fd  = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
     if (fd < 0)
         return failed();
@@ -1796,7 +1856,7 @@ bool save_file(const PathStr& path, const std::string& text, unsigned long* erro
         ok = false;
         os::fail();
     }
-    if (ok && ::rename(tmp.c_str(), path.c_str()) != 0) {
+    if (ok && ::rename(tmp.c_str(), real.c_str()) != 0) {
         ok = false;
         os::fail();
     }
@@ -1807,19 +1867,41 @@ bool save_file(const PathStr& path, const std::string& text, unsigned long* erro
         return false;
     }
     if (flush)
-        os::sync_parent(path);
+        os::sync_parent(real);
     return true;
 }
 
+// Where TMPDIR says; else /tmp -- but on Linux not a /tmp that is kept in
+// memory (tmpfs, as many systems have it): a film opened from a phone is
+// gigabytes, and would be held in memory there. Then a folder of Filo's own
+// in the user's cache ("~/.cache/filo/tmp"), which is on a disk. Found once.
 PathStr temp_folder()
 {
-    PathStr t = os::env("TMPDIR");
-    struct stat st;
-    if (t.empty() || t[0] != '/' || ::stat(t.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
-        t = "/tmp";
-    if (t.back() != '/')
-        t += '/';
-    return t;
+    static const PathStr folder = [] {
+        PathStr     t = os::env("TMPDIR");
+        struct stat st;
+        const bool  said = !t.empty() && t[0] == '/' && ::stat(t.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+        if (!said) {
+            t = "/tmp";
+#ifdef __linux__
+            struct statfs fs;
+            if (::statfs("/tmp", &fs) == 0 && (unsigned long)fs.f_type == 0x01021994ul /* TMPFS_MAGIC */) {
+                PathStr cache = os::env("XDG_CACHE_HOME");
+                if (cache.empty() || cache[0] != '/')
+                    cache = os::known_folder(os::Folder::Home) + "/.cache";
+                cache += "/filo/tmp";
+                if (make_folders(cache) && ::access(cache.c_str(), W_OK | X_OK) == 0) {
+                    ::chmod(cache.c_str(), 0700);
+                    t = cache;
+                }
+            }
+#endif
+        }
+        if (t.back() != '/')
+            t += '/';
+        return t;
+    }();
+    return folder;
 }
 
 // A file with no name where the system has those (gone with its handle, and

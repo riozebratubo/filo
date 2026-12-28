@@ -21,6 +21,7 @@
 
 #include <atomic>
 #include <cerrno>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -168,8 +169,23 @@ PathStr original_in(const PathStr& trash, const PathStr& info)
 // The trash for what is in folder `dir`: the home's when that is its volume,
 // else its own volume's, made if need be. `top`: that volume's top ("" for
 // the home's). 0 or an errno.
-int trash_for(const PathStr& dir, PathStr& trash, PathStr& top)
+//
+// `make` false: only asked whether there is one or one could be made (before
+// a delete is confirmed) -- nothing is made on the volume for the asking.
+bool is_mount_top(const PathStr& top);
+
+int trash_for(const PathStr& dir_in, PathStr& trash, PathStr& top, bool make = true)
 {
+    // By where the folder really is. One reached through a link onto another
+    // volume ("~/Data" for "/mnt/disk/stuff") was walked up by its text to the
+    // link, and its trash made inside "stuff": not the volume's top, so no
+    // list of the trash ever showed what went there.
+    PathStr dir = dir_in;
+    {
+        char whole[PATH_MAX];
+        if (::realpath(dir_in.c_str(), whole))
+            dir = whole;
+    }
     struct stat at, home;
     if (::stat(dir.c_str(), &at) != 0)
         return errno;
@@ -187,19 +203,28 @@ int trash_for(const PathStr& dir, PathStr& trash, PathStr& top)
             break;
         top = up;
     }
+    // A top that is no mounted volume's (a Btrfs subvolume inside another: its
+    // own device number, no mount): a trash there would be listed by nobody.
+    // It has none.
+    if (!is_mount_top(top))
+        return ENOTSUP;
     // An administrator's ".Trash" (a folder, not a link, sticky), a folder of the user's own in it...
     const PathStr shared = join(top, ".Trash");
     struct stat   st;
     if (::lstat(shared.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & S_ISVTX)) {
         trash = shared + "/" + uid_text();
-        if (ready(trash))
+        struct stat own;
+        if (make ? ready(trash) : (::stat(trash.c_str(), &own) == 0 ? S_ISDIR(own.st_mode) : ::access(shared.c_str(), W_OK | X_OK) == 0))
             return 0;
     }
     // ...else the user's own at the top.
     trash = join(top, ".Trash-" + uid_text());
-    if (::lstat(trash.c_str(), &st) == 0 && (!S_ISDIR(st.st_mode) || st.st_uid != ::getuid()))
-        return ENOTSUP;
-    return ready(trash) ? 0 : ENOTSUP;
+    if (::lstat(trash.c_str(), &st) == 0) {
+        if (!S_ISDIR(st.st_mode) || st.st_uid != ::getuid())
+            return ENOTSUP;
+        return !make || ready(trash) ? 0 : ENOTSUP;
+    }
+    return (make ? ready(trash) : ::access(top.c_str(), W_OK | X_OK) == 0) ? 0 : ENOTSUP;
 }
 
 // The top of every mounted volume that could keep a trash (each once).
@@ -244,6 +269,29 @@ std::vector<PathStr> mount_tops()
             out.push_back(at);
     }
     return out;
+}
+
+// (For trash_for(): the list read again when three seconds have passed. With
+// no list to read, any top will do.)
+bool is_mount_top(const PathStr& top)
+{
+    static std::mutex           m;
+    static std::vector<PathStr> tops;
+    static uint64_t             read_at = 0;
+    static bool                 read    = false;
+    std::lock_guard<std::mutex> g(m);
+    const uint64_t              now = os::ticks_ms();
+    if (!read || now - read_at > 3000) {
+        tops    = mount_tops();
+        read    = true;
+        read_at = now;
+    }
+    if (tops.empty())
+        return true;
+    for (const PathStr& t : tops)
+        if (t == top)
+            return true;
+    return false;
 }
 
 // Every trash folder there is now: the home's, and each mounted volume's.
@@ -500,7 +548,7 @@ void off_thread(std::function<bool()> work, std::function<void(bool)> done)
 bool none_for(const PathStr& dir)
 {
     PathStr trash, top;
-    return !dir.empty() && dir[0] == '/' && trash_for(dir, trash, top) == ENOTSUP;
+    return !dir.empty() && dir[0] == '/' && trash_for(dir, trash, top, false) == ENOTSUP;
 }
 
 int put(const PathStr& path, PathStr& entry, const std::function<int(const PathStr&, const PathStr&)>& mover)
@@ -510,6 +558,16 @@ int put(const PathStr& path, PathStr& entry, const std::function<int(const PathS
         clean.pop_back();
     if (files_end(clean))
         return EINVAL;   // (in a trash already: deleted from there, never put there again)
+    // The item by where its folder really is (trash_for() goes by that, and
+    // the record's path is counted from the volume's top it finds).
+    {
+        const PathStr up = parent_of(clean);
+        char          whole[PATH_MAX];
+        if (!up.empty() && ::realpath(up.c_str(), whole))
+            clean = join(whole, leaf_of(clean));
+        if (files_end(clean))
+            return EINVAL;
+    }
     PathStr trash, top;
     if (const int e = trash_for(parent_of(clean), trash, top))
         return e;
@@ -524,7 +582,17 @@ int put(const PathStr& path, PathStr& entry, const std::function<int(const PathS
     ::strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%S", &tm);
     const std::string text = "[Trash Info]\nPath=" + encoded(was) + "\nDeletionDate=" + when + "\n";
     // The record first: making it is what takes the name, among all that put things here.
-    const PathStr name = leaf_of(clean);
+    // (Kept under a name its record's can be made from: ".trashinfo" and a
+    // number after it must still be a name the volume takes, 255 bytes. A
+    // longer one is cut, at a whole letter; the record says what it was.)
+    PathStr      name  = leaf_of(clean);
+    const size_t kMost = 255 - 10 - 7;
+    if (name.size() > kMost) {
+        size_t cut = kMost;
+        while (cut > 1 && ((unsigned char)name[cut] & 0xC0) == 0x80)
+            --cut;
+        name.resize(cut);
+    }
     for (int n = 1; n < 100000; ++n) {
         const PathStr as   = n == 1 ? name : name + "." + std::to_string(n);
         const PathStr info = trash + "/info/" + as + ".trashinfo";

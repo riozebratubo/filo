@@ -67,7 +67,8 @@ std::vector<Item> items(const std::set<std::string>&)
     out.push_back({ kUsb, "Phones and cameras",
                     "To open a phone or camera connected by USB. Your desktop usually gives this by itself; where it did not, an "
                     "administrator's password gives you the device until it is unplugged.",
-                    nodes(false).empty() ? State::Absent : nodes(true).empty() ? State::Allowed : State::Refused });
+                    nodes(false).empty() ? State::Absent : nodes(true).empty() ? State::Allowed : State::Refused, false,
+                    false });   // (Ask wants an administrator's password)
     out.push_back({ "linux.admin", "Administrator rights",
                     prompt ? "For what only an administrator may change. Never kept: the system asks for a password when you choose "
                              "\"Try as administrator\"."

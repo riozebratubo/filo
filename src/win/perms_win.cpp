@@ -66,7 +66,7 @@ std::vector<Item> items(const std::set<std::string>&)
                          "Allow an app through Controlled folder access."
                        : "To change what is in Documents, Pictures, Desktop and others. Only kept from programs while Windows "
                          "Security's Controlled folder access is on; it is off.",
-                    !on || let_through() ? State::Allowed : State::Refused });
+                    !on || let_through() ? State::Allowed : State::Refused, false, false });   // (Ask opens Windows Security)
     out.push_back({ "win.admin", "Administrator rights",
                     "For what only an administrator may change. Never kept: Windows asks when an operation needs it.", State::OnDemand });
     return out;

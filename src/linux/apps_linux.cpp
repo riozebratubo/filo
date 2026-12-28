@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <functional>
 #include <cstdlib>
 #include <cstring>
@@ -69,12 +70,52 @@ void split(const std::string& list, char sep, std::vector<std::string>& out)
     }
 }
 
+// A key file's text. The lists of programs (not each program's own entry,
+// which entry() keeps) are held for the file as it is, by its date and size.
+bool ini_text(const std::string& path, std::string& text)
+{
+    const auto ends = [&](const char* with) {
+        const size_t n = strlen(with);
+        return path.size() >= n && path.compare(path.size() - n, n, with) == 0;
+    };
+    if (!ends("mimeapps.list") && !ends("/mimeinfo.cache"))
+        return os::read_file(path, text, 16 << 20);
+    struct Kept
+    {
+        int64_t     mtime = 0, size = -1;
+        std::string text;
+    };
+    static std::mutex                  m;
+    static std::map<std::string, Kept> kept;
+    struct stat                        st;
+    if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+        return false;
+    const int64_t               mtime = (int64_t)st.st_mtim.tv_sec * 1000000000LL + (int64_t)st.st_mtim.tv_nsec;
+    std::lock_guard<std::mutex> g(m);
+    Kept&                       k = kept[path];
+    if (k.size != (int64_t)st.st_size || k.mtime != mtime) {
+        k.text.clear();
+        if (!os::read_file(path, k.text, 16 << 20)) {
+            kept.erase(path);
+            return false;
+        }
+        k.mtime = mtime;
+        k.size  = (int64_t)st.st_size;
+    }
+    text = k.text;
+    return true;
+}
+
 // A key file's lines: fn(section, key, value).
 template <class F>
 void each_ini(const std::string& path, F&& fn)
 {
+    // The file's text, kept for the file as it is (its date and size): a menu
+    // opened on an item asks for the same few files a score of times -- every
+    // mimeapps.list and mimeinfo.cache, for each kind the item is -- on the
+    // frame thread, and each was read from the disk anew.
     std::string text;
-    if (!os::read_file(path, text, 16 << 20))
+    if (!ini_text(path, text))
         return;
     std::string section;
     size_t      at = 0;
@@ -543,7 +584,7 @@ bool spawn(const std::vector<std::string>& args, const std::string& dir, std::st
     if (!dir.empty())
         posix_spawn_file_actions_addchdir_np(&acts, dir.c_str());
     pid_t     pid = 0;
-    const int e   = ::posix_spawnp(&pid, argv[0], &acts, nullptr, const_cast<char* const*>(argv.data()), environ);
+    const int e   = os::spawn_program(&pid, argv[0], true, &acts, const_cast<char* const*>(argv.data()));
     posix_spawn_file_actions_destroy(&acts);
     if (e != 0) {
         why = os::error_text(os::error_of(e));
@@ -657,7 +698,15 @@ bool set_default(const std::string& kind, const std::string& id, std::string& wh
         why = os::error_text(os::err::not_found);
         return false;
     }
-    const std::string file = dir + "/mimeapps.list";
+    std::string file = dir + "/mimeapps.list";
+    {
+        // (A list that is a link is written where the link leads: put in place
+        // by a rename under its own name it would be a plain file after.)
+        struct stat was;
+        char        whole[PATH_MAX];
+        if (::lstat(file.c_str(), &was) == 0 && S_ISLNK(was.st_mode) && ::realpath(file.c_str(), whole))
+            file = whole;
+    }
     std::string       text;
     os::read_file(file, text, 16 << 20);
     std::vector<std::string> lines;
