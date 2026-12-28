@@ -509,12 +509,75 @@ std::string file_uri(const PathStr& path)
     return out;
 }
 
+// A program: a file that may be run and is the machine's own code (ELF) -- an
+// AppImage, a binary. A script is not one here: it is opened as the desktop
+// opens it (in an editor, by most), as the desktop's own file manager does.
+// Nor is a shared library, which often has the bit set too.
+bool is_program(const PathStr& file)
+{
+    struct stat st;
+    if (::stat(file.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || ::access(file.c_str(), X_OK) != 0)
+        return false;
+    const size_t  slash = file.rfind('/');
+    const PathStr name  = slash == PathStr::npos ? file : file.substr(slash + 1);
+    if (name.size() > 3 && (name.compare(name.size() - 3, 3, ".so") == 0 || name.find(".so.") != PathStr::npos))
+        return false;
+    const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    unsigned char head[18] = {};
+    const ssize_t n        = ::read(fd, head, sizeof head);
+    ::close(fd);
+    if (n < (ssize_t)sizeof head || memcmp(head, "\177ELF", 4) != 0)
+        return false;
+    // e_type, in the file's own byte order: ET_EXEC (2) or ET_DYN (3, a PIE).
+    const unsigned type = head[5] == 2 ? (unsigned)head[16] << 8 | head[17] : (unsigned)head[17] << 8 | head[16];
+    return type == 2 || type == 3;
+}
+
+// Started as a program of its own, in `dir`. Not with what an AppImage's
+// runtime told Filo about Filo's own image: a program that reads APPDIR
+// would look for its files in Filo's.
+bool run_program(const PathStr& file, const PathStr& dir)
+{
+    std::vector<char*> env;
+    for (char** e = environ; e && *e; ++e) {
+        static const char* const kOwn[] = { "APPIMAGE=", "APPDIR=", "ARGV0=", "OWD=" };
+        bool                     own    = false;
+        for (const char* k : kOwn)
+            own = own || strncmp(*e, k, strlen(k)) == 0;
+        if (!own)
+            env.push_back(*e);
+    }
+    env.push_back(nullptr);
+    const char* argv[] = { file.c_str(), nullptr };
+    posix_spawn_file_actions_t acts;
+    posix_spawn_file_actions_init(&acts);
+    if (!dir.empty())
+        posix_spawn_file_actions_addchdir_np(&acts, dir.c_str());
+    pid_t     pid = 0;
+    const int e   = ::posix_spawn(&pid, file.c_str(), &acts, nullptr, const_cast<char* const*>(argv), env.data());
+    posix_spawn_file_actions_destroy(&acts);
+    if (e != 0)
+        return false;
+    std::thread([pid] {   // (its end taken, whenever it comes)
+        int status = 0;
+        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
+    }).detach();
+    return true;
+}
+
 } // namespace
 
-// Through the desktop's own "open this" (the portal DIL asks); xdg-open when
-// that cannot be asked.
+// A program is run. Anything else goes through the desktop's own "open this"
+// (the portal DIL asks); xdg-open when that cannot be asked.
 void shell_open(const PathStr& file, const PathStr& dir)
 {
+    // (The desktop has no program for a program: an AppImage went to what
+    // opens disk images, and nothing started.)
+    if (is_program(file) && run_program(file, dir))
+        return;
     if (dil::url::open_external(file_uri(file)))
         return;
     std::thread([file, dir] {

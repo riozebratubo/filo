@@ -112,6 +112,15 @@ const Def kDefs[] = {
     { "list.icons", "File list", "Icons", "{system's} own icon for each kind of file, or one plain glyph for files and one for folders (the leanest).", Choice, 0, 0, 0,
       "{system} icons|Plain glyphs" },
     { "list.ownIcons", "File list", "Programs and shortcuts show their own icon", "Read from each {own icons} when its row comes into view. Off: one icon a kind of file.", Bool, 1, 0, 0, "" },
+    { "list.apkIcons", "File list", "Show Android APK icons", "An .apk shows the app's own icon, read from inside the file when its row comes into view.", Bool, 1, 0, 0, "" },
+    { "list.linuxIcons", "File list", "Show Linux binary icons", "An AppImage shows the icon it carries; a Linux program with no extension, the icon a launcher (.desktop) in its folder names. Read when its row comes into view.", Bool,
+#if defined(__linux__)
+      1,
+#else
+      0,   // (another system's programs: asked for there, not assumed)
+#endif
+      0, 0, "" },
+    { "list.linuxIconsMost", "File list", "Only in folders with at most this many files without an extension", "A folder with more of them than this (a system's folder of programs, a tree of sources) is left alone: none of its files without an extension is opened to see whether it is a program. An .AppImage is not counted.", Int, 10, 0, 100000, "", "list.linuxIcons" },
     { "list.clickRename", "File list", "A click on a selected name renames it", "In the details view: a second, slow click on the name of the selected item lets it be typed, as F2 does. A double click still opens it.", Bool, 1, 0, 0, "" },
     { "list.showHidden", "File list", "Show hidden items", "{hidden items}, drawn dimmed.", Bool, 1, 0, 0, "" },
     { "list.showSystem", "File list", "Show system items", "Protected operating system files, drawn dimmed.", Bool, 0, 0, 0, "" },

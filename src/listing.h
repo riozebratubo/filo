@@ -48,6 +48,10 @@ struct Listing
     int                  files = 0;
     int64_t              bytes = 0; // the files' sizes added up
     uint32_t             error = 0; // GetLastError() of what stopped it, 0 for none
+    // How many of its files have no extension, counted up to one past `bare_most`
+    // for `bare_of` entries (bridge many_bare(): -1 not counted yet).
+    mutable int          bare = -1, bare_most = 0;
+    mutable size_t       bare_of = 0;
 
     // Only for what a walk of the subfolders found (src/walk.h): the folder
     // each entry is in, relative to `dir` ("" for `dir` itself).

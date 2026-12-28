@@ -148,6 +148,34 @@ const char kDilLicence[] =
     "\n"
     FX_MIT_TERMS;
 
+const char kZstdLicence[] =
+    "Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.\n"
+    "\n"
+    "Redistribution and use in source and binary forms, with or without modification,\n"
+    "are permitted provided that the following conditions are met:\n"
+    "\n"
+    " * Redistributions of source code must retain the above copyright notice, this\n"
+    "   list of conditions and the following disclaimer.\n"
+    "\n"
+    " * Redistributions in binary form must reproduce the above copyright notice,\n"
+    "   this list of conditions and the following disclaimer in the documentation\n"
+    "   and/or other materials provided with the distribution.\n"
+    "\n"
+    " * Neither the name Facebook, nor Meta, nor the names of its contributors may\n"
+    "   be used to endorse or promote products derived from this software without\n"
+    "   specific prior written permission.\n"
+    "\n"
+    "THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\" AND\n"
+    "ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED\n"
+    "WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE\n"
+    "DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR\n"
+    "ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES\n"
+    "(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;\n"
+    "LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON\n"
+    "ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT\n"
+    "(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS\n"
+    "SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.\n";
+
 const char kMinizLicence[] =
     "Copyright 2013-2014 RAD Game Tools and Valve Software\n"
     "Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC\n"
@@ -315,6 +343,7 @@ void make()
     rows.push_back(row(Heading, "Third-party code", "Built into Filo, with their licences."));
     rows.push_back(row(Licence, "DIL (the framework Filo is built with)  -  MIT License", kDilLicence));
     rows.push_back(row(Licence, "miniz 3.0.2  -  MIT License", kMinizLicence));
+    rows.push_back(row(Licence, "Zstandard 1.5.7 (its decoder: an AppImage's icon)  -  BSD License", kZstdLicence));
     rows.push_back(row(Licence, "stb_truetype and stb_rect_pack  -  MIT License or Public Domain", kStbLicence));
     rows.push_back(row(Licence, "rustyfiles (its copy, move and delete engines, ported to C++)  -  MIT License", kRustyfilesLicence));
     rows.push_back(row(Licence, "Unicode data (letter case and grapheme tables)  -  Unicode License v3", kUnicodeLicence));

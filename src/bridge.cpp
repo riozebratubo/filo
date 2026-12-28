@@ -11,6 +11,7 @@
 #include "src/disks.h"
 #include "src/dnd.h"
 #include "src/fastops.h"
+#include "src/appicons.h"
 #include "src/icons.h"
 #include "src/batch.h"
 #include "src/jobs.h"
@@ -6192,6 +6193,8 @@ void push_settings()
                   (cfg::b("list.showSystem") ? 0u : (uint32_t)os::kAttrSystem);
     g_plain_icons = cfg::i("list.icons") == 1;
     g_own_icons   = cfg::b("list.ownIcons");
+    appicons::set_shown(cfg::b("list.apkIcons"), cfg::b("list.linuxIcons"));
+    appicons::set_most_bare(cfg::i("list.linuxIconsMost"));
     // (Read here at start, before the first window's watch; a change of it
     // later is settings_changed()'s, which starts the watches again.)
     if (!g_watch_mode_read) {
@@ -6637,6 +6640,29 @@ std::string marked(const fx::Char* name, int len, int matched, const fx::PathStr
     return out;
 }
 
+// Whether the folder shown has more files with no extension than the setting
+// lets be looked into for a program's icon ("list.linuxIconsMost", src/appicons.h):
+// then each of them keeps its kind's picture and none is opened. Counted once
+// for a listing as it is, and only as far as one too many (the frame thread's:
+// kept in the listing; what a search of the subfolders
+// found is of many folders, and left to the pictures' worker, which asks each).
+bool many_bare(const Listing& l)
+{
+    if (!l.under.empty())
+        return false;
+    const int most = appicons::most_bare();
+    if (l.bare < 0 || l.bare_of != l.entries.size() || l.bare_most != most) {
+        int bare = 0;
+        for (const Entry& e : l.entries)
+            if (e.ext >= e.len && !Listing::is_dir(e) && ++bare > most)
+                break;
+        l.bare      = bare;
+        l.bare_of   = l.entries.size();
+        l.bare_most = most;
+    }
+    return l.bare > most;
+}
+
 int RowModel::count() const { return pane ? (int)pane->order.size() : 0; }
 
 const ui::FileRow& RowModel::row(int i) const
@@ -6723,7 +6749,7 @@ const ui::FileRow& RowModel::row(int i) const
     // (A device's folder has paths too, but its items are pictured by their kind.)
     else if (pane->order[(size_t)i] < l.paths.size())
         r.icon = icons::for_item(l.paths[pane->order[(size_t)i]]);
-    else if (!dir && g_own_icons && e.ext < e.len && icons::own_icon(l.name(e) + e.ext, e.len - e.ext))
+    else if (!dir && g_own_icons && !(e.ext >= e.len && many_bare(l)) && icons::own_icon(l.name(e) + e.ext, e.len - e.ext))
         r.icon = icons::for_item(entry_path(*pane, l, pane->order[(size_t)i]), (uint64_t)e.mtime);
     // A folder with its own look (a desktop.ini: Downloads, Music, a folder
     // given an icon) is read-only or system -- what Windows marks them with.

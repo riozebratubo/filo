@@ -170,7 +170,7 @@ These two are young next to the Windows one: built and tried by scripts on one m
 
 ## Built with
 
-Filo is written in C++ on top of each system's own API (Win32 and NT, Linux's system calls, Cocoa and Darwin), with its UI built on [DIL](https://github.com/riozebratubo/dil), my own UI framework (MIT). Zip support uses [miniz](https://github.com/richgel999/miniz) (MIT). The full list of third-party code and licences is on the **About** page in Settings.
+Filo is written in C++ on top of each system's own API (Win32 and NT, Linux's system calls, Cocoa and Darwin), with its UI built on [DIL](https://github.com/riozebratubo/dil), my own UI framework (MIT). Zip support uses [miniz](https://github.com/richgel999/miniz) (MIT). AppImage icons are read with [Zstandard](https://github.com/facebook/zstd)'s decoder (BSD). The full list of third-party code and licences is on the **About** page in Settings.
 
 ### Open source
 

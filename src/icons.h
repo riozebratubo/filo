@@ -31,7 +31,9 @@ std::string for_item(const fx::PathStr& path, uint64_t stamp = 0);
 // picture written over shows its new thumbnail, not the one kept for its path.
 std::string for_thumb(const fx::PathStr& path, bool thumbnail, uint64_t stamp);
 
-// Whether files of this extension each have an icon of their own (.exe, .lnk, .ico...).
+// Whether files of this extension each have an icon of their own (.exe, .lnk, .ico...;
+// and, on every system, the other systems' programs: src/appicons.h). `len` 0: a
+// name with no extension.
 bool own_icon(const fx::Char* ext, int len);
 
 // Whether a folder (FILE_ATTRIBUTE_* `attrs`) may have a look of its own: one

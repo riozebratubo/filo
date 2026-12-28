@@ -7,6 +7,7 @@
 // document's first page), or the item's icon where it makes none. All on DIL's
 // picture worker.
 #include "src/icons.h"
+#include "src/appicons.h"
 
 #include "src/mac/mac.h"
 #include "src/posix/devthumb_posix.h"
@@ -225,6 +226,24 @@ bool provide(const char* id, int want_w, int want_h, std::vector<uint8_t>& rgba,
             if (stamp != std::string::npos)
                 key.erase(stamp);
         }
+        // Another system's program (an AppImage, an APK, a Linux program with a
+        // launcher beside it): its own picture, read out of the file -- the
+        // system has none for it (src/appicons.h). Told by its name first, so
+        // no other item pays for the asking; and one that turns out to have no
+        // picture is given its kind's, as a row had before these were looked
+        // into -- not asked of the workspace item by item.
+        if ((key[0] == 'h' || key[0] == 'H' || key[0] == 'i') && fx::appicons::named(key.substr(1)) &&
+            !fx::mtp::is_mtp(key.substr(1))) {
+            const std::string path   = key.substr(1);
+            bool              a_file = false;
+            if (fx::appicons::pixels(path, want, rgba, width, height, nullptr, &a_file))
+                return true;
+            if (a_file && key[0] == 'i') {
+                const size_t dot = path.find_last_of('.');
+                const bool   ext = dot != std::string::npos && path.find('/', dot) == std::string::npos;
+                key              = ext ? "t" + lower(path.c_str() + dot, (int)(path.size() - dot)) : std::string("t");
+            }
+        }
         // The Icons view's picture: the item's thumbnail, or its icon at that size.
         if (key[0] == 'h' || key[0] == 'H') {
             if (want <= 0)
@@ -287,7 +306,7 @@ std::string for_thumb(const PathStr& path, bool thumbnail, uint64_t stamp)
 bool own_icon(const Char* ext, int len)
 {
     const std::string e = lower(ext, len);
-    return e == ".icns" || e == ".webloc" || e == ".inetloc";
+    return e == ".icns" || e == ".webloc" || e == ".inetloc" || fx::appicons::by_ext(ext, len);
 }
 
 // A folder the system shows as one item -- an application, a bundle -- has the

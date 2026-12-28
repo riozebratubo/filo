@@ -1,6 +1,7 @@
 // The system's icons -- see icons.h.
 
 #include "src/icons.h"
+#include "src/appicons.h"
 #include "src/listing.h"
 #include "src/mtp.h"
 #include "src/shellfolder.h"
@@ -355,6 +356,25 @@ bool provide(const char* id, int want_w, int want_h, std::vector<uint8_t>& rgba,
         it->second.used = ++g_tick;
         key             = it->second.key;
     }
+    // Another system's program (an AppImage, an APK, a Linux program with a
+    // launcher beside it): its own picture, read out of the file -- the shell
+    // has none for it (src/appicons.h). Told by its name first, so no other
+    // item pays for the asking; and one that turns out to have no picture is
+    // given its kind's, as a row had before these were looked into -- not
+    // asked of the shell item by item.
+    if (key[0] == L'i' || key[0] == L'h' || key[0] == L'H') {
+        const std::wstring path = key.substr(1, key[0] == L'i' ? std::wstring::npos : key.find(L'\x1f', 1) - 1);
+        if (appicons::named(path) && !mtp::is_mtp(path) && !shellfolder::is_shell(path)) {
+            bool a_file = false;
+            if (appicons::pixels(path, want_w > want_h ? want_w : want_h, rgba, width, height, nullptr, &a_file))
+                return true;
+            if (a_file && key[0] == L'i') {
+                const size_t dot = path.find_last_of(L'.');
+                const bool   ext = dot != std::wstring::npos && path.find(L'\\', dot) == std::wstring::npos;
+                key              = ext ? L"t" + lower(path.c_str() + dot, (int)(path.size() - dot)) : std::wstring(L"t");
+            }
+        }
+    }
     // A thumbnail (or the icon in its place), at the size asked: "h<path>",
     // "H<path>" -- then, after a unit separator, what the file was when its row
     // was made (for_thumb): not part of its path.
@@ -576,7 +596,7 @@ bool own_icon(const wchar_t* ext, int len)
     for (const wchar_t* o : own)
         if (e == o)
             return true;
-    return false;
+    return appicons::by_ext(ext, len);   // (another system's program)
 }
 
 } // namespace icons

@@ -39,6 +39,7 @@ set(FILO_SOURCES
     src/commands.cpp
     src/config.cpp
     src/win/icons.cpp
+    src/appicons.cpp
     src/session.cpp
     src/sessions.cpp
     src/win/shellfolder.cpp
@@ -74,6 +75,7 @@ set(FILO_SOURCES
     src/win/places_win.cpp
     src/win/perms_win.cpp
     third_party/miniz/miniz.c
+    third_party/zstd/zstddeclib.c
 )
 if(WIN32)
     set(FILO_SYSTEM_OPTIONS
@@ -144,6 +146,8 @@ dil_app(
         ${FILO_SOURCES}
     # Batch rename's find/replace: a regular expression typed while running.
     REGEX
+    # An APK's launcher icon is often a WebP (src/appicons.cpp).
+    IMAGE_WEBP
     # The jobs' progress on the taskbar buttons (src/jobs.cpp show_bars()).
     TASKBAR_PROGRESS
     ${FILO_SYSTEM_OPTIONS}

@@ -18,6 +18,7 @@
 
 #include "src/bridge_os.h"
 #include "src/shellfolder.h"
+#include "src/appicons.h"
 #include "src/linux/mime_linux.h"
 #include "src/linux/thumbs_linux.h"
 #include "src/posix/devthumb_posix.h"
@@ -26,7 +27,9 @@
 
 #include <dirent.h>
 #include <dlfcn.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <condition_variable>
@@ -593,6 +596,19 @@ void names_of_folder(std::vector<std::string>& out)
     out.push_back("inode-directory");
 }
 
+// An SVG that is bytes (an AppImage's own picture: src/appicons.h): drawn by
+// the desktop's reader, which takes a file -- one in memory only.
+bool svg_pixels(const std::string& bytes, int want, std::vector<uint8_t>& rgba, int& width, int& height)
+{
+    const int fd = ::memfd_create("filo-icon", MFD_CLOEXEC);
+    if (fd < 0)
+        return false;
+    const bool ok = ::write(fd, bytes.data(), bytes.size()) == (ssize_t)bytes.size() &&
+                    load_scaled("/proc/self/fd/" + std::to_string(fd), want, rgba, width, height);
+    ::close(fd);
+    return ok;
+}
+
 // One item's: a folder the desktop knows, a volume, a launcher by the icon it
 // names (`file`: a picture named by its path there), a file by its whole name.
 void names_of_item(const std::string& path, std::vector<std::string>& out, std::string& file)
@@ -720,8 +736,17 @@ bool provide(const char* id, int want_w, int want_h, std::vector<uint8_t>& rgba,
         names_of_folder(names);
     else if (key[0] == 't')
         names_of_ext(key.substr(1), names);
-    else
+    else {
+        // Another system's program, or a program here with a launcher beside it:
+        // its own picture, read out of the file -- or, of a launcher's, the
+        // name the theme may know it by (src/appicons.h).
+        std::string theme;
+        if (key[0] == 'i' && key.size() > 1 && key[1] == '/' && appicons::pixels(key.substr(1), want, rgba, width, height, &theme))
+            return true;
+        if (!theme.empty() && theme[0] != '/')
+            names.push_back(theme);
         names_of_item(key.substr(1), names, file);
+    }
     if (!file.empty() && is_file(file) && load_file(file, want, rgba, width, height))
         return true;
     {
@@ -745,6 +770,7 @@ std::string lower(const char* s, int len)
 void start()
 {
     thumbs::set_loader(&load_scaled);
+    appicons::set_svg_reader(&svg_pixels);
     dil::add_image_sized_provider("fxicon", &provide);
     std::thread(find_themes).detach();
 }
@@ -770,8 +796,9 @@ std::string for_thumb(const PathStr& path, bool thumbnail, uint64_t stamp)
     return source_of((thumbnail ? "h" : "H") + path + '\x1f' + std::to_string(stamp));
 }
 
-// A launcher names its own picture.
-bool own_icon(const Char* ext, int len) { return lower(ext, len) == ".desktop"; }
+// A launcher names its own picture; so may another system's program, or a
+// program with a bare name (src/appicons.h).
+bool own_icon(const Char* ext, int len) { return lower(ext, len) == ".desktop" || appicons::by_ext(ext, len); }
 
 // (A folder says nothing of its own look in its attributes here; the ones the
 // desktop knows are pictured where they are pinned: for_item.)
