@@ -27,6 +27,7 @@
 #include "dil/runtime/dil_input.h"
 #include "dil/runtime/dil_keycodes.h"
 #include "dil/runtime/dil_log.h"
+#include "dil/runtime/dil_windows.h"
 
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -304,6 +305,9 @@ void listen(const Events& e)
         if (said)
             said();
     });
+    // Quit, the Dock's Quit, a logout: the system ends the process once every
+    // window agreed to close, and main() never gets Application::run() back.
+    dil::windows::set_before_quit([] { ended(); });
     start_drive();
 }
 

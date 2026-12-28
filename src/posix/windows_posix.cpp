@@ -31,11 +31,23 @@ namespace {
 
 // A screen's work area in pixels (the runtime keeps dp). False for one that
 // says none.
+// (On a Mac the host lists its screens in the system's points, not in dp: a
+// point is the screen's own ratio of pixels, whatever a dp is.)
+float px_per_unit(const dil::screen::Info& s)
+{
+#ifdef __APPLE__
+    return s.device_pixel_ratio > 0.0f ? s.device_pixel_ratio : 1.0f;
+#else
+    (void)s;
+    return dil::desktop::scale() > 0.0f ? dil::desktop::scale() : 1.0f;
+#endif
+}
+
 bool area_of(const dil::screen::Info& s, Rect& out)
 {
     if (s.avail_width <= 0.0f || s.avail_height <= 0.0f)
         return false;
-    const float k = dil::desktop::scale() > 0.0f ? dil::desktop::scale() : 1.0f;
+    const float k = px_per_unit(s);
     out.left   = (int)std::lround(s.avail_x * k);
     out.top    = (int)std::lround(s.avail_y * k);
     out.right  = (int)std::lround((s.avail_x + s.avail_width) * k);
@@ -55,10 +67,10 @@ bool work_area_at_pointer(Rect& out)
 // The screen most of `of` is on; when it is on none, the one nearest to it.
 bool work_area_near(const Rect& of, Rect& out)
 {
-    const float k = dil::desktop::scale() > 0.0f ? dil::desktop::scale() : 1.0f;
     bool        any = false;
     long long   best_over = -1, best_far = 0;
     for (const dil::screen::Info& s : dil::screen::screens()) {
+        const float k = px_per_unit(s);
         Rect area;
         if (!area_of(s, area))
             continue;

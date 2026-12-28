@@ -7189,6 +7189,11 @@ int new_pane(const std::string& path)
                                               : clean_path(asked);
     if (start.empty())
         start = home_path();
+    // A folder handed over (the command line, the system's "open"): in the
+    // letters the disk has it in, as a typed one is. (Not on Windows, where the
+    // shell hands a path over as it is spelled: kDrivePaths.)
+    else if (!fx::kDrivePaths && !given && asked != kBySlot)
+        start = real_case(start);
     navigate(ref, start, false);
     if (!file.empty()) {
         ref.want_name   = file;

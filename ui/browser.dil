@@ -2897,6 +2897,7 @@ BrowserWindow : Window {
                                     border.color: win.paneBackground
                                 }
                                 Text {
+                                    id: nameLabel
                                     x: column == 0 ? 14 + win.pic : 8
                                     // Beside the grey folder at the right (a Recycle Bin
                                     // entry's "deleted from"), not under it: up to 6 short of it.
@@ -2914,14 +2915,17 @@ BrowserWindow : Window {
                                     opacity: model.hidden ? 0.5 : 1
                                 }
                                 // Where the subfolders' walk found it: as wide as its
-                                // text (the name takes the rest), at most 60 % of the cell.
+                                // text, at most 60 % of the cell -- and no more than the
+                                // name leaves it, down to a quarter of the cell (in a narrow
+                                // column the name was three letters beside a whole folder).
                                 Text {
                                     id: whereLabel
                                     visible: column == 0 && model.where != ""
                                     anchors.right: parent.right
                                     anchors.rightMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: Math.min(implicitWidth, parent.width * 0.6)
+                                    width: Math.min(implicitWidth, parent.width * 0.6,
+                                                    Math.max(parent.width * 0.25, parent.width - 28 - win.pic - nameLabel.implicitWidth))
                                     horizontalAlignment: Text.AlignRight
                                     text: model.where
                                     elide: Text.ElideLeft

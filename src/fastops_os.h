@@ -94,6 +94,12 @@ Hr move_into_place(const PathStr& from, const PathStr& to, bool replace);
 // user's to do there).
 bool copies_links();
 
+// `name` in folder `dir` is no item of the user's but where the system keeps
+// what the volume cannot hold of the item beside it (a Mac's "._name" on FAT
+// and on a share: the item's extended attributes, which its own copy carries).
+// A folder's copy leaves such a file out; picked by itself it is a file.
+bool sidecar(const fx::PathStr& dir, const fx::Char* name);
+
 // What a folder has beyond its attributes given to its copy, once the copy is
 // filled: its mode, dates and extended attributes where a folder's are the
 // user's to set (nothing on Windows, where a folder's attributes are all).

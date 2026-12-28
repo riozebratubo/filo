@@ -494,6 +494,8 @@ bool walk_new(const fx::PathStr& src, const fx::PathStr& dst, uint32_t attrs, ui
                 ok = false;
                 return false;
             }
+            if (sys::sidecar(at.first, n))
+                return true;   // (the item beside it carries what this holds)
             const fx::PathStr a = join(at.first, n), b = join(at.second, n);
             if ((fd.attrs & os::kAttrDir) && !fd.link) {
                 p.dirs.push_back(b);

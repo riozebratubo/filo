@@ -358,6 +358,8 @@ Hr move_into_place(const std::wstring& from, const std::wstring& to, bool replac
 // (A link's copy is Windows' engine's to make: it takes a privilege.)
 bool copies_links() { return false; }
 
+bool sidecar(const std::wstring&, const wchar_t*) { return false; }
+
 // (A folder's attributes are all it has to carry: the engine sets those.)
 void carry_folder(const std::wstring&, const std::wstring&) {}
 

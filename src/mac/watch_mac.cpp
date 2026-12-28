@@ -47,6 +47,7 @@
 #include <chrono>
 #include <cstring>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -476,8 +477,32 @@ Handle start(const PathStr& dir_in, bool subtree, Sink sink, bool paths, bool fo
     w->real = ::realpath(dir.c_str(), whole) ? PathStr(whole) : dir;
     // A window's folder: where it goes when it is renamed (the tree hears
     // that from the folder it is in).
+    // Opened off this thread, and off the queue: for one of the user's own
+    // folders (Documents, Desktop...) the system may ask first, and the open
+    // waits for the answer -- a window would not come until then.
     if (!folders_only)
-        w->fd = ::open(dir.c_str(), O_EVTONLY | O_CLOEXEC);
+        std::thread([weak = std::weak_ptr<Watch>(w), dir] {
+            struct Opened
+            {
+                std::weak_ptr<Watch> w;
+                int                  fd;
+            };
+            dispatch_async_f(queue(), new Opened{ weak, ::open(dir.c_str(), O_EVTONLY | O_CLOEXEC) }, [](void* ctx) {
+                Opened* const o    = static_cast<Opened*>(ctx);
+                const auto    w    = o->w.lock();
+                bool          took = false;
+                if (w && o->fd >= 0) {
+                    std::lock_guard<std::mutex> lock(w->m);
+                    if (!w->stopped && w->fd < 0) {
+                        w->fd = o->fd;
+                        took  = true;
+                    }
+                }
+                if (!took && o->fd >= 0)
+                    ::close(o->fd);
+                delete o;
+            });
+        }).detach();
 
     CFStringRef path = CFStringCreateWithFileSystemRepresentation(kCFAllocatorDefault, dir.c_str());
     if (!path)

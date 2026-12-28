@@ -21,6 +21,8 @@
 
 #ifdef __APPLE__
 #include "src/mac/mac.h"
+#include <sys/attr.h>
+#include <sys/mount.h>
 #endif
 
 namespace fx {
@@ -237,6 +239,47 @@ bool same_bytes(const PathStr& a, const PathStr& b, const std::function<bool()>&
 }
 
 bool copies_links() { return true; }
+
+#ifdef __APPLE__
+// "._name" beside "name", in AppleDouble's form, on a volume that keeps no
+// extended attributes itself: the system wrote it, reads it back as the
+// item's attributes, and takes it away with the item.
+bool sidecar(const PathStr& dir, const char* name)
+{
+    if (name[0] != '.' || name[1] != '_' || !name[2])
+        return false;
+    // (pathconf's _PC_XATTR_SIZE_BITS says 31 for FAT too: the system's stand-in counts.)
+    struct
+    {
+        uint32_t                length;
+        vol_capabilities_attr_t caps;
+    } __attribute__((aligned(4), packed)) vol;
+    struct attrlist want = {};
+    want.bitmapcount     = ATTR_BIT_MAP_COUNT;
+    want.volattr         = ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES;
+    struct statfs fs;
+    if (::statfs(dir.c_str(), &fs) != 0 || ::getattrlist(fs.f_mntonname, &want, &vol, sizeof vol, 0) != 0)
+        return false;
+    if ((vol.caps.valid[VOL_CAPABILITIES_INTERFACES] & VOL_CAP_INT_EXTENDED_ATTR) &&
+        (vol.caps.capabilities[VOL_CAPABILITIES_INTERFACES] & VOL_CAP_INT_EXTENDED_ATTR))
+        return false;   // the volume keeps them itself: a "._name" there is somebody's file
+    struct stat st;
+    if (::lstat((dir + "/" + (name + 2)).c_str(), &st) != 0)
+        return false;
+    const PathStr at = dir + "/" + name;
+    if (::lstat(at.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+        return false;
+    const int fd = ::open(at.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    unsigned char head[4] = {};
+    const bool    is      = ::read(fd, head, 4) == 4 && head[0] == 0x00 && head[1] == 0x05 && head[2] == 0x16 && head[3] == 0x07;
+    ::close(fd);
+    return is;
+}
+#else
+bool sidecar(const PathStr&, const char*) { return false; }
+#endif
 
 // A folder's mode, dates and extended attributes given to its copy.
 void carry_folder(const PathStr& original, const PathStr& copy) { pfile::carry_meta(original, copy, false); }
