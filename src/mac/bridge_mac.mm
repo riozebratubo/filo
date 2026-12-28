@@ -614,21 +614,33 @@ namespace {
 // Looked at often only while a window of Filo's has the keyboard (Paste is
 // nobody's to press otherwise; clip_serial() looks by itself whenever it is
 // asked): a Filo left behind other programs woke up every 700 ms for nothing.
+// (Behind other programs it is looked for again only twice a minute: the
+// window that takes the keyboard says so itself -- clip_wake() -- and this is
+// only for a say that never came.)
 void clip_tick()
 {
     const bool ours = dil::windows::app_active();
     if (ours)
         clip_look();
     g_clip_watch.cancel();
-    g_clip_watch = dil::after(ours ? 700 : 2500, [] { clip_tick(); });
+    g_clip_watch = dil::after(ours ? 700 : 30000, [] { clip_tick(); });
 }
 
+bool g_clip_on = false;   // clip_watch() has begun it
+
 } // namespace
+
+void clip_wake()
+{
+    if (g_clip_on)
+        clip_tick();
+}
 
 // (bridge_os.h's listen_clipboard(): from here on the clipboard is watched.)
 void clip_watch()
 {
     g_clip_seen = NSPasteboard.generalPasteboard.changeCount;
+    g_clip_on   = true;
     clip_tick();
 }
 

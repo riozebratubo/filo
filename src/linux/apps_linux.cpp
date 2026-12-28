@@ -599,10 +599,7 @@ bool spawn(const std::vector<std::string>& args, const std::string& dir, std::st
         why = os::error_text(os::error_of(e));
         return false;
     }
-    std::thread([pid] {   // (its end taken, whenever it comes)
-        int status = 0;
-        ::waitpid(pid, &status, 0);
-    }).detach();
+    os::reap(pid);   // (its end taken, whenever it comes)
     return true;
 }
 
@@ -840,6 +837,33 @@ bool start(const std::string& id, const std::vector<PathStr>& paths, std::string
         ok = spawn(args, dir, why) && ok;
     }
     return ok;
+}
+
+bool start_launcher(const PathStr& file)
+{
+    if (file.size() < 9 || file.compare(file.size() - 8, 8, ".desktop") != 0)
+        return false;
+    bool trusted = ::access(file.c_str(), X_OK) == 0;
+    for (const Place& p : places())
+        trusted = trusted || (p.apps && file.size() > p.dir.size() + 1 && file.compare(0, p.dir.size(), p.dir) == 0 &&
+                              file[p.dir.size()] == '/');
+    if (!trusted)
+        return false;
+    const Entry e = read_entry(file);
+    if (e.file.empty())
+        return false;   // no program's launcher (a link's, a folder's), or one not for this desktop
+    std::vector<std::string> args;
+    if (e.terminal && !terminal(args))
+        return false;
+    for (std::string& a : exec_args(exec_words(e.exec), e, {}))
+        args.push_back(std::move(a));
+    std::string dir = e.dir;
+    if (dir.empty()) {
+        const size_t slash = file.find_last_of('/');
+        dir                = slash == 0 ? "/" : slash == std::string::npos ? std::string() : file.substr(0, slash);
+    }
+    std::string why;
+    return spawn(args, dir, why);
 }
 
 } // namespace openwith

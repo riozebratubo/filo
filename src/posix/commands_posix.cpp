@@ -110,16 +110,46 @@ size_t start_lines(const PathStr& program, const PathStr& dir, const std::vector
     }
     // What is no program -- a document, a folder -- is opened as the desktop opens it.
     const bool as_document = !runs(found);
+#ifdef __APPLE__
+    // An application is a folder here ("TextEdit.app"): started by the
+    // system's own `open`, which hands it the line's parameters; so is a
+    // document or a plain folder, opened as the Finder opens it. (There is no
+    // xdg-open on a Mac: every such command said "not found".)
+    const size_t dot    = found.find_last_of('.');
+    const bool   bundle = as_document && S_ISDIR(st.st_mode) && dot != PathStr::npos && found.find('/', dot) == PathStr::npos &&
+                          strcasecmp(found.c_str() + dot, ".app") == 0;
+#endif
     size_t     failed      = 0;
     for (const PathStr& line : lines) {
         std::vector<std::string> args = arguments(line);
         std::vector<const char*> argv;
+#ifdef __APPLE__
+        if (as_document) {
+            argv.push_back("/usr/bin/open");
+            if (bundle)
+                argv.push_back("-a");
+        }
+        argv.push_back(found.c_str());
+        // (Parameters that are all items on the disk are what the application
+        // is to open, as dropped on it; anything else is its own to read.)
+        bool files = bundle && !args.empty();
+        for (const std::string& a : args) {
+            struct stat item;
+            files = files && !a.empty() && a[0] == '/' && ::stat(a.c_str(), &item) == 0;
+        }
+        if (bundle && !args.empty() && !files)
+            argv.push_back("--args");
+        if (!as_document || bundle)
+            for (const std::string& a : args)
+                argv.push_back(a.c_str());
+#else
         if (as_document)
             argv.push_back("xdg-open");
         argv.push_back(found.c_str());
         if (!as_document)
             for (const std::string& a : args)
                 argv.push_back(a.c_str());
+#endif
         argv.push_back(nullptr);
         posix_spawn_file_actions_t acts;
         posix_spawn_file_actions_init(&acts);
@@ -134,10 +164,7 @@ size_t start_lines(const PathStr& program, const PathStr& dir, const std::vector
                 why = os::error_text(os::error_of(e));
             continue;
         }
-        std::thread([pid] {   // (its end taken, whenever it comes)
-            int status = 0;
-            ::waitpid(pid, &status, 0);
-        }).detach();
+        os::reap(pid);   // (its end taken, whenever it comes)
     }
     return failed;
 }

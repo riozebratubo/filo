@@ -29,18 +29,27 @@
 #include <unistd.h>
 #include <wctype.h>
 
+#include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/wait.h>
+
+#include <thread>
+#include <vector>
 
 #ifdef __linux__
 #include <sys/sendfile.h>
 #include <sys/syscall.h>
 #include <sys/vfs.h>
+#ifndef SYS_pidfd_open
+#define SYS_pidfd_open 434   // (the same number on every kind of processor)
+#endif
 #endif
 
 extern char** environ;
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+#include <sys/event.h>
 #include <sys/attr.h>
 #include <sys/mount.h>
 #endif
@@ -267,6 +276,11 @@ uint32_t attrs_of(mode_t mode, const char* leaf, bool link_to_dir, uint32_t flag
     // What the system itself keeps out of sight (~/Library, /private, /Volumes).
     if (flags & UF_HIDDEN)
         a |= kAttrHidden;
+#ifdef SF_DATALESS
+    // iCloud's file that is not on this Mac: reading it brings it down (os.h kAttrNotHere).
+    if (flags & SF_DATALESS)
+        a |= kAttrOffline;
+#endif
 #else
     (void)flags;
 #endif
@@ -1070,6 +1084,144 @@ void expand_env(PathStr& s)
 }
 
 // (src/posix/os_posix.h.)
+namespace {
+std::atomic<std::string (*)()> g_launch_token{ nullptr };
+}
+
+void set_launch_token(std::string (*make)()) { g_launch_token = make; }
+
+// ---- started programs' ends (src/posix/os_posix.h reap()) ---------------------------
+// One thread for them all: on Linux each program is a handle (pidfd) the
+// thread waits on beside a pipe that says "one more"; on a Mac the kernel's
+// queue says which process ended. Where neither can be had for a program (an
+// old kernel) it gets the thread of its own it always had.
+namespace {
+
+void reap_alone(pid_t pid)
+{
+    std::thread([pid] {
+        int status = 0;
+        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
+    }).detach();
+}
+
+#ifdef __linux__
+std::mutex         g_reap_m;
+std::vector<pid_t> g_reap_new;        // under g_reap_m: handed over, not yet waited on
+int                g_reap_wake[2] = { -1, -1 };
+bool               g_reap_up      = false;   // under g_reap_m
+
+void reap_all()
+{
+    struct One
+    {
+        pid_t pid;
+        int   fd;
+    };
+    std::vector<One> held;
+    for (;;) {
+        std::vector<pollfd> fds(held.size() + 1);
+        fds[0] = { g_reap_wake[0], POLLIN, 0 };
+        for (size_t i = 0; i < held.size(); ++i)
+            fds[i + 1] = { held[i].fd, POLLIN, 0 };
+        if (::poll(fds.data(), (nfds_t)fds.size(), -1) < 0 && errno != EINTR)
+            ::usleep(200 * 1000);   // (never: not spun on)
+        for (size_t i = held.size(); i-- > 0;) {
+            if (!(fds[i + 1].revents & (POLLIN | POLLHUP | POLLERR)))
+                continue;
+            int status = 0;
+            while (::waitpid(held[i].pid, &status, 0) < 0 && errno == EINTR) {
+            }
+            ::close(held[i].fd);
+            held.erase(held.begin() + (ptrdiff_t)i);
+        }
+        if (fds[0].revents & POLLIN) {
+            char skip[64];
+            (void)!::read(g_reap_wake[0], skip, sizeof skip);
+        }
+        std::vector<pid_t> more;
+        {
+            std::lock_guard<std::mutex> g(g_reap_m);
+            more.swap(g_reap_new);
+        }
+        for (const pid_t pid : more) {
+            const int fd = (int)::syscall(SYS_pidfd_open, pid, 0);
+            if (fd < 0) {
+                reap_alone(pid);
+                continue;
+            }
+            ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+            held.push_back({ pid, fd });
+        }
+    }
+}
+#endif
+
+} // namespace
+
+void reap(pid_t pid)
+{
+    if (pid <= 0)
+        return;
+#ifdef __linux__
+    {
+        std::lock_guard<std::mutex> g(g_reap_m);
+        if (!g_reap_up) {
+            if (::pipe2(g_reap_wake, O_CLOEXEC | O_NONBLOCK) != 0) {
+                reap_alone(pid);
+                return;
+            }
+            g_reap_up = true;
+            std::thread(reap_all).detach();
+        }
+        g_reap_new.push_back(pid);
+    }
+    const char one = 1;
+    (void)!::write(g_reap_wake[1], &one, 1);
+#elif defined(__APPLE__)
+    // (The queue made once; an event for each process, taken out by itself
+    // when it has said the process ended.)
+    static std::mutex m;
+    static int        queue = -1;
+    {
+        std::lock_guard<std::mutex> g(m);
+        if (queue < 0) {
+            queue = ::kqueue();
+            if (queue >= 0) {
+                ::fcntl(queue, F_SETFD, FD_CLOEXEC);
+                const int q = queue;
+                std::thread([q] {
+                    for (;;) {
+                        struct kevent ev;
+                        const int     n = ::kevent(q, nullptr, 0, &ev, 1, nullptr);
+                        if (n < 0 && errno != EINTR)
+                            ::usleep(200 * 1000);
+                        if (n <= 0)
+                            continue;
+                        int status = 0;
+                        while (::waitpid((pid_t)ev.ident, &status, 0) < 0 && errno == EINTR) {
+                        }
+                    }
+                }).detach();
+            }
+        }
+    }
+    struct kevent add;
+    EV_SET(&add, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, nullptr);
+    // (ESRCH: it has ended already -- its end is there to take.)
+    if (queue < 0 || ::kevent(queue, &add, 1, nullptr, 0, nullptr) != 0) {
+        if (queue >= 0 && errno == ESRCH) {
+            int status = 0;
+            ::waitpid(pid, &status, WNOHANG);
+        } else
+            reap_alone(pid);
+    }
+#else
+    reap_alone(pid);
+#endif
+}
+
 int spawn_program(pid_t* pid, const char* file, bool search, const posix_spawn_file_actions_t* acts, char* const argv[])
 {
     // What an AppImage's runtime told Filo about Filo's own image is not the
@@ -1084,6 +1236,20 @@ int spawn_program(pid_t* pid, const char* file, bool search, const posix_spawn_f
                 own = own || strncmp(*e, k, strlen(k)) == 0;
         if (!own)
             env.push_back(*e);
+    }
+    // (set_launch_token(): what lets its window come to the front.)
+    std::string token, startup;
+    if (const auto make = g_launch_token.load()) {
+        const std::string t = make();
+        if (!t.empty()) {
+            token   = "XDG_ACTIVATION_TOKEN=" + t;
+            startup = "DESKTOP_STARTUP_ID=" + t;
+            for (size_t i = env.size(); i-- > 0;)
+                if (strncmp(env[i], "XDG_ACTIVATION_TOKEN=", 21) == 0 || strncmp(env[i], "DESKTOP_STARTUP_ID=", 19) == 0)
+                    env.erase(env.begin() + (ptrdiff_t)i);
+            env.push_back(&token[0]);
+            env.push_back(&startup[0]);
+        }
     }
     env.push_back(nullptr);
     // A pipe's end is a signal again there: the host has Filo take it as an
@@ -1680,8 +1846,31 @@ PathStr xdg_user_dir(const char* key, const char* fallback)
     PathStr       conf = env("XDG_CONFIG_HOME");
     if (conf.empty())
         conf = home + "/.config";
+    // The file read once for the file as it is (its date and size): every
+    // asking read it through again -- seven times for one folder's picture
+    // (src/linux/icons_linux.cpp), each a file opened.
     std::string text;
-    read_file(conf + "/user-dirs.dirs", text, 1 << 20);
+    {
+        static std::mutex  m;
+        static PathStr     kept_of;
+        static std::string kept;
+        static int64_t     kept_stamp = -1, kept_size = -1;
+        const PathStr      file = conf + "/user-dirs.dirs";
+        struct stat        st;
+        const bool         there = ::stat(file.c_str(), &st) == 0;
+        const int64_t      stamp = there ? (int64_t)st.st_mtim.tv_sec * 1000000000LL + (int64_t)st.st_mtim.tv_nsec : 0;
+        const int64_t      size  = there ? (int64_t)st.st_size : 0;
+        std::lock_guard<std::mutex> g(m);
+        if (kept_of != file || kept_stamp != stamp || kept_size != size) {
+            kept.clear();
+            if (there)
+                read_file(file, kept, 1 << 20);
+            kept_of    = file;
+            kept_stamp = stamp;
+            kept_size  = size;
+        }
+        text = kept;
+    }
     const std::string want = std::string(key) + "=";
     size_t            at   = 0;
     while (at < text.size()) {
@@ -1881,10 +2070,20 @@ bool save_file(const PathStr& path, const std::string& text, unsigned long* erro
         if (::realpath(path.c_str(), whole))
             real = whole;
     }
-    const PathStr tmp = real + ".tmp";
-    const int     fd  = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    // Under a name of this process's and this save's own: two Filos saving the
+    // same file at once (a second one started with --instance) both wrote
+    // into the one "<name>.tmp" -- nothing here keeps a second writer out, as
+    // Windows does -- and what took the file's place was the two mixed.
+    static std::atomic<unsigned> serial{ 0 };
+    const PathStr tmp = real + "." + std::to_string((long)::getpid()) + "-" + std::to_string(++serial) + ".tmp";
+    const int     fd  = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
     if (fd < 0)
         return failed();
+    // (Who may read it stays as it was: a file kept to the user alone was
+    // everyone's to read after its first save.)
+    struct stat old;
+    if (::stat(real.c_str(), &old) == 0 && S_ISREG(old.st_mode))
+        (void)::fchmod(fd, old.st_mode & 0777);
     // On the disk before it takes the old one's place; a short write (a full
     // disk) leaves the old file as it was.
     bool ok = os::write_all(fd, text.data(), text.size()) && (!flush || ::fsync(fd) == 0);

@@ -300,6 +300,8 @@ void shell_menu_at(int pane, const std::vector<int>& rows, double x, double y);
 // The pane's own window (an HWND); null when it has none.
 void* pane_hwnd(int pane);
 bool shift_down();
+// One of Filo's windows has the keyboard again (ui/main.dil): src/ops.h clip_wake().
+void clip_wake();
 bool ctrl_down();
 // "c:3" -> 3: the user's command a palette line names; -1 when it names none.
 int  command_of(const std::string& picked);

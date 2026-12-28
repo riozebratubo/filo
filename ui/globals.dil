@@ -1018,6 +1018,7 @@ global Fx
     function shellMenu(pane: int, rows: list<int>) native { fx::bridge::shell_menu(pane, rows); }
     function shellMenuAt(pane: int, rows: list<int>, x: real, y: real) native { fx::bridge::shell_menu_at(pane, rows, x, y); }
     function shiftDown() -> bool native { return fx::bridge::shift_down(); }
+    function clipWake() native { fx::bridge::clip_wake(); }
 
     // Zips: the rows into a .zip beside them; a .zip extracted (0 here, 1 into
     // a folder named after it, 2 somewhere picked).

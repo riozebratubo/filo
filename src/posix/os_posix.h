@@ -49,6 +49,19 @@ int  respell(const PathStr& from, const PathStr& to);
 // Filo ignore it, and what is ignored is handed down). 0 or an errno.
 int spawn_program(pid_t* pid, const char* file, bool search, const posix_spawn_file_actions_t* acts, char* const argv[]);
 
+// Where the desktop lets a new window come to the front only with a token of
+// the program that had the user's last key or click (Wayland's xdg-activation):
+// who makes one. Asked by spawn_program() for each program it starts, from
+// any thread, and handed down as XDG_ACTIVATION_TOKEN (and DESKTOP_STARTUP_ID,
+// which older programs read); "" for none. Without it a document opened in a
+// program that already runs stayed behind Filo's window.
+void set_launch_token(std::string (*make)());
+
+// A started program's end taken when it comes, so it does not stay a zombie:
+// every one of them waited for by one thread (the kernel says which ended),
+// where each had a thread of its own parked until its program closed.
+void reap(pid_t pid);
+
 } // namespace os
 
 // The item at `path` put at the end of `l` as enumerate() would give it (what

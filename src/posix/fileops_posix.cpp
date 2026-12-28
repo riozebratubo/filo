@@ -4,6 +4,7 @@
 
 #include "src/posix/os_posix.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <climits>
@@ -142,10 +143,13 @@ PathStr part_beside(const PathStr& dst)
            std::to_string(++n) + ".filopart";
 }
 
-// What is in the way of something that is no plain file taken away (never a
+// Whether something that is no plain file -- a link, a pipe -- has an item in
+// its way that it is to take the place of: 0 none (or kFresh: made under its
+// own name, refused when that is taken), 1 one there, else an errno (a
 // folder: that is the caller's to merge or refuse).
-int clear_way(const char* dst, unsigned flags)
+int in_the_way(const char* dst, unsigned flags, bool& taken)
 {
+    taken = false;
     if (flags & kFresh)
         return 0;
     struct stat there;
@@ -153,7 +157,8 @@ int clear_way(const char* dst, unsigned flags)
         return 0;
     if (S_ISDIR(there.st_mode))
         return EISDIR;
-    return ::unlink(dst) == 0 ? 0 : errno;
+    taken = true;
+    return 0;
 }
 
 bool write_whole(int fd, const char* buf, size_t len)
@@ -207,7 +212,12 @@ int copy_said(int what, int stage, copyfile_state_t state, const char*, const ch
 
 // A file's bytes from `off` on. 0, an errno, or ECANCELED with `keep` saying
 // whether what is there stays.
-int copy_bytes(int in, int out, uint64_t off, uint64_t size, const Step& step, bool& keep)
+// `sparse`: the file has parts that were never written (a virtual disk, a
+// download still being filled): only what is written is read and copied, and
+// the copy has the same parts left out. Read and written through, such a
+// file's copy was as large on the disk as the file says it is -- a 100 GB
+// disk image holding 2 GB filled the volume.
+int copy_bytes(int in, int out, uint64_t off, uint64_t size, const Step& step, bool& keep, bool sparse)
 {
     keep = false;
     auto told = [&](uint64_t at) -> int {
@@ -254,11 +264,48 @@ int copy_bytes(int in, int out, uint64_t off, uint64_t size, const Step& step, b
     }
 #endif
     std::vector<char> buf;
+    bool              holes    = false;   // some part was passed over: the copy's length is set at the end
+    uint64_t          data_end = off;     // (sparse) where the written part being copied ends
+#ifndef SEEK_DATA
+    sparse = false;
+#endif
     for (;;) {
-        ssize_t n = 0;
+        ssize_t n    = 0;
+        size_t  want = kChunk;
+#ifdef SEEK_DATA
+        if (sparse && off >= data_end) {
+            // The next written part: where it starts, and where it ends.
+            const off_t data = ::lseek(in, (off_t)off, SEEK_DATA);
+            if (data < 0 && errno == ENXIO) {
+                // Nothing written from here to the end: the copy is as long.
+                const off_t end = ::lseek(in, 0, SEEK_END);
+                if (end > (off_t)off)
+                    off = (uint64_t)end;
+                if (::ftruncate(out, (off_t)off) != 0)
+                    return errno;
+                return told(off);
+            }
+            const off_t hole = data < 0 ? -1 : ::lseek(in, data, SEEK_HOLE);
+            if (hole < 0) {
+                sparse = false;   // the volume cannot say: read through
+                if (::lseek(in, (off_t)off, SEEK_SET) < 0)
+                    return errno;
+            } else {
+                if ((uint64_t)data > off) {
+                    holes = true;
+                    off   = (uint64_t)data;
+                }
+                data_end = (uint64_t)hole;
+                if (::lseek(in, (off_t)off, SEEK_SET) < 0 || ::lseek(out, (off_t)off, SEEK_SET) < 0)
+                    return errno;
+            }
+        }
+        if (sparse && data_end - off < want)
+            want = (size_t)(data_end - off);
+#endif
 #ifdef __linux__
         if (by_kernel) {
-            n = ::copy_file_range(in, nullptr, out, nullptr, kChunk, 0);
+            n = ::copy_file_range(in, nullptr, out, nullptr, want, 0);
             if (n < 0 && (errno == EXDEV || errno == EINVAL || errno == ENOSYS || errno == EOPNOTSUPP || errno == EBADF ||
                           errno == ETXTBSY || errno == EPERM || errno == EACCES)) {
                 // Not between these two (another kind of volume, an old kernel): read and written.
@@ -272,7 +319,7 @@ int copy_bytes(int in, int out, uint64_t off, uint64_t size, const Step& step, b
         if (!by_kernel) {
             if (buf.empty())
                 buf.resize(1u << 20);
-            n = ::read(in, buf.data(), buf.size());
+            n = ::read(in, buf.data(), std::min(buf.size(), want));
             if (n > 0 && !write_whole(out, buf.data(), (size_t)n))
                 return errno;
         }
@@ -281,8 +328,12 @@ int copy_bytes(int in, int out, uint64_t off, uint64_t size, const Step& step, b
                 continue;
             return errno;
         }
-        if (n == 0)
+        if (n == 0) {
+            // (The file ended inside what was to be written: it was cut meanwhile.)
+            if (holes && ::ftruncate(out, (off_t)off) != 0)
+                return errno;
             return 0;
+        }
         off += (uint64_t)n;
         if (const int stop = told(off))
             return stop;
@@ -301,8 +352,14 @@ int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step
     struct timespec ts[2];
     times_of(st, ts);
     if (!S_ISREG(st.st_mode)) {
-        if (const int e = clear_way(dst.c_str(), flags))
+        // Over what is there: made beside it and put in its place once it is
+        // whole, as a file's copy is (below). What was there was taken away
+        // first, and a link or a device that then could not be made (no leave
+        // for it, a volume that keeps none) left nothing under the name.
+        bool taken = false;
+        if (const int e = in_the_way(dst.c_str(), flags, taken))
             return e;
+        const PathStr made = taken ? part_beside(dst) : dst;
         if (S_ISLNK(st.st_mode)) {
             std::vector<char> to(4096);
             ssize_t           n;
@@ -310,14 +367,19 @@ int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step
                 to.resize(to.size() * 2);
             if (n < 0)
                 return errno;
-            if (::symlink(std::string(to.data(), (size_t)n).c_str(), dst.c_str()) != 0)
+            if (::symlink(std::string(to.data(), (size_t)n).c_str(), made.c_str()) != 0)
                 return errno;
-        } else if (::mknod(dst.c_str(), st.st_mode & ~(mode_t)(S_ISUID | S_ISGID), st.st_rdev) != 0)
+        } else if (::mknod(made.c_str(), st.st_mode & ~(mode_t)(S_ISUID | S_ISGID), st.st_rdev) != 0)
             return errno;
-        carry_xattrs_path(src.c_str(), dst.c_str());
+        carry_xattrs_path(src.c_str(), made.c_str());
         if (flags & kKeepOwner)
-            (void)::lchown(dst.c_str(), st.st_uid, st.st_gid);
-        (void)::utimensat(AT_FDCWD, dst.c_str(), ts, AT_SYMLINK_NOFOLLOW);
+            (void)::lchown(made.c_str(), st.st_uid, st.st_gid);
+        (void)::utimensat(AT_FDCWD, made.c_str(), ts, AT_SYMLINK_NOFOLLOW);
+        if (taken && ::rename(made.c_str(), dst.c_str()) != 0) {
+            const int e = errno;
+            (void)::unlink(made.c_str());
+            return e;
+        }
         return 0;
     }
 
@@ -368,7 +430,39 @@ int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step
             return EINVAL;   // not this copy's first part
         }
         if (out >= 0) {
-            start = (uint64_t)part.st_size;
+            // Carried on from where the part and the original stop being the
+            // same, not from the part's length: after a power cut a file can
+            // be as long as it was said to be with nothing in its last
+            // stretch, and the copy carried on behind that was whole in size
+            // and wrong inside. (Read once, both: less than copying it again.)
+            const uint64_t had  = (uint64_t)part.st_size;
+            const int      look = ::open(dst.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            if (look >= 0) {
+                std::vector<char> a(kChunk), b(kChunk);
+                while (start < had) {
+                    const size_t  want = (size_t)std::min<uint64_t>(kChunk, had - start);
+                    const ssize_t na   = ::pread(in, a.data(), want, (off_t)start);
+                    const ssize_t nb   = ::pread(look, b.data(), want, (off_t)start);
+                    if ((na < 0 || nb < 0) && errno == EINTR)
+                        continue;
+                    const size_t both = na > 0 && nb > 0 ? (size_t)std::min(na, nb) : 0;
+                    size_t       same = 0;
+                    while (same < both && a[same] == b[same])
+                        ++same;
+                    start += same;
+                    if (same < want)
+                        break;
+                    if (step && step(start) != Next::Go) {
+                        ::close(look);
+                        ::close(out);
+                        ::close(in);
+                        return ECANCELED;   // (what was there stays: it is the copy's first part)
+                    }
+                }
+                ::close(look);
+            }
+            if (start < had && ::ftruncate(out, (off_t)start) != 0)
+                start = 0, (void)::ftruncate(out, 0);
             if (::lseek(in, (off_t)start, SEEK_SET) < 0 || ::lseek(out, (off_t)start, SEEK_SET) < 0) {
                 const int e = errno;
                 ::close(out);
@@ -420,7 +514,13 @@ int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step
         return ECANCELED;   // (what was there stays: it is the copy's first part)
     }
     bool keep = false;
-    int  e    = copy_bytes(in, out, start, (uint64_t)st.st_size, step, keep);
+    // (Fewer blocks than its length takes: parts of it were never written.)
+    const bool sparse = st.st_size > (off_t)(1 << 20) && (int64_t)st.st_blocks * 512 < (int64_t)st.st_size - (int64_t)(1 << 20);
+    int        e      = copy_bytes(in, out, start, (uint64_t)st.st_size, step, keep, sparse);
+    // Stopped to be carried on at the next start: what there is of it is put
+    // on the disk first, so the part that start finds is the part written.
+    if (e == ECANCELED && keep)
+        (void)::fsync(out);
     if (e == 0) {
         carry_xattrs_fd(in, out);
         if (flags & kKeepOwner)

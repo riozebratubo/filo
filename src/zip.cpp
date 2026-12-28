@@ -351,9 +351,15 @@ std::vector<fx::PathStr> parts_of(const mz_zip_archive_file_stat& st)
             out.push_back(device_name(part) ? FX_T("_") + part : part);
         part.clear();
     };
+    // An archive not made on a system where "\" is a letter of a name (Unix,
+    // 3; macOS, 19) and written with it between the folders, as some Windows
+    // programs do against the format's word: its parts all the same. Taken as
+    // a letter where "\" is one, "dir\a.txt" came out one file of that name.
+    const mz_uint made_on = st.m_version_made_by >> 8;
+    const bool    back    = !fx::kDrivePaths && made_on != 3 && made_on != 19;
     for (size_t i = 0; i < name.size(); ++i) {
         fx::Char ch = name[i];
-        if (ch == FX_T('/') || ch == fx::kSep) {
+        if (ch == FX_T('/') || ch == fx::kSep || (back && ch == FX_T('\\'))) {
             flush();
             continue;
         }

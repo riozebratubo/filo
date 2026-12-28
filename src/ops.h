@@ -59,6 +59,10 @@ uint32_t clip_serial();
 // refuse. Null until set (then none, as before). An HWND.
 void  set_clip_window(void* hwnd);
 void* clip_window();
+// One of Filo's windows has the keyboard again: where the clipboard is
+// looked at now and then (Linux, macOS -- the system says nothing of a
+// change), it is looked at now and often again. Nothing on Windows, which says.
+void  clip_wake();
 
 } // namespace ops
 } // namespace fx

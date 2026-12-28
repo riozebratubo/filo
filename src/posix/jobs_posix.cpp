@@ -24,15 +24,46 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifdef __APPLE__
+#include <libproc.h>
+#endif
+
 namespace fx {
 namespace jobs {
 
 // Whether process `pid` is a Filo (one whose files are not to be cleared away).
+// By the program's own name, as on Windows: any process at all that had the
+// number counted -- the numbers are given out again -- and a Filo that had
+// ended long ago kept its files for as long as some other program ran.
 bool filo_alive(unsigned long pid)
 {
     if (pid == 0 || pid == os::pid())
         return false;   // this process just started: an entry of its own number is an old one
-    return ::kill((pid_t)pid, 0) == 0 || errno == EPERM;
+    if (::kill((pid_t)pid, 0) != 0)
+        return false;   // none, or another user's (never this user's Filo)
+    auto leaf = [](PathStr p) {
+        // (A program replaced while it runs -- an update -- is its old path and " (deleted)".)
+        const char   gone[] = " (deleted)";
+        const size_t n      = sizeof gone - 1;
+        if (p.size() > n && p.compare(p.size() - n, n, gone) == 0)
+            p.erase(p.size() - n);
+        return p.substr(p.find_last_of('/') + 1);
+    };
+    PathStr its;
+#ifdef __linux__
+    char          buf[4096];
+    const ssize_t n = ::readlink(("/proc/" + std::to_string(pid) + "/exe").c_str(), buf, sizeof buf);
+    if (n > 0 && n < (ssize_t)sizeof buf)
+        its.assign(buf, (size_t)n);
+#elif defined(__APPLE__)
+    char      buf[PROC_PIDPATHINFO_MAXSIZE];
+    const int n = ::proc_pidpath((int)pid, buf, sizeof buf);
+    if (n > 0)
+        its.assign(buf, (size_t)n);
+#endif
+    const PathStr own = os::exe_path();
+    // (Not to be told: taken for one, as before -- its files are kept.)
+    return its.empty() || own.empty() || leaf(its) == leaf(own);
 }
 
 namespace impl {

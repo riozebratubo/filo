@@ -1086,19 +1086,30 @@ void read_unheld(const fx::PathStr& dir, const std::atomic<bool>& cancel, F read
 // turned, no trailing separator except a drive's. A relative path ("sub",
 // "..\x", "\Windows") is taken from `base` (the folder a window shows) when
 // one is given -- else from Filo's own current folder, which nobody sees.
-fx::PathStr clean_path(const fx::PathStr& in, const fx::PathStr& base = fx::PathStr())
+//
+// `typed` false: a path handed over whole -- the command line, another Filo,
+// the system's "open", a link's target. On Windows it is read as a typed one
+// always was (no name there ends in a space or holds a quote, and a "%" pair
+// is a variable wherever it is written). Where a name is any bytes at all it
+// is taken as it is: a folder called "Backup " lost its space, one called
+// "$USER files" became the user's name, and neither was found.
+fx::PathStr clean_path(const fx::PathStr& in, const fx::PathStr& base = fx::PathStr(), bool typed = true)
 {
     fx::PathStr s = in;
-    while (!s.empty() && (s.back() == FX_T(' ') || s.back() == FX_T('"')))
-        s.pop_back();
-    size_t lead = 0;
-    while (lead < s.size() && (s[lead] == FX_T(' ') || s[lead] == FX_T('"')))
-        ++lead;
-    s.erase(0, lead);
+    const bool  as_typed = typed || fx::kDrivePaths;
+    if (as_typed) {
+        while (!s.empty() && (s.back() == FX_T(' ') || s.back() == FX_T('"')))
+            s.pop_back();
+        size_t lead = 0;
+        while (lead < s.size() && (s[lead] == FX_T(' ') || s[lead] == FX_T('"')))
+            ++lead;
+        s.erase(0, lead);
+    }
     if (s.empty() || shellfolder::is_shell(s))
         return s;
     // (Where a path starts at "/": "~" and "$HOME", as a shell writes them.)
-    if (s.find(FX_T('%')) != fx::PathStr::npos || (!fx::kDrivePaths && (s[0] == FX_T('~') || s.find(FX_T('$')) != fx::PathStr::npos)))
+    if (as_typed &&
+        (s.find(FX_T('%')) != fx::PathStr::npos || (!fx::kDrivePaths && (s[0] == FX_T('~') || s.find(FX_T('$')) != fx::PathStr::npos))))
         os::expand_env(s);
     // "\\?\C:\x", "\\?\UNC\server\share": the plain path (long_path puts the
     // prefix back where the disk is asked) -- kept, it was cut into the crumbs
@@ -6531,13 +6542,19 @@ void open_asked(const std::string& path)
 fx::PathStr g_start_dir;
 
 // The folder named on the command line, absolute; empty for none.
+// What stands between a folder and the file to select in it, where one text
+// carries both (argument_path() to new_pane()): '|', which is in no Windows
+// name. Where a name may hold it ("/data/a|b" opened "/data/a" and looked for
+// "b"), the unit separator instead, which no name anyone types has.
+const fx::Char kPickMark = fx::kDrivePaths ? FX_T('|') : FX_T('\x1f');
+
 fx::PathStr argument_path()
 {
     for (const std::string& a : dil::platform::arguments()) {
         if (a.empty() || a.compare(0, 2, "--") == 0)
             continue;
         // (A relative one -- "filo .", "filo sub" -- from where Filo was started.)
-        fx::PathStr p = clean_path(widen(a), g_start_dir);
+        fx::PathStr p = clean_path(widen(a), g_start_dir, false);
         if (shellfolder::is_shell(p) || is_server(p))
             return p;   // a place the shell shows: "::{20D04FE0-...}", "shell:..."; a server's shares
         const uint32_t attrs = os::attrs(long_path(p));
@@ -6546,7 +6563,7 @@ fx::PathStr argument_path()
         if (attrs & os::kAttrDir)
             return p;
         // A file: its folder, with it selected (new_pane() reads "folder|name").
-        return parent_of(p) + FX_T("|") + leaf_name(p);
+        return parent_of(p) + kPickMark + leaf_name(p);
     }
     return fx::PathStr();
 }
@@ -6657,9 +6674,14 @@ bool many_bare(const Listing& l)
     const int most = appicons::most_bare();
     if (l.bare < 0 || l.bare_of != l.entries.size() || l.bare_most != most) {
         int bare = 0;
-        for (const Entry& e : l.entries)
-            if (e.ext >= e.len && !Listing::is_dir(e) && ++bare > most)
-                break;
+        // (A share's folder counts as one with too many: none of its files
+        // with a bare name is opened for a picture -- src/appicons.cpp.)
+        if (os::on_share(l.dir))
+            bare = most + 1;
+        else
+            for (const Entry& e : l.entries)
+                if (e.ext >= e.len && !Listing::is_dir(e) && ++bare > most)
+                    break;
         l.bare      = bare;
         l.bare_of   = l.entries.size();
         l.bare_most = most;
@@ -7228,14 +7250,14 @@ int new_pane(const std::string& path)
     // "folder|name" (argument_path(): a file named on the command line): the
     // folder, with the file selected in it. '|' is in no Windows name.
     fx::PathStr        file;
-    const size_t       bar   = asked.find(FX_T('|'));
+    const size_t       bar   = asked.find(kPickMark);
     if (bar != fx::PathStr::npos) {
         file = asked.substr(bar + 1);
         asked.erase(bar);
     }
-    fx::PathStr start = given                ? clean_path(given_path)
+    fx::PathStr start = given                ? clean_path(given_path, fx::PathStr(), false)
                        : asked == kBySlot     ? usable_start(session::slot_folder(ref.slot))
-                                              : clean_path(asked);
+                                              : clean_path(asked, fx::PathStr(), false);
     if (start.empty())
         start = home_path();
     // A folder handed over (the command line, the system's "open"): in the
@@ -8745,7 +8767,7 @@ void open_file(Pane& p, const fx::PathStr& file, bool new_window)
             if (new_window)
                 request_window_from(id, narrow(target));
             else if (q && !q->closed && q->nav_gen == gen)   // (gone elsewhere meanwhile: it stays there)
-                navigate(*q, clean_path(target), true);
+                navigate(*q, clean_path(target, fx::PathStr(), false), true);
         });
     }).detach();
 }
@@ -9292,16 +9314,47 @@ std::function<void(bool)> purged(int pane)
     };
 }
 
+// bin::none_for(), asked off the frame thread and waited for a moment only:
+// it asks the disk (the folder's own place, the folders above it, the volume's
+// top), and the Delete key pressed in a folder of a share that had stopped
+// answering held the whole window until it did. Not answered in time: taken
+// as a volume with a bin -- the delete is then asked about as any other, and
+// the job itself says so where the volume turns out to have none.
+bool none_for_soon(const fx::PathStr& dir)
+{
+    if (fx::kDrivePaths)
+        return bin::none_for(dir);   // (Windows': every drive's answer is the same, with nothing asked of the disk)
+    struct Ask
+    {
+        std::mutex              m;
+        std::condition_variable cv;
+        bool                    done = false, none = false;
+    };
+    auto a = std::make_shared<Ask>();
+    std::thread([a, dir] {
+        const bool none = bin::none_for(dir);
+        {
+            std::lock_guard<std::mutex> g(a->m);
+            a->none = none;
+            a->done = true;
+        }
+        a->cv.notify_all();
+    }).detach();
+    std::unique_lock<std::mutex> lock(a->m);
+    a->cv.wait_for(lock, std::chrono::milliseconds(300), [&] { return a->done; });
+    return a->done && a->none;
+}
+
 bool no_bin(int pane)
 {
     Pane* p = find(pane);
-    return p && os::caps().trash && !shellfolder::is_shell(p->path) && bin::none_for(p->path);
+    return p && os::caps().trash && !shellfolder::is_shell(p->path) && none_for_soon(p->path);
 }
 
 bool no_bin_at(const std::string& path)
 {
     const fx::PathStr w = widen(path);
-    return os::caps().trash && !shellfolder::is_shell(w) && bin::none_for(parent_of(w));
+    return os::caps().trash && !shellfolder::is_shell(w) && none_for_soon(parent_of(w));
 }
 
 void remove_held(int pane, bool permanent)
@@ -10590,6 +10643,7 @@ void shell_menu_at(int pane, const std::vector<int>& rows, double x, double y)
                            no_menu(pane));
 }
 bool shift_down() { return sys::shift_down(); }
+void clip_wake() { ops::clip_wake(); }
 bool ctrl_down() { return sys::ctrl_down(); }
 
 int command_of(const std::string& picked)

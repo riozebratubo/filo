@@ -173,6 +173,12 @@ const uint32_t kAttrCompressed = 0x0800;
 const uint32_t kAttrOffline    = 0x1000;
 const uint32_t kAttrNotIndexed = 0x2000;
 const uint32_t kAttrEncrypted  = 0x4000;
+const uint32_t kAttrRecallOpen = 0x00040000;   // a cloud file that is not here: opening it brings it down...
+const uint32_t kAttrRecallData = 0x00400000;   // ...or reading it does
+// Not on this computer, only its place (OneDrive's and iCloud's online-only
+// files, an offline file): nothing that opens a file by itself -- a picture
+// read out of it -- may touch one, or the whole file is downloaded for it.
+const uint32_t kAttrNotHere    = kAttrOffline | kAttrRecallOpen | kAttrRecallData;
 const uint32_t kAttrPinned     = 0x00080000;   // a cloud file kept on this device
 const uint32_t kAttrUnpinned   = 0x00100000;
 // Not one of Windows': a folder the system shows as a single item and opens as
@@ -668,6 +674,18 @@ bool work_area_near(const Rect& of, Rect& out);
 
 // The roots there are to browse from: the drives ("C:\") on Windows.
 std::vector<PathStr> drive_roots();
+
+// `path` is on another computer, by its own text and its drive's kind (a
+// share, a share's letter): where every file opened is a round trip. Never
+// said where a share is mounted into the one tree.
+inline bool on_share(const PathStr& path)
+{
+    if (!kDrivePaths)
+        return false;
+    if (path.compare(0, 2, FX_T("\\\\")) == 0)
+        return true;
+    return path.size() >= 3 && path[1] == FX_T(':') && drive_type(path.substr(0, 3)) == kDriveRemote;
+}
 
 // What the volume `path` is on can do (FILE_FILE_COMPRESSION, FILE_SUPPORTS_ENCRYPTION, ...:
 // GetVolumeInformation's flags); 0 when it cannot be asked.

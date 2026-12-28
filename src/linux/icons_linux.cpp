@@ -194,6 +194,12 @@ struct Pixbuf
 
 // Whether there is one (the library is on the disk): asked before anything is
 // loaded, when a theme's SVGs are counted in or left out.
+// Looked for in the folders most systems keep their libraries in; a system
+// that keeps them elsewhere (another kind of processor's folder, NixOS's
+// store) has it loaded to find out -- there every theme of SVGs was taken
+// for one with no pictures at all, and the rows kept Filo's glyphs.
+void* g_pixbuf_handle = nullptr;   // loaded by have_pixbuf_lib(), for pixbuf() to take
+
 bool have_pixbuf_lib()
 {
     static const bool have = [] {
@@ -201,7 +207,8 @@ bool have_pixbuf_lib()
                                  "/lib64", "/lib" })
             if (is_file(std::string(dir) + "/libgdk_pixbuf-2.0.so.0"))
                 return true;
-        return false;
+        g_pixbuf_handle = ::dlopen("libgdk_pixbuf-2.0.so.0", RTLD_NOW | RTLD_LOCAL);
+        return g_pixbuf_handle != nullptr;
     }();
     return have;
 }
@@ -216,7 +223,7 @@ const Pixbuf& pixbuf()
     if (tried)
         return p;
     tried   = true;
-    void* h = ::dlopen("libgdk_pixbuf-2.0.so.0", RTLD_NOW | RTLD_LOCAL);
+    void* h = have_pixbuf_lib() && g_pixbuf_handle ? g_pixbuf_handle : ::dlopen("libgdk_pixbuf-2.0.so.0", RTLD_NOW | RTLD_LOCAL);
     if (!h)
         return p;
     p.from_file_at_scale = (decltype(p.from_file_at_scale))::dlsym(h, "gdk_pixbuf_new_from_file_at_scale");
@@ -694,10 +701,22 @@ void names_of_item(const std::string& path, std::vector<std::string>& out, std::
                 out.push_back(k.name);
         if (out.empty()) {
             // The tree's root, or another volume's.
+            // (The volumes there are, kept for a few seconds: the kernel's
+            // list of mounts was read through for every folder pictured.)
             bool volume = path == "/";
-            if (!volume)
-                for (const std::string& r : bridge::sys::roots())
+            if (!volume) {
+                static std::mutex               m;
+                static std::vector<std::string> kept;
+                static uint64_t                 kept_at = 0;
+                std::lock_guard<std::mutex>     g(m);
+                const uint64_t                  now = os::ticks_ms();
+                if (kept_at == 0 || now - kept_at > 3000) {
+                    kept    = bridge::sys::roots();
+                    kept_at = now ? now : 1;
+                }
+                for (const std::string& r : kept)
                     volume = volume || r == path;
+            }
             if (volume) {
                 if (path != "/")
                     out.push_back("drive-removable-media");

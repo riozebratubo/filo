@@ -14,6 +14,7 @@
 #include "src/linux/mime_linux.h"
 #include "src/devclip.h"
 #include "src/jobs.h"
+#include "src/openwith.h"
 #include "src/ops.h"
 #include "src/props.h"
 
@@ -219,8 +220,46 @@ bool be_the_instance(const std::function<std::string()>& path)
     return true;
 }
 
+namespace {
+
+std::thread::id g_frame_thread;
+
+// (src/posix/os_posix.h set_launch_token().) The display's to make, on the
+// frame thread: asked from another, it is made there and waited for a moment.
+std::string launch_token()
+{
+    const auto make = []() -> std::string {
+        dil::desktop::lx::Display* d = dil::desktop::lx::current_display();
+        return d ? d->launch_token() : std::string();
+    };
+    if (std::this_thread::get_id() == g_frame_thread)
+        return make();
+    struct Wait
+    {
+        std::mutex              m;
+        std::condition_variable cv;
+        bool                    done = false;
+        std::string             token;
+    };
+    auto w = std::make_shared<Wait>();
+    dil::post([w, make] {
+        std::string t = make();
+        std::lock_guard<std::mutex> g(w->m);
+        w->token = std::move(t);
+        w->done  = true;
+        w->cv.notify_all();
+    });
+    std::unique_lock<std::mutex> lock(w->m);
+    w->cv.wait_for(lock, std::chrono::milliseconds(500), [&] { return w->done; });
+    return w->done ? w->token : std::string();
+}
+
+} // namespace
+
 void listen(const Events& e)
 {
+    g_frame_thread = std::this_thread::get_id();
+    os::set_launch_token(&launch_token);
     std::vector<std::string> early;
     {
         std::lock_guard<std::mutex> g(g_events_m);
@@ -569,11 +608,7 @@ bool run_program(const PathStr& file, const PathStr& dir)
     posix_spawn_file_actions_destroy(&acts);
     if (e != 0)
         return false;
-    std::thread([pid] {   // (its end taken, whenever it comes)
-        int status = 0;
-        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-        }
-    }).detach();
+    os::reap(pid);   // (its end taken, whenever it comes)
     return true;
 }
 
@@ -587,6 +622,10 @@ void shell_open(const PathStr& file, const PathStr& dir)
     // opens disk images, and nothing started.)
     if (is_program(file) && run_program(file, dir))
         return;
+    // (A launcher starts its program: the desktop's "open this" had it in a
+    // text editor, under the program's own icon in the list.)
+    if (openwith::start_launcher(file))
+        return;
     if (dil::url::open_external(file_uri(file)))
         return;
     std::thread([file, dir] {
@@ -596,10 +635,8 @@ void shell_open(const PathStr& file, const PathStr& dir)
         if (!dir.empty())
             posix_spawn_file_actions_addchdir_np(&acts, dir.c_str());
         pid_t pid = 0;
-        if (os::spawn_program(&pid, "xdg-open", true, &acts, const_cast<char* const*>(argv)) == 0) {
-            int status = 0;
-            ::waitpid(pid, &status, 0);
-        }
+        if (os::spawn_program(&pid, "xdg-open", true, &acts, const_cast<char* const*>(argv)) == 0)
+            os::reap(pid);
         posix_spawn_file_actions_destroy(&acts);
     }).detach();
 }
@@ -861,21 +898,33 @@ namespace {
 // that owns the clipboard, waited for on this thread. (clip_serial() looks by
 // itself whenever it is asked.) With no such window the next look is further
 // off: a Filo left behind other programs woke up every 700 ms for nothing.
+// (Behind other programs it is looked for again only twice a minute: the
+// window that takes the keyboard says so itself -- clip_wake() -- and this is
+// only for a say that never came.)
 void clip_tick()
 {
     const bool ours = dil::windows::app_active();
     if (ours)
         clip_look();
     g_clip_watch.cancel();
-    g_clip_watch = dil::after(ours ? 700 : 2500, [] { clip_tick(); });
+    g_clip_watch = dil::after(ours ? 700 : 30000, [] { clip_tick(); });
 }
 
+bool g_clip_on = false;   // clip_watch() has begun it
+
 } // namespace
+
+void clip_wake()
+{
+    if (g_clip_on)
+        clip_tick();
+}
 
 // (bridge_os.h's listen_clipboard(): from here on the clipboard is watched.)
 void clip_watch()
 {
     g_clip_seen = offered();
+    g_clip_on   = true;
     clip_tick();
 }
 

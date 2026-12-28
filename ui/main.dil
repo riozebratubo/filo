@@ -86,6 +86,11 @@ FiloHost : Item {
         }
     }
 
+    // One of Filo's windows has the keyboard again: where the clipboard is only
+    // looked at now and then, it is looked at now (src/ops.h clip_wake()).
+    readonly property bool appFront: Windows.appActive()
+    onAppFrontChanged: { if host.appFront { Fx.clipWake() } }
+
     // The Permissions page, shown as a new version asks for them (src/perms.cpp started()).
     readonly property int permSerial: Perm.openSerial
     onPermSerialChanged: {

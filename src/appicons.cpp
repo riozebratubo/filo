@@ -772,14 +772,25 @@ struct Apk
     }
 
     // The files resource `id` is: (density, name in the zip).
-    void names(uint32_t id, std::vector<std::pair<int, std::string>>& out, int depth = 0) const
+    //
+    // `left`: how many resources may still be looked up for this icon. Each
+    // look-up reads every chunk's header, and a resource may name another under
+    // every configuration: a table written to do so -- a few hundred chunks
+    // each naming the next, four deep -- was billions of them, for a row that
+    // only came into view. A real icon is a handful.
+    void names(uint32_t id, std::vector<std::pair<int, std::string>>& out, int depth = 0, int* left = nullptr) const
     {
+        int budget = 64;
+        if (!left)
+            left = &budget;
+        if (--*left < 0)
+            return;
         std::vector<Value> all;
         values(id, all);
         const Bytes& b = *tb;
         for (const Value& v : all) {
-            if (v.type == 0x01 && depth < 4 && v.data != id)   // another resource's
-                names(v.data, out, depth + 1);
+            if (v.type == 0x01 && depth < 4 && v.data != id && *left > 0)   // another resource's
+                names(v.data, out, depth + 1, left);
             if (v.type != 0x03 || out.size() >= 32)
                 continue;
             std::string name = pool_string(b, strings, v.data);
@@ -1303,6 +1314,13 @@ bool pixels(const PathStr& path, int want, std::vector<uint8_t>& rgba, int& widt
         return false;
     if (a_file)
         *a_file = true;
+    // A cloud file that is not on this computer: reading its picture out of
+    // it brought the whole file down (an .apk's list of files is at its end),
+    // for every such row that came into view. Its kind's picture, as before
+    // these were looked into. And on a share no file with a bare name is
+    // opened to see whether it is a program: a round trip for each README.
+    if ((info.attrs & os::kAttrNotHere) || (bare && os::on_share(path)))
+        return false;
     k.path  = path;
     k.mtime = info.mtime;
     k.size  = info.size;

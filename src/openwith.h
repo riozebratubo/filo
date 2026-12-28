@@ -54,5 +54,15 @@ std::string kind_name(const std::string& kind);
 bool set_default(const std::string& kind, const std::string& id, std::string& why);
 #endif
 
+#ifdef __linux__
+// A launcher (a .desktop file) opened: the program it names started, as the
+// desktop's own file manager does -- where it is one the user may trust: it
+// lies among the installed programs' launchers, or may itself be run (its
+// "allow launching" in the file managers: a launcher that only arrived -- a
+// download, out of an archive -- has neither, and is opened as the text it
+// is). False: not started, for the caller to open as any other file.
+bool start_launcher(const fx::PathStr& file);
+#endif
+
 } // namespace openwith
 } // namespace fx

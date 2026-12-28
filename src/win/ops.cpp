@@ -704,6 +704,7 @@ uint32_t clip_serial() { return (uint32_t)::GetClipboardSequenceNumber(); }
 
 void  set_clip_window(void* hwnd) { g_clip_window = (HWND)hwnd; }
 void* clip_window() { return g_clip_window; }
+void  clip_wake() {}
 
 void clip_clear()
 {
