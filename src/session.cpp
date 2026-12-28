@@ -631,7 +631,7 @@ void paths_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs, 
     std::unordered_map<fx::PathStr, fx::PathStr> to_of;
     for (const auto& pr : pairs) {
         fx::PathStr from = lowered(trimmed(pr.first));
-        if (from.size() <= 3 || pr.second.empty())
+        if (from.size() <= fx::kRootLen || pr.second.empty())
             continue;
         to_of[std::move(from)] = trimmed(pr.second);
     }

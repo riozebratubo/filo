@@ -139,6 +139,9 @@ bool start(const std::string& id, const std::vector<PathStr>& paths, std::string
     }
 }
 
+// (The system hands an application every item in one go.)
+bool one_each(const std::string&) { return false; }
+
 // Every application in the folders the system keeps them in, by name.
 void all_apps(std::vector<App>& out)
 {

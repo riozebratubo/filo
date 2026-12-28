@@ -122,10 +122,22 @@ bool list_names(const fx::PathStr& dir, std::unordered_set<fx::PathStr>& out,
     fx::PathStr pattern = dir;
     if (pattern.empty() || pattern.back() != fx::kSep)
         pattern += fx::kSep;
+    // A name's key as exists() asks for it: the last part of its whole path's
+    // key. Where a name by itself says nothing of how its volume tells names
+    // apart (kNamesFold false: os::name_key folds a path, never a bare name),
+    // the key is made of the path -- made of the name alone, no name with a
+    // small letter in it was ever found on a volume that folds (every usual
+    // Mac volume, a FAT stick), and nothing was "already there".
+    const fx::PathStr in_dir = pattern;   // the folder, with its separator
+    const auto        name_key_of = [&](const fx::Char* name) {
+        if (fx::kNamesFold)
+            return key_of(name);
+        return key_of(in_dir + name).substr(in_dir.size());
+    };
     pattern += FX_T('*');
     bool           opened = false;
     const uint32_t e      = os::list_dir(long_path(pattern), os::kListShortNames, [&](const os::DirItem& f) {
-        out.insert(key_of(f.name));
+        out.insert(name_key_of(f.name));
         if (f.short_name[0]) {
             fx::PathStr alt = key_of(f.short_name);
             out.insert(alt);
@@ -491,12 +503,18 @@ void set(const std::string& pattern, const std::string& ext_pattern, int start, 
     for (size_t i = 0; i < rows.size(); ++i) {
         const fx::PathStr& name = names[i];
         std::string why;
-        if (name.empty() || name.find_first_of(FX_T("\\/:*?\"<>|")) != fx::PathStr::npos || name.back() == FX_T('.') ||
-            name.back() == FX_T(' ') || control(name))
+        // (Where paths are one tree a name is refused only its separator, a
+        // control character and the two names of dots: Windows' own rules --
+        // no colon, no question mark, no "con" -- were asked of every system.)
+        const bool unusable = name.empty() ? true : fx::kDrivePaths
+                                  ? name.find_first_of(FX_T("\\/:*?\"<>|")) != fx::PathStr::npos || name.back() == FX_T('.') ||
+                                        name.back() == FX_T(' ')
+                                  : name.find(fx::kSep) != fx::PathStr::npos || name == FX_T(".") || name == FX_T("..");
+        if (name.empty() || unusable || control(name))
             why = os::worded("not a name {system} takes");
         else if (name.size() > 255)
-            why = "longer than the 255 characters a name can have";
-        else if (device_name(name))
+            why = fx::kDrivePaths ? "longer than the 255 characters a name can have" : "longer than the 255 bytes a name can have";
+        else if (fx::kDrivePaths && device_name(name))
             why = "a name Windows keeps for a device";
         const auto before = first.emplace(keys[i], i);
         if (why.empty() && !before.second) {

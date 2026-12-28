@@ -155,6 +155,8 @@ struct PaneState
     // the window asks (moved each time), and Fx.openHeld opens them.
     openAskSerial: int
     openAskCount: int
+    // ...and, when it is "Open with" that asks, the program started once for each ("": Enter's).
+    openAskWith: string
     // An undo that deletes from a phone or camera (no Recycle Bin there): the
     // window asks (moved each time); Fx.undoAnswer says yes or no.
     undoAskSerial: int

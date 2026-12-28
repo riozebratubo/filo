@@ -21,6 +21,7 @@ struct App
 #if defined(_WIN32)
 inline void apps_for(const fx::PathStr&, bool, std::vector<App>&) {}
 inline bool start(const std::string&, const std::vector<fx::PathStr>&, std::string&) { return false; }
+inline bool one_each(const std::string&) { return false; }
 inline void all_apps(std::vector<App>&) {}
 inline std::string kind_of(const fx::PathStr&, bool) { return std::string(); }
 inline std::string kind_name(const std::string&) { return std::string(); }
@@ -34,6 +35,10 @@ void apps_for(const fx::PathStr& path, bool folder, std::vector<App>& out);
 // `paths` opened with the program `id`: all at once when it takes several,
 // else once each. False with `why` when it could not be started.
 bool start(const std::string& id, const std::vector<fx::PathStr>& paths, std::string& why);
+
+// Whether start() starts the program `id` once for each item (it takes one
+// file at a time), not once for them all: many items are then many programs.
+bool one_each(const std::string& id);
 
 // "Other application...": every installed program that takes a file, by name.
 void all_apps(std::vector<App>& out);

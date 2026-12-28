@@ -31,6 +31,7 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 
 extern char** environ;
@@ -70,52 +71,14 @@ void split(const std::string& list, char sep, std::vector<std::string>& out)
     }
 }
 
-// A key file's text. The lists of programs (not each program's own entry,
-// which entry() keeps) are held for the file as it is, by its date and size.
-bool ini_text(const std::string& path, std::string& text)
-{
-    const auto ends = [&](const char* with) {
-        const size_t n = strlen(with);
-        return path.size() >= n && path.compare(path.size() - n, n, with) == 0;
-    };
-    if (!ends("mimeapps.list") && !ends("/mimeinfo.cache"))
-        return os::read_file(path, text, 16 << 20);
-    struct Kept
-    {
-        int64_t     mtime = 0, size = -1;
-        std::string text;
-    };
-    static std::mutex                  m;
-    static std::map<std::string, Kept> kept;
-    struct stat                        st;
-    if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
-        return false;
-    const int64_t               mtime = (int64_t)st.st_mtim.tv_sec * 1000000000LL + (int64_t)st.st_mtim.tv_nsec;
-    std::lock_guard<std::mutex> g(m);
-    Kept&                       k = kept[path];
-    if (k.size != (int64_t)st.st_size || k.mtime != mtime) {
-        k.text.clear();
-        if (!os::read_file(path, k.text, 16 << 20)) {
-            kept.erase(path);
-            return false;
-        }
-        k.mtime = mtime;
-        k.size  = (int64_t)st.st_size;
-    }
-    text = k.text;
-    return true;
-}
-
 // A key file's lines: fn(section, key, value).
 template <class F>
 void each_ini(const std::string& path, F&& fn)
 {
-    // The file's text, kept for the file as it is (its date and size): a menu
-    // opened on an item asks for the same few files a score of times -- every
-    // mimeapps.list and mimeinfo.cache, for each kind the item is -- on the
-    // frame thread, and each was read from the disk anew.
+    // (A program's own entry: entry() keeps what was read of it. The lists
+    // of programs are ini_value()'s.)
     std::string text;
-    if (!ini_text(path, text))
+    if (!os::read_file(path, text, 16 << 20))
         return;
     std::string section;
     size_t      at = 0;
@@ -136,6 +99,61 @@ void each_ini(const std::string& path, F&& fn)
         if (eq != std::string::npos)
             fn(section, trimmed(line.substr(0, eq)), trimmed(line.substr(eq + 1)));
     }
+}
+
+// One value of a list of programs (a mimeapps.list, a mimeinfo.cache): `key`'s
+// in `section`. The file is parsed once for the file as it is (its date and
+// size) and the value looked up: a menu opened on an item asks every such file
+// for each kind the item is, on the frame thread, and each asking went through
+// the whole file line by line -- a mimeinfo.cache is thousands of lines. (A
+// key written twice: the last one, as the files' own readers take it.)
+bool ini_value(const std::string& path, const char* section, const std::string& key, std::string& value)
+{
+    struct Parsed
+    {
+        int64_t                                      mtime = 0, size = -1;
+        std::unordered_map<std::string, std::string> by;   // "section\nkey" -> value
+    };
+    static std::mutex                    m;
+    static std::map<std::string, Parsed> files;
+    struct stat                          st;
+    if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+        return false;
+    const int64_t               mtime = (int64_t)st.st_mtim.tv_sec * 1000000000LL + (int64_t)st.st_mtim.tv_nsec;
+    std::lock_guard<std::mutex> g(m);
+    Parsed&                     p = files[path];
+    if (p.size != (int64_t)st.st_size || p.mtime != mtime) {
+        p.by.clear();
+        p.mtime = mtime;
+        p.size  = (int64_t)st.st_size;
+        std::string text;
+        if (os::read_file(path, text, 16 << 20)) {
+            std::string at_section;
+            size_t      at = 0;
+            while (at < text.size()) {
+                size_t end = text.find('\n', at);
+                if (end == std::string::npos)
+                    end = text.size();
+                const std::string line = trimmed(text.substr(at, end - at));
+                at                     = end + 1;
+                if (line.empty() || line[0] == '#')
+                    continue;
+                if (line[0] == '[') {
+                    const size_t close = line.find(']');
+                    at_section         = line.substr(1, close == std::string::npos ? std::string::npos : close - 1);
+                    continue;
+                }
+                const size_t eq = line.find('=');
+                if (eq != std::string::npos)
+                    p.by[at_section + "\n" + trimmed(line.substr(0, eq))] = trimmed(line.substr(eq + 1));
+            }
+        }
+    }
+    const auto it = p.by.find(std::string(section) + "\n" + key);
+    if (it == p.by.end())
+        return false;
+    value = it->second;
+    return true;
 }
 
 // The desktops this session is ("ubuntu:GNOME"), as written and in lower case.
@@ -421,17 +439,11 @@ void apps_of_type(const std::string& type, std::string& first, std::vector<std::
             files.push_back(p.dir + "/" + lower(d) + "-mimeapps.list");
         files.push_back(p.dir + "/mimeapps.list");
         for (const std::string& f : files) {
-            std::string added, removed;
-            each_ini(f, [&](const std::string& section, const std::string& key, const std::string& value) {
-                if (key != type)
-                    return;
-                if (section == "Default Applications")
-                    split(value, ';', defaults);
-                else if (section == "Added Associations")
-                    added = value;
-                else if (section == "Removed Associations")
-                    removed = value;
-            });
+            std::string added, removed, first_of;
+            if (ini_value(f, "Default Applications", type, first_of))
+                split(first_of, ';', defaults);
+            ini_value(f, "Added Associations", type, added);
+            ini_value(f, "Removed Associations", type, removed);
             take(added);
             std::vector<std::string> ids;
             split(removed, ';', ids);
@@ -439,10 +451,7 @@ void apps_of_type(const std::string& type, std::string& first, std::vector<std::
         }
         if (p.apps) {
             std::string cached;
-            each_ini(p.dir + "/mimeinfo.cache", [&](const std::string& section, const std::string& key, const std::string& value) {
-                if (section == "MIME Cache" && key == type)
-                    cached = value;
-            });
+            ini_value(p.dir + "/mimeinfo.cache", "MIME Cache", type, cached);
             take(cached);
         }
     }
@@ -783,6 +792,16 @@ bool set_default(const std::string& kind, const std::string& id, std::string& wh
     why = os::error_text(os::error_of(e ? e : errno));
     ::unlink(tmp.c_str());
     return false;
+}
+
+bool one_each(const std::string& id)
+{
+    const Entry e = entry(id);
+    if (e.file.empty())
+        return false;
+    bool files = false, several = false;
+    exec_takes(exec_words(e.exec), files, several);
+    return !several;
 }
 
 bool start(const std::string& id, const std::vector<PathStr>& paths, std::string& why)

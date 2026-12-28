@@ -334,6 +334,15 @@ std::vector<fx::PathStr> parts_of(const mz_zip_archive_file_stat& st)
                 return;
             }
         }
+        // (What Windows cannot keep in a name -- a dot or a space at its end,
+        // a device's name -- is changed only there: on one tree "a." and
+        // "con" are names like any other, and only "." is nothing to make.)
+        if (!fx::kDrivePaths) {
+            if (part != FX_T(".") && !part.empty())
+                out.push_back(part);
+            part.clear();
+            return;
+        }
         while (!part.empty() && (part.back() == FX_T(' ') || part.back() == FX_T('.')))
             part.pop_back();
         if (part.empty()) {
@@ -348,11 +357,12 @@ std::vector<fx::PathStr> parts_of(const mz_zip_archive_file_stat& st)
             flush();
             continue;
         }
-        if (ch == FX_T(':') && i == 1 && out.empty()) {   // "C:" at the start
+        if (fx::kDrivePaths && ch == FX_T(':') && i == 1 && out.empty()) {   // "C:" at the start
             part.clear();
             continue;
         }
-        if ((unsigned)ch < 32 || fx::tchr(FX_T("<>:\"|?*"), ch))
+        // (The rest only where a name cannot have them: "a:b" is a name on one tree.)
+        if ((unsigned)ch < 32 || (fx::kDrivePaths && fx::tchr(FX_T("<>:\"|?*"), ch)))
             ch = FX_T('_');
         part += ch;
     }

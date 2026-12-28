@@ -854,19 +854,29 @@ void clip_look()
 
 } // namespace
 
+namespace {
+
+// Looked at only while a window of Filo's has the keyboard: Paste is nobody's
+// to press otherwise, and on X11 each look is a question put to the program
+// that owns the clipboard, waited for on this thread. (clip_serial() looks by
+// itself whenever it is asked.) With no such window the next look is further
+// off: a Filo left behind other programs woke up every 700 ms for nothing.
+void clip_tick()
+{
+    const bool ours = dil::windows::app_active();
+    if (ours)
+        clip_look();
+    g_clip_watch.cancel();
+    g_clip_watch = dil::after(ours ? 700 : 2500, [] { clip_tick(); });
+}
+
+} // namespace
+
 // (bridge_os.h's listen_clipboard(): from here on the clipboard is watched.)
 void clip_watch()
 {
     g_clip_seen = offered();
-    g_clip_watch.cancel();
-    // Only while a window of Filo's has the keyboard: Paste is nobody's to
-    // press otherwise, and on X11 each look is a question put to the program
-    // that owns the clipboard, waited for on this thread. (clip_serial() looks
-    // by itself whenever it is asked.)
-    g_clip_watch = dil::every(700, [] {
-        if (dil::windows::active())
-            clip_look();
-    });
+    clip_tick();
 }
 
 bool clip_set(const std::vector<PathStr>& paths, bool cut)

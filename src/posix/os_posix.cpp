@@ -15,6 +15,7 @@
 #include <cstring>
 #include <ctime>
 #include <mutex>
+#include <unordered_set>
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -1310,6 +1311,7 @@ struct Volume
 struct Volumes
 {
     std::vector<Volume> list;
+    std::unordered_set<PathStr> kernels;   // where the kernel's own file systems are mounted (kernel_tree)
     bool                any = false;   // one of them folds
     uint64_t            read_at = 0;
     bool                read = false;
@@ -1354,8 +1356,9 @@ void read_volumes(Volumes& v)
     FILE* f = ::fopen("/proc/self/mountinfo", "re");
     if (!f)
         return;
-    std::vector<Volume> now;
-    char                line[8192];
+    std::vector<Volume>         now;
+    std::unordered_set<PathStr> kernels;
+    char                        line[8192];
     while (::fgets(line, sizeof line, f)) {
         // "36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 - ext3 /dev/root rw,errors=continue"
         std::vector<std::string> words;
@@ -1390,22 +1393,28 @@ void read_volumes(Volumes& v)
         const std::string& type = words[dash + 1];
         const std::string  opts = "," + words[5] + "," + (dash + 3 < words.size() ? words[dash + 3] : std::string()) + ",";
         one.folds = type == "vfat" || type == "msdos" || type == "exfat" || opts.find(",nocase,") != std::string::npos;
+        static const char* const kKernels[] = { "proc", "sysfs", "devtmpfs", "devpts", "cgroup", "cgroup2", "securityfs",
+                                                "pstore", "bpf", "debugfs", "tracefs", "configfs", "fusectl", "mqueue",
+                                                "hugetlbfs", "binfmt_misc", "efivarfs", "nsfs", "rpc_pipefs", "selinuxfs" };
+        for (const char* k : kKernels)
+            if (type == k)
+                kernels.insert(one.at);
         now.push_back(std::move(one));
     }
     ::fclose(f);
     v.list.swap(now);
+    v.kernels.swap(kernels);
 }
 #endif
 
-// The volume `path` (absolute) is on finds a name whatever its case.
-bool folds_at(const Char* path, size_t n)
+std::mutex g_volumes_m;
+Volumes    g_volumes;
+
+// Under g_volumes_m: the list as it is now, read again when it is three seconds old.
+Volumes& volumes_now()
 {
-    if (n == 0 || path[0] != '/')
-        return false;
-    static std::mutex m;
-    static Volumes    v;
-    std::lock_guard<std::mutex> lock(m);
-    const uint64_t              now = ticks_ms();
+    Volumes&       v   = g_volumes;
+    const uint64_t now = ticks_ms();
     if (!v.read || now - v.read_at > 3000) {
         read_volumes(v);
         v.read    = true;
@@ -1414,6 +1423,16 @@ bool folds_at(const Char* path, size_t n)
         for (const Volume& o : v.list)
             v.any = v.any || o.folds;
     }
+    return v;
+}
+
+// The volume `path` (absolute) is on finds a name whatever its case.
+bool folds_at(const Char* path, size_t n)
+{
+    if (n == 0 || path[0] != '/')
+        return false;
+    std::lock_guard<std::mutex> lock(g_volumes_m);
+    Volumes&                    v = volumes_now();
     if (v.list.empty())
         return kFoldsUsually;
     if (!v.any)
@@ -1464,6 +1483,25 @@ void name_key(PathStr& s)
     if (folds_at(s.data(), s.size()))
         recase_in_place(s, true);
 }
+
+#ifdef __linux__
+// (src/os.h. By the kernel's list of mounts, as the volumes' cases are.)
+bool kernel_tree(const PathStr& dir)
+{
+    if (dir.size() < 2 || dir[0] != '/')
+        return false;
+    std::lock_guard<std::mutex> lock(g_volumes_m);
+    const Volumes&              v = volumes_now();
+    if (v.kernels.empty())
+        return false;
+    if (dir.back() != '/')
+        return v.kernels.count(dir) != 0;
+    PathStr d = dir;
+    while (d.size() > 1 && d.back() == '/')
+        d.pop_back();
+    return v.kernels.count(d) != 0;
+}
+#endif
 void name_key_low(PathStr& s)
 {
     if (folds_at(s.data(), s.size()))

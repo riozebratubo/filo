@@ -42,6 +42,7 @@
 
 #include <atomic>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -113,9 +114,36 @@ bool make_dirs(const PathStr& dir, mode_t mode)
 // A line an item: where it is now, a tab, where it was. (A tab, a line's end
 // and a backslash in a name are written "\t", "\n" and "\\".)
 
-std::mutex                           g_ledger_m;
-std::unordered_map<PathStr, PathStr> g_ledger;   // entry -> where it was
-bool                                 g_ledger_read = false;
+// What an entry was when its line was written, to tell it from another item
+// that has its place later: the Finder empties a trash and puts a file of the
+// same name there, and the old line named that file's "where it was" -- it was
+// shown as deleted from a folder it never was in, and put back there. Its
+// number on the volume and when it was made: the item is the same while either
+// still holds (a stick's numbers are made anew each time it is plugged in, and
+// its times move with the clock's zone). All 0: a line of before this, taken
+// as it is.
+struct Rec
+{
+    PathStr  was;
+    uint64_t ino = 0;
+    int64_t  made_s = 0, made_ns = 0;
+};
+
+std::mutex                       g_ledger_m;
+std::unordered_map<PathStr, Rec> g_ledger;   // entry -> where it was
+bool                             g_ledger_read = false;
+
+// Whether the item at `entry` now (as `st` says) is the one `r` was written of.
+bool same_item(const Rec& r, const struct stat& st)
+{
+    if (!r.ino && !r.made_s && !r.made_ns)
+        return true;
+    return (r.ino && r.ino == (uint64_t)st.st_ino) ||
+           ((r.made_s || r.made_ns) && r.made_s == (int64_t)st.st_birthtimespec.tv_sec &&
+            r.made_ns == (int64_t)st.st_birthtimespec.tv_nsec);
+}
+
+std::string line_of(const std::string& entry, const Rec& r);
 
 PathStr ledger_file() { return cfg::folder() + "/trash.txt"; }
 
@@ -168,12 +196,23 @@ void ledger_load()
         const size_t tab = line.find('\t');
         if (tab == std::string::npos || tab == 0)
             continue;
-        const PathStr was = unescaped(line.substr(tab + 1));
-        if (was.empty()) {
+        // (Where it was, then -- after a second tab -- what it was: "ino:seconds:nanoseconds".)
+        const size_t tab2 = line.find('\t', tab + 1);
+        Rec          r;
+        r.was = unescaped(line.substr(tab + 1, tab2 == std::string::npos ? tab2 : tab2 - tab - 1));
+        if (tab2 != std::string::npos) {
+            char* end = nullptr;
+            r.ino     = strtoull(line.c_str() + tab2 + 1, &end, 10);
+            if (end && *end == ':')
+                r.made_s = strtoll(end + 1, &end, 10);
+            if (end && *end == ':')
+                r.made_ns = strtoll(end + 1, &end, 10);
+        }
+        if (r.was.empty()) {
             g_ledger.erase(unescaped(line.substr(0, tab)));
             taken_out = true;
         } else
-            g_ledger[unescaped(line.substr(0, tab))] = was;
+            g_ledger[unescaped(line.substr(0, tab))] = std::move(r);
     }
     // (Written out whole once, so the lines that take out do not pile up.)
     if (taken_out)
@@ -185,7 +224,7 @@ void ledger_save()
 {
     std::string text;
     for (const auto& it : g_ledger)
-        text += escaped(it.first) + "\t" + escaped(it.second) + "\n";
+        text += line_of(it.first, it.second);
     make_folders(cfg::folder());
     if (!save_file(ledger_file(), text, nullptr, false))
         dil::log_info("filo", "trash: the record of what was put there could not be written");
@@ -195,19 +234,35 @@ void ledger_save()
 // or (`was` empty) an entry taken out. The whole record was written again for
 // every item -- ten thousand items put in the trash wrote it ten thousand
 // times, each longer than the last.
-void ledger_add(const PathStr& entry, const PathStr& was)
+std::string line_of(const std::string& entry, const Rec& r)
+{
+    std::string line = escaped(entry) + "\t" + escaped(r.was);
+    if (r.ino || r.made_s || r.made_ns)
+        line += "\t" + std::to_string(r.ino) + ":" + std::to_string(r.made_s) + ":" + std::to_string(r.made_ns);
+    return line + "\n";
+}
+
+void ledger_add(const PathStr& entry, const Rec& r)
 {
     make_folders(cfg::folder());
-    if (!os::append_file(ledger_file(), escaped(entry) + "\t" + escaped(was) + "\n"))
+    if (!os::append_file(ledger_file(), line_of(entry, r)))
         dil::log_info("filo", "trash: the record of what was put there could not be written");
 }
 
 void ledger_put(const PathStr& entry, const PathStr& was)
 {
+    Rec r;
+    r.was = was;
+    struct stat st;
+    if (::lstat(entry.c_str(), &st) == 0) {
+        r.ino     = (uint64_t)st.st_ino;
+        r.made_s  = (int64_t)st.st_birthtimespec.tv_sec;
+        r.made_ns = (int64_t)st.st_birthtimespec.tv_nsec;
+    }
     std::lock_guard<std::mutex> g(g_ledger_m);
     ledger_load();
-    g_ledger[entry] = was;
-    ledger_add(entry, was);
+    g_ledger[entry] = r;
+    ledger_add(entry, r);
 }
 
 bool ledger_drop(const PathStr& entry)
@@ -216,7 +271,7 @@ bool ledger_drop(const PathStr& entry)
     ledger_load();
     if (g_ledger.erase(entry) == 0)
         return false;
-    ledger_add(entry, PathStr());
+    ledger_add(entry, Rec());
     return true;
 }
 
@@ -225,7 +280,16 @@ PathStr ledger_was(const PathStr& entry)
     std::lock_guard<std::mutex> g(g_ledger_m);
     ledger_load();
     const auto it = g_ledger.find(entry);
-    return it == g_ledger.end() ? PathStr() : it->second;
+    if (it == g_ledger.end())
+        return PathStr();
+    // (Another item has the entry's place now: the line was not written of it.)
+    struct stat st;
+    if (::lstat(entry.c_str(), &st) == 0 && !same_item(it->second, st)) {
+        g_ledger.erase(it);
+        ledger_add(entry, Rec());
+        return PathStr();
+    }
+    return it->second.was;
 }
 
 // What the record holds, the items no longer there taken out of it (emptied
@@ -239,9 +303,12 @@ std::vector<std::pair<PathStr, PathStr>> ledger_all()
     std::vector<PathStr>                     gone;
     for (const auto& it : g_ledger) {
         struct stat st;
-        if (::lstat(it.first.c_str(), &st) == 0)
-            out.push_back(it);
-        else if (errno == ENOENT && ::lstat(parent_of(parent_of(it.first)).c_str(), &st) == 0)
+        if (::lstat(it.first.c_str(), &st) == 0) {
+            if (same_item(it.second, st))
+                out.push_back({ it.first, it.second.was });
+            else
+                gone.push_back(it.first);   // another item's place now: listed as one with no record
+        } else if (errno == ENOENT && ::lstat(parent_of(parent_of(it.first)).c_str(), &st) == 0)
             gone.push_back(it.first);
     }
     if (!gone.empty()) {

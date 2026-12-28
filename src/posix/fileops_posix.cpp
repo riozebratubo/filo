@@ -4,7 +4,9 @@
 
 #include "src/posix/os_posix.h"
 
+#include <atomic>
 #include <cerrno>
+#include <climits>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -110,6 +112,34 @@ void times_of(const struct stat& st, struct timespec ts[2])
     ts[0] = st.st_atim;
     ts[1] = st.st_mtim;
 #endif
+}
+
+// The mode a copy gets: the original's -- but its set-user and set-group bits
+// only where the copy is the same owner's and group's as the original (asked of
+// the copy itself, by its handle or its path, once its owner has been given or
+// not). Kept otherwise, a copy made by the administrator's helper was root's
+// own with the bit that runs it as root, whatever its bytes; what `cp` does
+// without -p.
+mode_t carried_mode(const struct stat& original, int copy_fd, const char* copy_path)
+{
+    mode_t      mode = original.st_mode & 07777;
+    struct stat copy;
+    const bool  asked = copy_fd >= 0 ? ::fstat(copy_fd, &copy) == 0 : copy_path && ::lstat(copy_path, &copy) == 0;
+    if (!asked || copy.st_uid != original.st_uid)
+        mode &= ~(mode_t)S_ISUID;
+    if (!asked || copy.st_gid != original.st_gid)
+        mode &= ~(mode_t)S_ISGID;
+    return mode;
+}
+
+// A name beside `dst` nothing has: where a copy that takes a file's place is
+// written first (".filopart", as the fast engine's own: src/fastops.cpp).
+PathStr part_beside(const PathStr& dst)
+{
+    static std::atomic<unsigned> n{ 0 };
+    const size_t                 cut = dst.find_last_of('/');
+    return dst.substr(0, cut == PathStr::npos ? 0 : cut + 1) + ".filo-" + std::to_string((long)::getpid()) + "-" +
+           std::to_string(++n) + ".filopart";
 }
 
 // What is in the way of something that is no plain file taken away (never a
@@ -282,7 +312,7 @@ int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step
                 return errno;
             if (::symlink(std::string(to.data(), (size_t)n).c_str(), dst.c_str()) != 0)
                 return errno;
-        } else if (::mknod(dst.c_str(), st.st_mode, st.st_rdev) != 0)
+        } else if (::mknod(dst.c_str(), st.st_mode & ~(mode_t)(S_ISUID | S_ISGID), st.st_rdev) != 0)
             return errno;
         carry_xattrs_path(src.c_str(), dst.c_str());
         if (flags & kKeepOwner)
@@ -325,6 +355,7 @@ int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step
     int      out   = -1;
     bool     made  = false;
     uint64_t start = 0;
+    PathStr  part;   // where the copy is written until it is whole, when it takes a file's place
     if (flags & kFresh) {
         out  = ::open(dst.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         made = out >= 0;
@@ -360,7 +391,23 @@ int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step
             return e;
         }
         made = !was || !S_ISREG(there.st_mode);
-        out  = ::open(dst.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (!made) {
+            // A file there now: the copy is written beside it and takes its
+            // name once it is whole. Written over where it lay, a copy that
+            // failed or was cancelled half-way left its first part under the
+            // name, and the file that had it was gone. (Still the owner's it
+            // was, where that is this user's to give. Where the folder takes
+            // no new file -- only the file itself may be written -- it is
+            // written over as before: there is no other way.)
+            part = part_beside(dst);
+            out  = ::open(part.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+            if (out < 0)
+                part.clear();
+            else if (!(flags & kKeepOwner))
+                (void)::fchown(out, there.st_uid, there.st_gid);
+        }
+        if (out < 0)
+            out = ::open(dst.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     }
     if (out < 0) {
         const int e = errno;
@@ -378,7 +425,7 @@ int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step
         carry_xattrs_fd(in, out);
         if (flags & kKeepOwner)
             (void)::fchown(out, st.st_uid, st.st_gid);
-        if (::fchmod(out, st.st_mode & 07777) != 0 && errno != EPERM && errno != EOPNOTSUPP)
+        if (::fchmod(out, carried_mode(st, out, nullptr)) != 0 && errno != EPERM && errno != EOPNOTSUPP)
             e = errno;
 #ifdef __APPLE__
         // (Kept out of sight in the Finder: its copy too.)
@@ -390,6 +437,13 @@ int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step
     if (::close(out) != 0 && e == 0)
         e = errno;
     ::close(in);
+    if (!part.empty()) {
+        if (e == 0 && ::rename(part.c_str(), dst.c_str()) != 0)
+            e = errno;
+        if (e != 0)
+            (void)::unlink(part.c_str());
+        return e;
+    }
     if (e != 0 && !keep && (made || (flags & kResume)))
         (void)::unlink(dst.c_str());
     return e;
@@ -406,7 +460,8 @@ int carry_meta(const PathStr& src, const PathStr& dst, bool owner)
     if (owner)
         (void)::lchown(dst.c_str(), st.st_uid, st.st_gid);
     int e = 0;
-    if (!S_ISLNK(st.st_mode) && ::chmod(dst.c_str(), st.st_mode & 07777) != 0 && errno != EPERM && errno != EOPNOTSUPP)
+    if (!S_ISLNK(st.st_mode) && ::chmod(dst.c_str(), carried_mode(st, -1, dst.c_str())) != 0 && errno != EPERM &&
+        errno != EOPNOTSUPP)
         e = errno;
 #ifdef __APPLE__
     if (st.st_flags & UF_HIDDEN) {
@@ -588,11 +643,24 @@ void serve_if_helper(int argc, char** argv)
 // the kernel keeps them: what runs before main is not handed them everywhere.)
 __attribute__((constructor)) static void helper_at_start()
 {
-    char      buf[512];
-    const int fd = ::open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+    // (As long as the program's own path may be, and the helper's word after
+    // it: read into 512 bytes, a program in a folder deep enough was never
+    // seen to be the helper, and came up as a second Filo that was root.)
+    static char buf[PATH_MAX + 64];
+    const int   fd = ::open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return;
-    const ssize_t n = ::read(fd, buf, sizeof buf - 1);
+    ssize_t n = 0;
+    for (;;) {
+        const ssize_t got = ::read(fd, buf + n, sizeof buf - 1 - (size_t)n);
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0)
+            break;
+        n += got;
+        if ((size_t)n >= sizeof buf - 1)
+            break;
+    }
     ::close(fd);
     if (n <= 0)
         return;

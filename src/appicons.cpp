@@ -1094,10 +1094,39 @@ std::string launcher_of(const PathStr& path, int64_t stamp, bool& crowded)
 // lying in the program's folder. Its bytes.
 bool launcher_picture(const PathStr& path, const std::string& icon, std::string& bytes)
 {
+    // Only a file in the program's own folder (or under it). The launcher is
+    // any file that happens to lie there -- out of an archive, off a stick --
+    // and what it names was opened wherever it was: "//server/share/x.png" is
+    // a share on Windows, and showing the folder then signed the user on to a
+    // server of the launcher's choosing. A whole path is taken where it leads
+    // into the folder; one that steps out of it ("..") is not.
     const PathStr folder = path.substr(0, last_sep(path));
-    const PathStr name   = widen(icon);
-    const bool    whole  = icon[0] == '/' || icon.find(':') != std::string::npos;
-    for (const PathStr& file : { whole ? name : folder + FX_SEP + name, folder + FX_SEP + name + FX_T(".png"), folder + FX_SEP + name + FX_T(".svg") })
+    PathStr       name   = widen(icon);
+    const auto    sep    = [](Char c) {
+#ifdef _WIN32
+        return c == FX_T('/') || c == FX_T('\\');
+#else
+        return c == FX_T('/');
+#endif
+    };
+    if (sep(name[0]) || name.find(FX_T(':')) != PathStr::npos) {
+        if (name.size() <= folder.size() + 1 || name.compare(0, folder.size(), folder) != 0 || !sep(name[folder.size()])) {
+            bytes.clear();
+            return false;
+        }
+        name.erase(0, folder.size() + 1);
+    }
+    for (size_t at = 0; at <= name.size();) {
+        size_t end = at;
+        while (end < name.size() && !sep(name[end]))
+            ++end;
+        if (end == at || (end - at == 2 && name[at] == FX_T('.') && name[at + 1] == FX_T('.'))) {
+            bytes.clear();
+            return false;   // "", "a//b", "../x"
+        }
+        at = end + 1;
+    }
+    for (const PathStr& file : { folder + FX_SEP + name, folder + FX_SEP + name + FX_T(".png"), folder + FX_SEP + name + FX_T(".svg") })
         if (os::read_file(file, bytes, (int64_t)kMostIcon) && (is_bitmap(bytes) || is_svg(bytes)))
             return true;
     bytes.clear();
@@ -1315,8 +1344,9 @@ bool pixels(const PathStr& path, int want, std::vector<uint8_t>& rgba, int& widt
         } else if (kind == 'A' && !apk) {
             if (!appimage_icon(src, head, k.bytes))
                 k.bytes.clear();
-        } else if (kind == 'E' && bare && !launcher.empty() && !launcher_picture(path, launcher, k.bytes))
-            k.theme = launcher;
+        } else if (kind == 'E' && bare && !launcher.empty() && !launcher_picture(path, launcher, k.bytes) &&
+                   launcher.find_first_of("/\\:") == std::string::npos)
+            k.theme = launcher;   // (a name for the icon theme: never a path, which was refused above)
     }
     if (drawn)
         return true;

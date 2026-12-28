@@ -25,9 +25,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
-#include <fstream>
 #include <mutex>
-#include <sstream>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -143,27 +141,63 @@ PathStr decoded(const std::string& text)
     return out;
 }
 
+// A small file's text, read to its end (a /proc file says its size is 0, so
+// not by its size). Empty when it cannot be opened.
+std::string text_of(const PathStr& path)
+{
+    std::string text;
+    const int   fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0)
+        return text;
+    char buf[16384];
+    for (;;) {
+        const ssize_t n = ::read(fd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0 || text.size() > (16u << 20))
+            break;
+        text.append(buf, (size_t)n);
+    }
+    ::close(fd);
+    return text;
+}
+
+// `text`'s lines, one after another: fn(line) -- false ends it.
+template <class F>
+void each_line(const std::string& text, F&& fn)
+{
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos)
+            end = text.size();
+        if (!fn(text.substr(at, end - at)))
+            return;
+        at = end + 1;
+    }
+}
+
 PathStr info_of(const PathStr& entry) { return parent_of(parent_of(entry)) + "/info/" + leaf_of(entry) + ".trashinfo"; }
 
 // Where the entry with record `info` in `trash` was: "" when it does not say.
 PathStr original_in(const PathStr& trash, const PathStr& info)
 {
-    std::ifstream in(info);
-    std::string   line;
-    while (std::getline(in, line)) {
+    PathStr out;
+    each_line(text_of(info), [&](std::string line) {
         if (line.compare(0, 5, "Path=") != 0)
-            continue;
+            return true;
         while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
             line.pop_back();
-        PathStr path = decoded(line.substr(5));
-        if (path.empty())
-            return PathStr();
-        if (path[0] == '/')
-            return path;
-        const PathStr top = top_of(trash);
-        return top.empty() ? PathStr() : join(top, path);
-    }
-    return PathStr();
+        const PathStr path = decoded(line.substr(5));
+        if (!path.empty() && path[0] == '/')
+            out = path;
+        else if (!path.empty()) {
+            const PathStr top = top_of(trash);
+            if (!top.empty())
+                out = join(top, path);
+        }
+        return false;
+    });
+    return out;
 }
 
 // The trash for what is in folder `dir`: the home's when that is its volume,
@@ -235,24 +269,28 @@ std::vector<PathStr> mount_tops()
                                         "bpf", "debugfs", "tracefs", "configfs", "fusectl", "mqueue", "hugetlbfs", "autofs",
                                         "binfmt_misc", "efivarfs", "squashfs", "nsfs", "rpc_pipefs", "fuse.portal",
                                         "fuse.gvfsd-fuse", "fuse.snapfuse", "selinuxfs" };
-    std::ifstream mounts("/proc/self/mountinfo");
-    std::string   line;
-    while (std::getline(mounts, line)) {
-        std::istringstream       in(line);
+    each_line(text_of("/proc/self/mountinfo"), [&](const std::string& line) {
         std::vector<std::string> f;
-        std::string              word;
-        while (in >> word)
-            f.push_back(word);
+        for (size_t i = 0; i < line.size();) {
+            while (i < line.size() && (line[i] == ' ' || line[i] == '\t'))
+                ++i;
+            size_t e = i;
+            while (e < line.size() && line[e] != ' ' && line[e] != '\t')
+                ++e;
+            if (e > i)
+                f.push_back(line.substr(i, e - i));
+            i = e;
+        }
         size_t dash = 6;
         while (dash < f.size() && f[dash] != "-")
             ++dash;
         if (f.size() < 7 || dash + 1 >= f.size())
-            continue;
+            return true;
         bool skip = false;
         for (const char* t : kNot)
             skip = skip || f[dash + 1] == t;
         if (skip)
-            continue;
+            return true;
         // (A space in a mount's path is written "\040".)
         PathStr at;
         for (size_t i = 0; i < f[4].size(); ++i) {
@@ -267,7 +305,8 @@ std::vector<PathStr> mount_tops()
             had = had || o == at;
         if (!had)
             out.push_back(at);
-    }
+        return true;
+    });
     return out;
 }
 
@@ -571,6 +610,8 @@ int put(const PathStr& path, PathStr& entry, const std::function<int(const PathS
     PathStr trash, top;
     if (const int e = trash_for(parent_of(clean), trash, top))
         return e;
+    // Into `trash` (`top`: its volume's top, "" for the home's). 0 or an errno.
+    const auto into = [&](const PathStr& trash, const PathStr& top) -> int {
     // What its record says of where it was: whole for the home's trash, from the volume's top for a volume's.
     PathStr was = clean;
     if (!top.empty())
@@ -618,9 +659,29 @@ int put(const PathStr& path, PathStr& entry, const std::function<int(const PathS
         }
         ::unlink(info.c_str());
         if (e != EEXIST)   // (an item with no record has the name: the next one)
-            return e == EXDEV ? ENOTSUP : e;
+            return e;
     }
     return EEXIST;
+    };
+    int e = into(trash, top);
+    // The home's trash, by the volume's number -- and the kernel refuses the
+    // rename all the same: the item is on another mount of that volume (a
+    // folder bound in elsewhere, the volume mounted a second time), and a
+    // rename never crosses from one mount to another. It was said to have no
+    // trash, and offered a delete for good. Its own mount's top can keep one,
+    // as any volume's: tried there.
+    if (e == EXDEV && top.empty()) {
+        PathStr at;
+        for (const PathStr& t : mount_tops())
+            if (t.size() >= at.size() && clean.compare(0, t.size(), t) == 0 && (t == "/" || clean.size() == t.size() || clean[t.size()] == '/'))
+                at = t;
+        const PathStr own = at.empty() ? PathStr() : join(at, ".Trash-" + uid_text());
+        struct stat   st;
+        if (!own.empty() && own != home_trash() &&
+            (::lstat(own.c_str(), &st) != 0 || (S_ISDIR(st.st_mode) && st.st_uid == ::getuid())) && ready(own))
+            e = into(own, at);
+    }
+    return e == EXDEV ? ENOTSUP : e;
 }
 
 void forget(const PathStr& entry)

@@ -84,8 +84,16 @@ PathStr socket_path()
     struct stat st;
     while (dir.size() > 1 && dir.back() == '/')
         dir.pop_back();
-    if (dir.empty() || dir[0] != '/' || ::stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
-        dir = "/tmp";
+    if (dir.empty() || dir[0] != '/' || ::stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+        // No folder of the user's own named: one in /tmp, which is everyone's --
+        // a folder, not a link, the user's, closed to the others (as on Linux:
+        // src/linux/bridge_linux.cpp). Where it cannot be had there is no
+        // socket ("": this Filo is one of its own).
+        dir = "/tmp/filo-" + std::to_string((unsigned long)::getuid());
+        ::mkdir(dir.c_str(), 0700);
+        if (::lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::getuid() || (st.st_mode & 077) != 0)
+            return PathStr();
+    }
     PathStr name = "filo-" + std::to_string((unsigned long)::getuid());
     for (const char c : g_instance)
         name += isalnum((unsigned char)c) || c == '-' || c == '_' ? c : '_';
@@ -98,7 +106,7 @@ bool fill(sockaddr_un& addr, const PathStr& path)
 {
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
-    if (path.size() >= sizeof addr.sun_path)
+    if (path.empty() || path.size() >= sizeof addr.sun_path)
         return false;
     memcpy(addr.sun_path, path.c_str(), path.size() + 1);
     return true;
@@ -347,7 +355,9 @@ void stop_listening()
         os::sleep_ms(10);
     ::close(g_listen_fd);
     g_listen_fd = -1;
-    ::unlink(socket_path().c_str());
+    const PathStr at = socket_path();
+    if (!at.empty())
+        ::unlink(at.c_str());
 }
 
 // ---- this process ------------------------------------------------------------------
@@ -599,12 +609,27 @@ void clip_look()
 
 } // namespace
 
+namespace {
+
+// Looked at often only while a window of Filo's has the keyboard (Paste is
+// nobody's to press otherwise; clip_serial() looks by itself whenever it is
+// asked): a Filo left behind other programs woke up every 700 ms for nothing.
+void clip_tick()
+{
+    const bool ours = dil::windows::app_active();
+    if (ours)
+        clip_look();
+    g_clip_watch.cancel();
+    g_clip_watch = dil::after(ours ? 700 : 2500, [] { clip_tick(); });
+}
+
+} // namespace
+
 // (bridge_os.h's listen_clipboard(): from here on the clipboard is watched.)
 void clip_watch()
 {
     g_clip_seen = NSPasteboard.generalPasteboard.changeCount;
-    g_clip_watch.cancel();
-    g_clip_watch = dil::every(700, [] { clip_look(); });
+    clip_tick();
 }
 
 bool clip_set(const std::vector<PathStr>& paths, bool cut)

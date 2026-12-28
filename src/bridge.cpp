@@ -206,6 +206,10 @@ struct Pane
     // Enter with several rows selected, past the settings' count: what the
     // window was asked about (path, folder?), opened when it says yes (open_held).
     std::vector<std::pair<fx::PathStr, bool>> open_held;
+    // ...or, asked about the same way, the items "Open with" starts a program
+    // for one by one (openwith::one_each), and that program.
+    std::vector<fx::PathStr>                  open_with_held;
+    openwith::App                             open_with_app;
     bool                             preview = false;   // listing is growing: the read is still running
     std::vector<fx::PathStr>         back, forward;
     SortSpec                         sort;
@@ -8768,6 +8772,14 @@ void open_held(int pane)
     Pane* p = find(pane);
     if (!p)
         return;
+    if (!p->open_with_held.empty()) {
+        std::vector<fx::PathStr> paths;
+        paths.swap(p->open_with_held);
+        std::string why;
+        if (!openwith::start(p->open_with_app.id, paths, why))
+            note(pane, "Could not start " + p->open_with_app.name + (why.empty() ? "" : ": " + why), 5000);
+        return;
+    }
     std::vector<std::pair<fx::PathStr, bool>> held;
     held.swap(p->open_held);
     for (const auto& h : held) {
@@ -8800,6 +8812,8 @@ void activate_rows(int pane, int row, const std::vector<int>& rows)
     // asks first -- Enter on a few hundred pictures starts a few hundred programs.
     const Listing& l = shown(*p);
     p->open_held.clear();
+    p->open_with_held.clear();
+    p->st.openAskWith.clear();
     for (int r : rows)
         if (r >= 0 && r < (int)p->order.size()) {
             const Entry& e = l.entries[p->order[(size_t)r]];
@@ -9476,7 +9490,9 @@ void prune_found(const std::vector<fx::PathStr>& gone)
                 f += sub;
             }
             bool hit = set.count(f) != 0;
-            for (size_t cut = f.find_last_of(fx::kSep); !hit && cut != fx::PathStr::npos && cut > 2;
+            // (Down to the shortest folder there is: "C:\x" where roots are drives, "/x" on one tree.)
+            const size_t least = fx::kDrivePaths ? 2 : 0;
+            for (size_t cut = f.find_last_of(fx::kSep); !hit && cut != fx::PathStr::npos && cut > least;
                  cut = f.find_last_of(fx::kSep, cut - 1))
                 hit = set.count(f.substr(0, cut)) != 0;
             dir_hit[u] = hit ? 1 : 0;
@@ -10448,6 +10464,31 @@ std::vector<std::string> open_with_names(const std::string& path, bool folder)
     return names;
 }
 
+// `paths` opened with `app` -- asked first (the window's "Open them all?",
+// answered by open_held()) when they are more than the settings open unasked
+// ("ops.openAskCount"; 0: never) and the program is started once for each:
+// two thousand pictures were two thousand programs, at once and unasked.
+// False when it was to start now and could not (said in the status line).
+bool start_with(int pane, const openwith::App& app, const std::vector<fx::PathStr>& paths)
+{
+    Pane*     p    = find(pane);
+    const int most = cfg::i("ops.openAskCount");
+    if (p && most > 0 && (int)paths.size() > most && openwith::one_each(app.id)) {
+        p->open_held.clear();
+        p->open_with_held   = paths;
+        p->open_with_app    = app;
+        p->st.openAskWith   = app.name;
+        p->st.openAskCount  = (int)paths.size();
+        ++p->st.openAskSerial;
+        return true;
+    }
+    std::string why;
+    if (openwith::start(app.id, paths, why))
+        return true;
+    note(pane, "Could not start " + app.name + (why.empty() ? "" : ": " + why), 5000);
+    return false;
+}
+
 void open_with(int pane, int index, const std::vector<int>& rows)
 {
     Pane* p = find(pane);
@@ -10456,9 +10497,8 @@ void open_with(int pane, int index, const std::vector<int>& rows)
     const std::vector<fx::PathStr> paths = paths_of(*p, rows);
     if (paths.empty())
         return;
-    std::string why;
-    if (!openwith::start(g_open_with[(size_t)index].id, paths, why))
-        note(pane, "Could not start " + g_open_with[(size_t)index].name + (why.empty() ? "" : ": " + why), 5000);
+    const openwith::App app = g_open_with[(size_t)index];
+    start_with(pane, app, paths);
 }
 
 // "Other application...": every program, the ones the filter leaves, and what is to be opened.
@@ -10514,10 +10554,8 @@ bool open_with_pick(int index, bool always)
         return false;
     const openwith::App app = g_other_shown[(size_t)index];
     std::string         why;
-    if (!openwith::start(app.id, g_other_paths, why)) {
-        note(g_other_pane, "Could not start " + app.name + (why.empty() ? "" : ": " + why), 5000);
+    if (!start_with(g_other_pane, app, g_other_paths))
         return false;
-    }
     if (always && !g_other_kind.empty() && !openwith::set_default(g_other_kind, app.id, why))
         note(g_other_pane, "Could not make " + app.name + " the default" + (why.empty() ? "" : ": " + why), 5000);
     return true;
@@ -10797,7 +10835,7 @@ void ask_undo(int pane, const std::string& what, int count)
     p->st.undoAskText = "Undo the " + what + "? " +
                         (count == 1 ? std::string("1 item is deleted from the device")
                                     : std::to_string(count) + " items are deleted from the device") +
-                        " for good: a phone or camera has no Recycle Bin.";
+                        os::worded(" for good: a phone or camera has no {bin}.");
     // (Where there is no bin for anything: said of what it is, not of a device.)
     if (!os::caps().trash)
         p->st.undoAskText = "Undo the " + what + "? " +

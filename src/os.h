@@ -616,6 +616,17 @@ bool is_alnum(Char c);
 // The same text, case aside, compared by code unit as the system compares names.
 bool same_text(const PathStr& a, const PathStr& b);
 bool same_text(const Char* a, int na, const Char* b, int nb);
+// `dir` is where a file system of the kernel's own is put into the tree --
+// /proc, /sys, /dev and their like on Linux: what is in it is no file on any
+// disk (one there says it is as large as all memory), so the folder sizes'
+// walk and a watch of everything under a folder do not go into it. A folder
+// in it shown by itself is read as any other. Never one on Windows or a Mac.
+#if defined(__linux__)
+bool kernel_tree(const PathStr& dir);
+#else
+inline bool kernel_tree(const PathStr&) { return false; }
+#endif
+
 // The same extension or word, case aside on every system (".ZIP" is a zip
 // where "A" and "a" are two files, too).
 bool same_ext(const Char* a, int na, const Char* b, int nb);

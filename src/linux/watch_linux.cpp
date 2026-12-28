@@ -634,6 +634,19 @@ public:
                     found.push_back(n);
             }
             ::closedir(d);
+            // (Not into the kernel's own trees -- /proc, /sys: tens of thousands
+            // of folders that are no files, and nothing the sizes count.)
+            {
+                const PathStr in = job.abs == "/" ? job.abs : job.abs + "/";
+                size_t        kept = 0;
+                for (size_t i = 0; i < found.size(); ++i)
+                    if (!os::kernel_tree(in + found[i])) {
+                        if (kept != i)
+                            found[kept] = std::move(found[i]);
+                        ++kept;
+                    }
+                found.resize(kept);
+            }
             if (found.empty() || job.w->gone)
                 continue;
             // (A folder looked at and read again because its date moved: the

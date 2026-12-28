@@ -4276,7 +4276,7 @@ BrowserWindow : Window {
             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
             text: (win.removeCount == 1 ? win.removeFirst
                 : dTr("%1 items, the first of them %2").arg(win.removeCount).arg(win.removeFirst))
-                + (win.removeDevice ? "\n\n" + dTr("A phone or camera has no Recycle Bin: this cannot be undone.") : "")
+                + (win.removeDevice ? "\n\n" + dTr("A phone or camera has no %1: this cannot be undone.").arg(Words.bin) : "")
                 + (win.removeNoBin ? "\n\n" + dTr("This %1 has no %2, and none can be made on it: this cannot be undone.").arg(Words.drive).arg(Words.bin) : "")
         }
     }
@@ -4345,7 +4345,9 @@ BrowserWindow : Window {
         Label {
             width: win.dialogW(460)
             wrapMode: Text.WordWrap
-            text: dTr("%1 items are selected: every file is opened, and every folder in a window of its own.").arg(win.st.openAskCount)
+            text: win.st.openAskWith != ""
+                ? dTr("%1 items are selected: %2 takes one at a time, and is started once for each of them.").arg(win.st.openAskCount).arg(win.st.openAskWith)
+                : dTr("%1 items are selected: every file is opened, and every folder in a window of its own.").arg(win.st.openAskCount)
         }
     }
 

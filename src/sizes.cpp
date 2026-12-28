@@ -344,6 +344,8 @@ void worker(std::shared_ptr<Shared> sp)
             if (sub.back() != fx::kSep)
                 sub += fx::kSep;
             sub.append(e.name, (size_t)e.len);
+            if (os::kernel_tree(sub))
+                return;   // (/proc, /sys: nothing on a disk)
             int64_t kept_bytes = 0;
             bool    kept_short = false;
             if (reuse_here && kept_since(key_of(sub), s.since, kept_bytes, kept_short)) {
@@ -483,6 +485,14 @@ void forget(const fx::PathStr& path)
         g_keep.erase(k);
         note_forgot(k, false);
         const size_t cut = k.find_last_of(fx::kSep);
+        // (One tree: "/a/b", "/a", "/". The drives' own arithmetic below made
+        // "/a/" of "/a/b", which is no folder's key, and never came to "/".)
+        if (!fx::kDrivePaths) {
+            if (cut == fx::PathStr::npos || k.size() <= 1)
+                break;
+            k.erase(cut == 0 ? 1 : cut);
+            continue;
+        }
         if (cut == fx::PathStr::npos || cut < 2)
             break;
         k.erase(cut > 2 ? cut : 3);
