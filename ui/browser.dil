@@ -271,8 +271,10 @@ BrowserWindow : Window {
     property int treeCurrent bind "fx::tree::current_row(pane_)"
     onTreeCurrentChanged: { if win.treeCurrent >= 0 { tree.positionViewAtIndex(win.treeCurrent, ListView.Contain) } }
 
-    // The table counts cells; a row is eight of them (the name and seven columns, shown or not).
-    readonly property int selectedRows:win.st.view == 0 ? Math.floor(table.selectionCount / 8) : win.st.pickedCount
+    // The table counts cells; a row is nine of them (the name and eight columns, shown or not:
+    // the table's `columns`. Eight were counted after the ninth came, and from eight rows on the
+    // status bar said more were selected than there are).
+    readonly property int selectedRows:win.st.view == 0 ? Math.floor(table.selectionCount / 9) : win.st.pickedCount
     // The selection's size against the folder's total ("1.2 GB of 4.5 GB (27%)"): read
     // again when the selection changes (selTick, the count, the grid's cursor) or sizes arrive.
     property int selTick: 0
@@ -541,14 +543,18 @@ BrowserWindow : Window {
     DropArea {
         anchors.fill: parent
         visible: Caps.dilDrops
+        preferredAction: win.st.dropAct
         onEntered: { Fx.dragEnter(win.pane); win.dropAt(x, y) }
         onPositionChanged: { win.dropAt(x, y) }
         onExited: { Fx.dragLeft(win.pane) }
         onDroppedFiles: { Fx.dropHere(win.pane, paths) }
+        // (A phone's rows dragged out of a window of Filo's: addresses only Filo reads.)
+        onDroppedText: { Fx.dropText(win.pane, text) }
     }
     DropArea {
         anchors.fill: parent
         visible: Caps.dilDrops
+        preferredAction: win.st.dropAct
         keys: ["text/uri-list"]
         onEntered: { Fx.dragEnter(win.pane); win.dropAt(x, y) }
         onPositionChanged: { win.dropAt(x, y) }

@@ -441,10 +441,13 @@ int remove_item(const PathStr& path)
 int rename_item(const PathStr& from, const PathStr& to, bool replace)
 {
     if (replace)
-        return ::rename(from.c_str(), to.c_str()) == 0 ? 0 : errno;
+        return os::same_item_respelled(from, to) ? os::respell(from, to) : ::rename(from.c_str(), to.c_str()) == 0 ? 0 : errno;
 #if defined(__linux__) && defined(SYS_renameat2)
     if (::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), 1 /* RENAME_NOREPLACE */) == 0)
         return 0;
+    // (The item itself under another spelling of its name: src/posix/os_posix.h.)
+    if (errno == EEXIST && os::same_item_respelled(from, to))
+        return os::respell(from, to);
     if (errno != ENOSYS && errno != EINVAL)
         return errno;
 #endif

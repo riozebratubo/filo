@@ -412,6 +412,8 @@ bool drop_files(int pane, const std::vector<fx::PathStr>& paths, const fx::PathS
 // copied to another. Onto the Pinned heading folders are pinned; onto the
 // trash's row the items go there.
 void drop_here(int pane, const std::vector<std::string>& files);
+// A drop of a text and no files: Filo's own rows of a phone or camera, or nothing.
+void drop_text(int pane, const std::string& text);
 
 // "Open with" (os::caps().openWith, src/openwith.h): what the programs for the
 // item at `path` are called, the desktop's own choice first -- asked as the

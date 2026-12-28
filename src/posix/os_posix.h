@@ -32,6 +32,15 @@ uint32_t attrs_of(mode_t mode, const char* leaf, bool link_to_dir, uint32_t flag
 bool write_all(int fd, const void* buf, size_t len);
 void sync_parent(const PathStr& path);
 
+// "a.txt" renamed "A.txt" on a volume that finds names whatever their case
+// (FAT, exFAT, NTFS, a case-folding folder): the name asked for "exists" --
+// it is the item itself -- so a rename that must not replace is refused
+// (EEXIST), and one that may is no rename at all (Linux's vfat keeps the name
+// as it was). True when `to` is `from` under another spelling; respell() then
+// renames it through a name of its own beside it, 0 or errno.
+bool same_item_respelled(const PathStr& from, const PathStr& to);
+int  respell(const PathStr& from, const PathStr& to);
+
 } // namespace os
 
 // The item at `path` put at the end of `l` as enumerate() would give it (what

@@ -98,25 +98,20 @@ bool work_area_near(const Rect& of, Rect& out)
 namespace bridge {
 namespace sys {
 
-// The window used last is the one that has the keyboard, or had it when this
-// was last asked and Filo has it no more (the desktop's order of the windows
-// is not a program's to read here). A window of a pane's own -- a question, a
-// tool -- stands for the pane's.
+// The window used last is the one that had the keyboard last (DIL keeps the
+// order: the desktop's order of the windows is not a program's to read here),
+// whether it has it now or not, closed or not. A window of a pane's own -- a
+// question, a tool -- stands for the pane's.
 int last_used(const std::vector<void*>& windows)
 {
-    static const void* last = nullptr;
-    for (const dil::Item* w = dil::windows::active(); w; w = dil::windows::owner(w)) {
-        bool mine = false;
-        for (const void* one : windows)
-            mine = mine || one == w;
-        if (mine) {
-            last = w;
-            break;
+    for (const dil::Item* used : dil::windows::by_use())
+        for (const dil::Item* w = used; w; w = dil::windows::owner(w)) {
+            // (A pane knows its window by DIL's state of it: bridge.cpp set_window().)
+            const void* const state = dil::windows::state_of(w);
+            for (size_t i = 0; i < windows.size(); ++i)
+                if (windows[i] == state)
+                    return (int)i;
         }
-    }
-    for (size_t i = 0; i < windows.size(); ++i)
-        if (windows[i] == last)
-            return (int)i;
     return -1;
 }
 

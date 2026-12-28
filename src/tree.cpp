@@ -950,8 +950,11 @@ void step_restore(Tree& t)
         // Those opened now leave the list (in its order, as erase() left it).
         size_t to = 0;
         for (size_t k = 0; k < t.restoring.size(); ++k)
-            if (!taken[k])
-                t.restoring[to++] = std::move(t.restoring[k]);
+            if (!taken[k]) {
+                if (to != k)   // (not onto itself: that may leave it empty)
+                    t.restoring[to] = std::move(t.restoring[k]);
+                ++to;
+            }
         t.restoring.resize(to);
     }
 }
@@ -1253,6 +1256,11 @@ void sync_drives(Tree& t)
         i = next;
     }
     for (size_t k = shown.size(); k-- > 0;) {
+        // (The section's last row where the shell shows no places of its own is
+        // the trash, which is no drive: it stays. It was taken out with the
+        // drives that went, at the first volume that came or left.)
+        if (t.model.rows()[(size_t)shown[k].first].kind != Drive)
+            continue;
         bool there = false;
         for (const places::Root& d : drives)
             there = there || same(d.path, t.nodes[(size_t)shown[k].first].path);

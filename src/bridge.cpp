@@ -3810,6 +3810,13 @@ void watch_failed_then(Pane& p, bool there, const fx::PathStr& up)
     // drives are -- the tiles when they are on, as up_of() and a phone
     // unplugged go; it was This PC whatever the setting.
     navigate(p, up.empty() ? top_place() : up, false);
+    // That folder went too, between the look and now (a volume let go: the
+    // folder it was mounted on is there for a moment more, then removed), so
+    // no watch could begin there and nothing would say so: looked at again.
+    // (Off Windows, where a folder to mount on is made and removed like that.)
+    if (!fx::kDrivePaths && !up.empty() && !p.watcher && !shellfolder::is_shell(p.path) && !is_server(p.path) &&
+        !mtp::is_mtp(p.path))
+        watch_failed(p);
 }
 
 // ---- the subfolder search's results follow the disk ----------------------------
@@ -6875,6 +6882,10 @@ bool start()
     push_settings();
     sessions::load();   // (after push_settings(): its times are written as the settings say)
     cfg::on_change(&settings_changed);
+    // Again now the settings are read: where the engine starts only with the
+    // Devices section on (off Windows), the call above came before the setting
+    // was known and began nothing -- no phone was ever looked for at a start.
+    look_for_devices();
 
     // Whether there are files to paste, kept up to date by the system.
     sys::listen_clipboard();
@@ -7007,6 +7018,10 @@ int open_windows()
     return n;
 }
 
+// "The windows closed last", opened by their folders alone: how many more of
+// them are made before the one that was used last (-1: none is waited for).
+int g_start_front = -1;
+
 std::vector<std::string> session_windows()
 {
     std::vector<std::string> out;
@@ -7015,9 +7030,12 @@ std::vector<std::string> session_windows()
     // then one more window (main.dil opens start_path() when this is empty).
     const fx::PathStr  arg = argument_path();
     const int          how = sessions::start_choice();
-    if (how == 1 && arg.empty())
+    if (how == 1 && arg.empty()) {
         for (const fx::PathStr& f : session::last_windows())
             out.push_back(narrow(f));
+        // (The one used last comes forward once they are up: new_pane().)
+        g_start_front = session::last_front();
+    }
     if (how == 2 && (arg.empty() || cfg::b("sessions.autoSave"))) {
         out = sessions::start_windows();
         if (!out.empty() && !arg.empty())
@@ -7148,7 +7166,8 @@ int new_pane(const std::string& path)
             g_placed.erase(it);
         }
         asked.clear();
-    }
+    } else if (g_start_front >= 0 && !asked.empty() && g_start_front-- == 0)
+        given_front = true;
     // The session's window used last: the active one once its windows are up
     // (each new window takes the activation as it is shown; this comes after).
     if (given_front) {
@@ -7229,7 +7248,7 @@ void close_pane(int pane)
     // "tree.keepOpen" is on, so switching it on brings back the last ones).
     p->geo.tree_open = tree::open_rows(pane);
     session::update(p->slot, p->geo);
-    session::release(p->slot, p->geo, p->path);
+    session::release(p->slot, p->geo, p->path, front_slot(true));
     // The windows still open (this one is closed already): counted once.
     const int open = open_windows();
     sessions::window_closed(p->slot, p->path, p->geo, p->minimized, open > 0);
@@ -9934,6 +9953,28 @@ void drag_on(int pane, int zone, int row)
     p->drop_to     = to;
     p->st.dropRow  = list_row;
     p->st.dropTree = tree_row;
+    // What a drop here would do with no key held, for the window's DropArea to
+    // say (the pointer shows it, and the program dragged from is told): a
+    // move within a volume, a copy to another -- drop_here()'s rule. Known for
+    // rows of Filo's own and where the desktop says what another program's
+    // drag carries before it is let go (dil::external_drag_files(): Wayland).
+    // The volumes are asked once for a place, not at every move.
+    int act = 0;
+    if (!to.empty() && !p->drop_pin && !bin::is_top(to)) {
+        static fx::PathStr s_to, s_first;
+        static int         s_act = 0;
+        const std::vector<std::string> theirs = dil::external_drag_files();
+        const fx::PathStr first = !theirs.empty() ? widen(theirs[0]) : !g_dragged.empty() ? g_dragged[0] : fx::PathStr();
+        if (!first.empty()) {
+            if (s_to != to || s_first != first) {
+                s_to    = to;
+                s_first = first;
+                s_act   = disks::same_volume(first, to) ? 2 : 1;
+            }
+            act = s_act;
+        }
+    }
+    p->st.dropAct = act;
 }
 
 bool drop_pins(int pane)
@@ -10013,6 +10054,7 @@ void drag_left(int pane)
     p->drop_to.clear();
     p->drop_pin    = false;
     p->st.dragging = false;
+    p->st.dropAct  = 0;
     p->st.dropRow  = -1;
     p->st.dropTree = -1;
 }
@@ -11291,6 +11333,18 @@ void drop_here(int pane, const std::vector<std::string>& files)
         return;   // (let go where it was picked up)
     if (!drop_files(pane, paths, dest, move))
         note(pane, "Nothing can be dropped here", 3000);
+}
+
+// A drop that carries a text and no files. A phone's or camera's rows dragged
+// out of a window of Filo's say only their addresses, as text no other program
+// reads (src/posix/dnd_posix.cpp): those are Filo's own, and the rows kept at
+// the drag's start are dropped. Any other text is not for a file manager.
+void drop_text(int pane, const std::string& text)
+{
+    if (text.compare(0, 12, "filo-device:") == 0)
+        drop_here(pane, {});
+    else
+        drag_left(pane);
 }
 
 bool path_within(const fx::PathStr& path, const fx::PathStr& folder)

@@ -79,14 +79,18 @@ Geo place(int slot, const Geo* active);
 // The window moved, was sized, maximised, or its tree shown or hidden.
 void update(int slot, const Geo& g);
 
-// The window closed, showing `folder`.
-void release(int slot, const Geo& g, const fx::PathStr& folder);
+// The window closed, showing `folder`. `front`: the number of the window
+// used last as this one closes (-1: not known) -- kept from the first of the
+// closes that end Filo, while every window is still up.
+void release(int slot, const Geo& g, const fx::PathStr& folder, int front = -1);
 
 // The last window closed: everything is written now.
 void end();
 
-// The folders of the windows that were closed together when Filo last ended.
+// The folders of the windows that were closed together when Filo last ended,
+// and which of them was the one used last (-1: not known).
 std::vector<fx::PathStr> last_windows();
+int                      last_front();
 
 fx::PathStr  last_folder();
 void         set_last_folder(const fx::PathStr& folder);

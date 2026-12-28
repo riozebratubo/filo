@@ -188,6 +188,12 @@ public:
     std::unordered_map<PathStr, bool>     closeby;      // cut to three folders -> came, went or renamed
     std::unordered_set<PathStr>           deep_paths;
     std::unordered_set<PathStr>           came;
+    // The folder's own names that went (removed, or renamed away) since the
+    // last hand-over. One of them found all the same is asked for by its exact
+    // spelling: on a volume that finds names whatever their case (FAT, exFAT,
+    // NTFS, a case-folding folder) "a.txt" renamed "A.txt" is still found as
+    // "a.txt", and its row stayed beside the new one.
+    std::unordered_set<PathStr>           went;
     bool              deep_over = false;
     bool              overflow  = false;
     bool              relist    = false;
@@ -215,6 +221,23 @@ public:
         const auto due1 = last_at + std::chrono::milliseconds(kQuietMs);
         const auto due2 = first_at + std::chrono::milliseconds(kMostMs);
         return due1 < due2 ? due1 : due2;
+    }
+
+    // Whether `folder` has an entry spelled exactly `name` (it is read through:
+    // asked only for a name that went and is found all the same).
+    static bool spelled_so(const PathStr& folder, const PathStr& name)
+    {
+        DIR* d = ::opendir(folder.c_str());
+        if (!d)
+            return false;
+        bool found = false;
+        while (const struct dirent* e = ::readdir(d))
+            if (name == e->d_name) {
+                found = true;
+                break;
+            }
+        ::closedir(d);
+        return found;
     }
 
     // One change: `path` (under the watched folder: "a.txt", "sub/a.txt")
@@ -330,7 +353,9 @@ public:
         const PathStr base = dir == "/" ? dir : dir + "/";
         if (!overflow) {
             for (const PathStr& name : names) {
-                if (listing_append(b->present, base + name)) {
+                if (went.count(name) && !spelled_so(dir, name))
+                    b->gone.push_back(name);
+                else if (listing_append(b->present, base + name)) {
                     if (came.count(name))
                         b->added.push_back(name);
                 } else
@@ -380,6 +405,7 @@ public:
         closeby.clear();
         deep_paths.clear();
         came.clear();
+        went.clear();
         deep_over = false;
         overflow  = false;
         relist    = false;
@@ -439,9 +465,15 @@ public:
             dil::log_info("filo", "watch: no inotify (%d): folders are not followed", errno);
             return false;
         }
-        std::string text;
-        if (os::read_file("/proc/sys/fs/inotify/max_user_watches", text, 64))
-            limit = std::max<size_t>(1024, (size_t)strtoull(text.c_str(), nullptr, 10) / 2);
+        // (Read here: a /proc file says its size is 0, and os::read_file() goes by the size.)
+        const int max_fd = ::open("/proc/sys/fs/inotify/max_user_watches", O_RDONLY | O_CLOEXEC);
+        if (max_fd >= 0) {
+            char          text[64] = {};
+            const ssize_t n        = ::read(max_fd, text, sizeof text - 1);
+            ::close(max_fd);
+            if (n > 0 && strtoull(text, nullptr, 10) > 0)
+                limit = std::max<size_t>(1024, (size_t)strtoull(text, nullptr, 10) / 2);
+        }
         wake = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
         std::thread([this] { run(); }).detach();
         std::thread([this] { walk(); }).detach();
@@ -605,9 +637,14 @@ public:
             if (job.look) {
                 std::lock_guard<std::mutex> lock(job.w->pm);
                 size_t                      kept = 0;
-                for (PathStr& n : found)
-                    if (!job.w->polled.count(job.rel.empty() ? n : job.rel + "/" + n))
-                        found[kept++] = std::move(n);
+                for (size_t i = 0; i < found.size(); ++i)
+                    if (!job.w->polled.count(job.rel.empty() ? found[i] : job.rel + "/" + found[i])) {
+                        // (Not onto itself: a text moved to where it is is left empty,
+                        // and an empty name is the folder itself, read again without end.)
+                        if (kept != i)
+                            found[kept] = std::move(found[i]);
+                        ++kept;
+                    }
                 found.resize(kept);
             }
             std::lock_guard<std::mutex> lock(m);
@@ -813,6 +850,15 @@ public:
                 }
                 continue;
             }
+            // A folder removed in one above it (where the mask hears names): it may
+            // be the watch's own, or one on the way to it. Its own "removed" is not
+            // said while a handle is kept on it (the kernel says it when the last
+            // one lets go), so a window stayed in a folder that was no more.
+            if (s.above && is_dir && (ev.mask & (IN_DELETE | IN_MOVED_FROM))) {
+                w.ask_where = true;
+                w.touch();
+                continue;
+            }
             if (s.above || leaf.empty())
                 continue;
             const bool came = (ev.mask & (IN_CREATE | IN_MOVED_TO)) != 0;
@@ -821,6 +867,12 @@ public:
                 continue;
             const PathStr path = s.rel.empty() ? leaf : s.rel + "/" + leaf;
             w.take_one(came, came || went, path);
+            if (s.rel.empty()) {
+                if (went)
+                    w.went.insert(leaf);
+                else if (came)
+                    w.went.erase(leaf);
+            }
             w.touch();
             if (w.subtree && is_dir) {
                 if (went)
@@ -867,8 +919,9 @@ Handle start(const PathStr& dir_in, bool subtree, Sink sink, bool paths, bool fo
     if (p.subscribe(w, dir, PathStr(), false, folders_only ? kFolders : kFull) < 0)
         return nullptr;
     if (!folders_only)
-        for (size_t cut = dir.find_last_of('/'); cut != PathStr::npos && cut > 0; cut = dir.find_last_of('/', cut - 1))
-            p.subscribe(w, dir.substr(0, cut), PathStr(), true, kAbove);
+        // (The folder it is in also says when a folder is removed there: see take().)
+        for (size_t cut = dir.find_last_of('/'), first = cut; cut != PathStr::npos && cut > 0; cut = dir.find_last_of('/', cut - 1))
+            p.subscribe(w, dir.substr(0, cut), PathStr(), true, cut == first ? kAbove | IN_DELETE : kAbove);
     p.all.push_back(w);
     if (subtree)
         p.queue_walk(w, PathStr(), false);

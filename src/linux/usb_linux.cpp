@@ -25,6 +25,7 @@
 #include <thread>
 
 #include <dirent.h>
+#include <signal.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
@@ -256,8 +257,9 @@ void let_go_kio(const std::string& who)
           "org.qtproject.Qt.QCoreApplication.quit" }, nullptr);
 }
 
-// The program that has the device open (another one of this user's), "" unknown.
-std::string holder_of(const std::string& node)
+// The program that has the device open (another one of this user's), "" unknown;
+// `pid`, when asked for, its process.
+std::string holder_of(const std::string& node, pid_t* pid = nullptr)
 {
     const pid_t self = ::getpid();
     for (const std::string& name : names_in("/proc")) {
@@ -267,11 +269,31 @@ std::string holder_of(const std::string& node)
         for (const std::string& fd : names_in(fds)) {
             char          to[256];
             const ssize_t n = ::readlink((fds + "/" + fd).c_str(), to, sizeof to - 1);
-            if (n > 0 && std::string(to, (size_t)n) == node)
+            if (n > 0 && std::string(to, (size_t)n) == node) {
+                if (pid)
+                    *pid = (pid_t)atoi(name.c_str());
                 return sys_text("/proc/" + name + "/comm");
+            }
         }
     }
     return std::string();
+}
+
+// gvfs keeps each phone by a process of its own ("gvfsd-mtp", "gvfsd-gphoto2":
+// one a mount). Unmounting it -- `gio mount -u`, the file manager's Eject --
+// ends with a reset of the device (libmtp's way of closing one), and a phone
+// answers a reset by coming back as what it is set to be when plugged in:
+// most as "charging only", with no files to hand over, and the others as a
+// phone the desktop mounts again before Filo has it. So that process is ended
+// instead: the kernel closes the device with it, nothing is reset, the
+// desktop's phone folder goes, and Filo claims the device. (Seen with a
+// Xiaomi on GNOME 50, 2026-12-28.)
+bool is_gvfs_mount(const std::string& who) { return who.compare(0, 6, "gvfsd-") == 0; }
+
+void let_go_gvfs(pid_t pid)
+{
+    if (pid > 1)
+        ::kill(pid, SIGTERM);
 }
 
 // ---- a device taken ------------------------------------------------------------------
@@ -458,9 +480,12 @@ Pipe* open(const PathStr& id, bool ask, Why& why, PathStr& said, bool& can_ask)
             ::ioctl(fd, USBDEVFS_IOCTL, &off);
             mine = claim(fd, spot->interface);
         } else if (ask) {
-            const std::string who = holder_of(spot->node);
+            pid_t             pid = 0;
+            const std::string who = holder_of(spot->node, &pid);
             if (is_kio(who))
                 let_go_kio(who);
+            else if (is_gvfs_mount(who))
+                let_go_gvfs(pid);
             else
                 let_go(spot->node);
             for (int i = 0; i < 30 && !(mine = claim(fd, spot->interface)) && errno == EBUSY; ++i)
@@ -472,7 +497,7 @@ Pipe* open(const PathStr& id, bool ask, Why& why, PathStr& said, bool& can_ask)
         if (error == EBUSY) {
             const std::string who = holder_of(spot->node);
             why     = Why::Held;
-            // (gvfs's mount: `gio mount -u` ejects it; KDE's helper is asked to end.)
+            // (gvfs's mount: its process is ended; KDE's helper is asked to end.)
             can_ask = who.compare(0, 5, "gvfsd") == 0 || is_kio(who);
             said = (who.empty() ? std::string("Another program") : "Another program (" + who + ")") +
                    " is using this device. Eject it there, or close that program: Filo takes the device then";

@@ -35,6 +35,8 @@ std::vector<bool>         g_used;
 std::vector<Geo>          g_closed;     // places windows closed at, the newest last
 std::vector<Closed>       g_closing;    // this run's closes, in order
 std::vector<fx::PathStr>  g_last;       // the last session's windows
+int                       g_last_front = -1;   // ...and which was used last
+int                       g_end_front  = -1;   // the number of the window used last, when the end's closes began
 fx::PathStr               g_last_folder;
 std::vector<fx::PathStr>  g_slot_folders;   // by window number: the folder it showed last
 std::vector<fx::PathStr>  g_pins;          // the Pinned section, once the user changed it
@@ -157,6 +159,7 @@ struct Snap
 {
     std::vector<Geo>          slots, closed;
     std::vector<fx::PathStr>  last;
+    int                       last_front = -1;
     fx::PathStr               last_folder;
     std::vector<fx::PathStr>  slot_folders;
     std::vector<View>         views;
@@ -176,6 +179,7 @@ Snap snap()
     s.slots       = g_slots;
     s.closed      = g_closed;
     s.last        = g_last;
+    s.last_front  = g_last_front;
     s.last_folder = g_last_folder;
     s.slot_folders = g_slot_folders;
     s.views      = g_views;
@@ -210,6 +214,7 @@ void write(const Snap& s)
     root.set("places", slots);
     root.set("closed", closed);
     root.set("lastWindows", last);
+    root.set("lastFront", dil::json::Value(s.last_front));
     root.set("lastFolder", dil::json::Value(narrow(s.last_folder)));
     dil::json::Value slot_folders = dil::json::array();
     for (const fx::PathStr& f : s.slot_folders)
@@ -341,6 +346,9 @@ void load()
     for (const dil::json::Value& v : root["lastWindows"])
         if (v.is_string())
             g_last.push_back(widen(v.str()));
+    g_last_front = (int)root["lastFront"].to_int(-1);
+    if (g_last_front >= (int)g_last.size())
+        g_last_front = -1;
     g_last_folder = widen(root["lastFolder"].to_string());
     for (const dil::json::Value& v : root["windowFolders"])
         g_slot_folders.push_back(v.is_string() ? widen(v.str()) : fx::PathStr());
@@ -773,7 +781,7 @@ void update(int slot, const Geo& g)
     save_soon();
 }
 
-void release(int slot, const Geo& g, const fx::PathStr& folder)
+void release(int slot, const Geo& g, const fx::PathStr& folder, int front)
 {
     if (slot >= 0 && slot < (int)g_used.size())
         g_used[(size_t)slot] = false;
@@ -786,6 +794,9 @@ void release(int slot, const Geo& g, const fx::PathStr& folder)
     c.folder = folder;
     c.slot   = slot;
     c.at     = os::ticks_ms();
+    // The first close of what may be the end (none within five seconds before).
+    if (g_closing.empty() || c.at - g_closing.back().at > 5000)
+        g_end_front = front;
     // end() takes only those closed within five seconds of the last: older
     // ones are let go (every window closed in a run was kept until Filo ended).
     g_closing.erase(std::remove_if(g_closing.begin(), g_closing.end(),
@@ -807,14 +818,19 @@ void end()
             if (final - c.at <= 5000)
                 kept.push_back(c);
         std::stable_sort(kept.begin(), kept.end(), [](const Closed& a, const Closed& b) { return a.slot < b.slot; });
-        for (const Closed& c : kept)
+        g_last_front = -1;
+        for (const Closed& c : kept) {
+            if (c.slot == g_end_front)
+                g_last_front = (int)g_last.size();
             g_last.push_back(c.folder);
+        }
     }
     g_save.cancel();
     write(snap());   // here and now: Filo may end right after
 }
 
 std::vector<fx::PathStr> last_windows() { return g_last; }
+int                      last_front() { return g_last_front; }
 
 fx::PathStr last_folder() { return g_last_folder; }
 

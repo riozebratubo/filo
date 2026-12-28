@@ -12,6 +12,7 @@
 
 #include "dil/runtime/dil_screen.h"
 
+#include <atomic>
 #include <mutex>
 
 namespace fx {
@@ -23,6 +24,7 @@ std::mutex           g_m;
 std::vector<PathStr> g_paths;
 bool                 g_cut = false;
 std::string          g_text;   // what was put on the system's clipboard for them
+std::atomic<uint32_t> g_puts{ 0 };
 
 } // namespace
 
@@ -40,9 +42,13 @@ bool to_clipboard(const std::vector<PathStr>& paths, bool cut)
         g_cut   = cut;
         g_text  = text;
     }
+    ++g_puts;   // (before the look below: Linux tells this put from a text already there by it)
     ops::clip_serial();   // (the change is Filo's own: looked at now, not taken for another program's later)
     return true;
 }
+
+// How many times items were put there (src/linux/bridge_linux.cpp's offered()).
+uint32_t puts_posix() { return g_puts.load(); }
 
 // (The frame thread's, as the clipboard is.)
 bool on_clipboard()

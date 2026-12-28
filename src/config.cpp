@@ -74,7 +74,13 @@ const Def kDefs[] = {
     { "nav.return", "General", "Coming back to a folder", "Backspace, Back and Forward: the item you were on, at the same height on screen as you left it (wherever the folder's order has moved it since), or the same scroll position as before.", Choice, 0, 0, 0,
       "The item at the same height|The same scroll position" },
     // (Follow Windows was a switch of its own, wheel.followWindows: parse_file.)
-    { "wheel.speed", "General", "Mouse wheel speed", "How far a notch scrolls. Follow {system}: {wheel follows}. 1x is a seventh of the list's height.", Choice, 3, 0, 0,
+    { "wheel.speed", "General", "Mouse wheel speed", "How far a notch scrolls. Follow {system}: {wheel follows}. 1x is a seventh of the list's height.", Choice,
+#if defined(__linux__)
+      0,   // (as the desktop's other programs scroll: what a Linux user's hand expects)
+#else
+      3,
+#endif
+      0, 0,
       "Follow {system}|1x|1.5x|2x|3x|4x" },
     { "watch.mode", "General", "How folders are followed", "How a window hears what changes in the folder it shows. A handle of its own: the folder is kept open -- reliable everywhere, but while a window shows a folder no other program can rename or move the folders above it (Filo's own operations can). The drive's root: nothing is kept open inside folders; each drive is listened to once, for all its windows, and every file change on that drive passes through Filo. The change journal: nothing is kept open either; Windows' own record of changes is read (NTFS drives; one without it goes by its root). It gives no names, so Filo asks each changed file's name, and reads the folder again when a file is gone before it could. Shares always keep a handle of their own. The tree is not affected.", Choice, 0, 0, 0,
       "A handle of its own on each folder|The drive's root|The change journal (NTFS)" },
@@ -105,9 +111,9 @@ const Def kDefs[] = {
     { "list.rowHeight", "File list", "Row height", "The height of a row of the file list and the tree (never less than the text size needs).", Int, 28, 16, 64, "" },
     { "list.icons", "File list", "Icons", "{system's} own icon for each kind of file, or one plain glyph for files and one for folders (the leanest).", Choice, 0, 0, 0,
       "{system} icons|Plain glyphs" },
-    { "list.ownIcons", "File list", "Programs and shortcuts show their own icon", "Read from each .exe, .lnk and .ico when its row comes into view. Off: one icon a kind of file.", Bool, 1, 0, 0, "" },
+    { "list.ownIcons", "File list", "Programs and shortcuts show their own icon", "Read from each {own icons} when its row comes into view. Off: one icon a kind of file.", Bool, 1, 0, 0, "" },
     { "list.clickRename", "File list", "A click on a selected name renames it", "In the details view: a second, slow click on the name of the selected item lets it be typed, as F2 does. A double click still opens it.", Bool, 1, 0, 0, "" },
-    { "list.showHidden", "File list", "Show hidden items", "Files and folders with the Hidden attribute, drawn dimmed.", Bool, 1, 0, 0, "" },
+    { "list.showHidden", "File list", "Show hidden items", "{hidden items}, drawn dimmed.", Bool, 1, 0, 0, "" },
     { "list.showSystem", "File list", "Show system items", "Protected operating system files, drawn dimmed.", Bool, 0, 0, 0, "" },
     { "list.showExtensions", "File list", "Show file extensions", "\"report.pdf\" rather than \"report\".", Bool, 1, 0, 0, "" },
     { "list.zebra", "File list", "Zebra rows", "Every other row of the details view a shade apart, easier to follow across the columns. Its two colours are below.", Bool, 0, 0, 0, "" },
@@ -123,14 +129,14 @@ const Def kDefs[] = {
     { "sizes.calculate", "File list", "Calculate folder sizes", "Each folder's size is added up in the background when its parent is shown, and kept up to date while it is. The kinds of drive below say where.", Bool, 1, 0, 0, "" },
     { "sizes.ssd", "File list", "On SSDs", "Solid-state drives (and RAM disks): adding up a folder is quick.", Bool, 1, 0, 0, "", "sizes.calculate" },
     { "sizes.hdd", "File list", "On hard disks", "Spinning disks: adding up a large folder keeps the disk busy for a while.", Bool, 0, 0, 0, "", "sizes.calculate" },
-    { "sizes.network", "File list", "On network locations", "Shares and mapped drives: every folder is read over the network.", Bool, 0, 0, 0, "", "sizes.calculate" },
+    { "sizes.network", "File list", "On network locations", "{network places}: every folder is read over the network.", Bool, 0, 0, 0, "", "sizes.calculate" },
     { "sizes.threads", "File list", "Folder size threads", "How many folders are read at once while sizes are added up (one on a hard disk, where more are slower).", Int, 4, 1, 16, "", "sizes.calculate" },
     { "menu.hashes", "File list", "Hash entries in the items menu", "Copy hash (the Hash column's algorithm, of the selected files), Hashes... (one file's CRC-32, MD5, SHA-1 and SHA-256, worked out when its Compute button is pressed) and Compute hashes (the Hash column's, over its size limit too). The Menus page places them.", Bool, 1, 0, 0, "" },
     { "hashes.algorithm", "File list", "Hash column", "The algorithm of the Hash column when it is put in a folder's details view (the header's right-click menu; its Hash algorithm submenu changes a folder's own).", Choice, 0, 0, 0,
       "CRC-32|MD5|SHA-1|SHA-256" },
     { "hashes.maxMB", "File list", "Hash column: largest file (MB)", "Larger files show a dash in the Hash column; Hashes... works them out on request.", Int, 512, 1, 1048576, "" },
     { "hashes.hdd", "File list", "Hash column on hard disks", "Spinning disks: hashing keeps the disk busy while the column is shown. Off: a dash.", Bool, 0, 0, 0, "" },
-    { "hashes.network", "File list", "Hash column on network locations", "Shares and mapped drives: each file shown is read over the network. Off: a dash.", Bool, 0, 0, 0, "" },
+    { "hashes.network", "File list", "Hash column on network locations", "{network places}: each file shown is read over the network. Off: a dash.", Bool, 0, 0, 0, "" },
 
     // ---- Views
     { "view.mode", "Views", "View of a folder not seen before", "Details: a row each, with columns. List: names in columns. Icons: a grid of thumbnails.", Choice, 0, 0, 0,
@@ -814,8 +820,10 @@ ui::SettingRow row_of(const Def& d, bool with_category)
     // The texts picked rather than typed: a Browse button beside the field.
     if (strcmp(d.key, "start.custom") == 0)
         r.browse = 1;   // a folder
+#ifndef __APPLE__   // (a Mac's is typed: src/posix/commands_posix.cpp pick())
     else if (strcmp(d.key, "ui.fontOther") == 0)
         r.browse = 2;   // a font
+#endif
     if (d.kind == Choice)
         r.choices = split(os::worded(d.text).c_str());
     // Start folder's last choice, Overview, only while Overview is on; set to
@@ -867,6 +875,8 @@ bool offered(const Def& d)
         { "watch.mode", &os::Caps::watchModes },
         // This computer's own code page against the zip format's.
         { "ops.zipLegacyNames", &os::Caps::codePages },
+        // Items that are the system's own.
+        { "list.showSystem", &os::Caps::systemItems },
     };
     for (const auto& n : kNeeds)
         if (strcmp(d.key, n.key) == 0)
@@ -1072,8 +1082,11 @@ std::string s(const char* key)
     return it == g_texts.end() ? std::string() : it->second;
 }
 
-void set_int(const std::string& key, int v, const std::string& why)
+void set_int(const std::string& key_given, int v, const std::string& why)
 {
+    // (A copy: the key may be a settings row's own text, and what a change
+    // sets off can make the rows again while the key is still being read.)
+    const std::string key = key_given;
     const Def* d = def_of(key.c_str());
     if (!d || d->kind == Text)
         return;
@@ -1093,8 +1106,9 @@ void set_int(const std::string& key, int v, const std::string& why)
 
 void set_bool(const std::string& key, bool v, const std::string& why) { set_int(key, v ? 1 : 0, why); }
 
-void set_text(const std::string& key, const std::string& v, const std::string& why)
+void set_text(const std::string& key_given, const std::string& v_given, const std::string& why)
 {
+    const std::string key = key_given, v = v_given;   // (copies: see set_int())
     const Def* d = def_of(key.c_str());
     if (!d || d->kind != Text || g_texts[key] == v)
         return;

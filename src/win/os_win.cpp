@@ -93,6 +93,7 @@ const Caps& caps()
         w.textRender       = true;
         w.watchModes       = true;
         w.codePages        = true;
+        w.systemItems      = true;
         return w;
     }();
     return c;
@@ -115,6 +116,9 @@ const Words& words()
         t.kept     = "In your Roaming application data. A settings.json put beside the program makes a portable copy.";
         t.upElse   = " (else to Windows' This PC)";
         t.binNames = "gets the bin's own file names";
+        t.ownIcons = ".exe, .lnk and .ico";
+        t.hidden   = "Files and folders with the Hidden attribute";
+        t.network  = "Shares and mapped drives";
         return t;
     }();
     return w;

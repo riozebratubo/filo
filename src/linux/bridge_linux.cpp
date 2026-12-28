@@ -55,6 +55,12 @@
 extern char** environ;
 
 namespace fx {
+namespace devclip {
+uint32_t puts_posix();   // src/posix/devclip_posix.cpp: how many times a device's items were put on the clipboard
+}
+} // namespace fx
+
+namespace fx {
 namespace ops {
 void clip_watch();   // (below: the clipboard looked at from then on)
 }
@@ -642,8 +648,8 @@ void* native_window(const void* window) { return const_cast<void*>(window); }
 // system's own menu alone, which only Windows has.)
 bool  to_screen(void*, double, double, int&, int&) { return false; }
 
-bool shift_down() { return (dil::input::held_modifiers() & dil::keys::ShiftModifier) != 0; }
-bool ctrl_down() { return (dil::input::held_modifiers() & dil::keys::ControlModifier) != 0; }
+bool shift_down() { return (dil::input::held_modifiers_app() & dil::keys::ShiftModifier) != 0; }
+bool ctrl_down() { return (dil::input::held_modifiers_app() & dil::keys::ControlModifier) != 0; }
 
 } // namespace sys
 } // namespace bridge
@@ -734,6 +740,10 @@ bool has(const std::vector<std::string>& types, const char* type)
 }
 
 // What the clipboard offers now, as one text: different once anything else is put there.
+// A phone's items are put there as plain text (src/posix/devclip_posix.cpp), which
+// offers the kinds any text does: over a text already there -- a path copied as
+// text, the empty one clip_clear() leaves, what a remote desktop's clipboard keeps
+// -- nothing was seen to change, and Paste stayed off for them. Their count says it.
 std::string offered()
 {
     lx::Display* d = lx::current_display();
@@ -741,6 +751,7 @@ std::string offered()
     if (d)
         for (const std::string& t : d->clipboard_types())
             out += t + "\n";
+    out += "devices " + std::to_string(devclip::puts_posix()) + "\n";
     return out;
 }
 

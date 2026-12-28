@@ -157,6 +157,9 @@ const Words& words()
                      ".AppImage file, for one -- makes a portable copy.";
         t.upElse   = "";   // (nowhere: "/" has nothing above it)
         t.binNames = "gets the files where the Trash keeps them";
+        t.ownIcons = "launcher (.desktop file)";
+        t.hidden   = "Files and folders whose name starts with a dot";
+        t.network  = "Shares and other places mounted from the network (NFS, SMB, SSH)";
         t.devicesTaken = " While Filo has a device no other program does. One the desktop's own phone folder holds (GNOME's "
                          "mounts every phone as it is plugged in) is ejected there only after you say yes, and a device another "
                          "program keeps is shown with who holds it. Off: Filo leaves phones and cameras to the desktop.";
@@ -559,11 +562,44 @@ bool remove_file(const PathStr& path) { return ::unlink(path.c_str()) == 0 ? tru
 bool make_dir(const PathStr& path) { return ::mkdir(path.c_str(), 0777) == 0 ? true : fail(); }
 bool remove_dir(const PathStr& path) { return ::rmdir(path.c_str()) == 0 ? true : fail(); }
 
+// (src/posix/os_posix.h. Not two names of one file on a volume that tells
+// them apart -- hard links: those have more than one link, and a folder has
+// no second name.)
+bool same_item_respelled(const PathStr& from, const PathStr& to)
+{
+    if (from == to)
+        return false;
+    struct stat a, b;
+    if (::lstat(from.c_str(), &a) != 0 || ::lstat(to.c_str(), &b) != 0)
+        return false;
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino && (S_ISDIR(a.st_mode) || a.st_nlink == 1);
+}
+
+int respell(const PathStr& from, const PathStr& to)
+{
+    const PathStr aside = to + ".filo-" + std::to_string((long)::getpid()) + "-case";
+    if (::rename(from.c_str(), aside.c_str()) != 0)
+        return errno;
+    if (::rename(aside.c_str(), to.c_str()) != 0) {
+        const int e = errno;
+        ::rename(aside.c_str(), from.c_str());
+        return e;
+    }
+    return 0;
+}
+
 bool rename(const PathStr& from, const PathStr& to)
 {
 #if defined(__linux__) && defined(SYS_renameat2)
     if (::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), 1 /* RENAME_NOREPLACE */) == 0)
         return true;
+    if (errno == EEXIST && same_item_respelled(from, to)) {
+        const int e = respell(from, to);
+        if (e == 0)
+            return true;
+        errno = e;
+        return fail();
+    }
     if (errno != ENOSYS && errno != EINVAL)
         return fail();
 #endif

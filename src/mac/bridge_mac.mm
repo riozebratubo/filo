@@ -548,8 +548,8 @@ bool  to_screen(void*, double, double, int&, int&) { return false; }
 // Windows has Shift), Option copies (where Windows has Ctrl). DIL names
 // Command "Control" (a shortcut written Ctrl+C is Command+C here) and Option
 // "Alt".
-bool shift_down() { return (dil::input::held_modifiers() & dil::keys::ControlModifier) != 0; }
-bool ctrl_down() { return (dil::input::held_modifiers() & dil::keys::AltModifier) != 0; }
+bool shift_down() { return (dil::input::held_modifiers_app() & dil::keys::ControlModifier) != 0; }
+bool ctrl_down() { return (dil::input::held_modifiers_app() & dil::keys::AltModifier) != 0; }
 
 } // namespace sys
 } // namespace bridge

@@ -36,6 +36,7 @@ const Caps& caps()
         // The usual volume finds "A" for "a" (and keeps the case it was made
         // with); one formatted otherwise says so itself (src/mac/mac.h folds_names).
         w.caseSensitive  = false;
+        w.systemItems    = true;    // src/posix/os_posix.cpp: .DS_Store and the like
         return w;
     }();
     return c;
@@ -60,6 +61,9 @@ const Words& words()
         t.kept     = "In your Library's Application Support folder.";
         t.upElse   = "";   // (nowhere: "/" has nothing above it)
         t.binNames = "gets the files where the Trash keeps them";
+        t.ownIcons = "application, and each .icns, .webloc and .inetloc file,";
+        t.hidden   = "Files and folders whose name starts with a dot";
+        t.network  = "Shares and other network volumes";
         t.devicesTaken = " While Filo has a device no other program does (Android File Transfer, Image Capture). One "
                          "another program keeps is shown with that said, and asked for only after you say yes. Off: Filo "
                          "leaves phones and cameras alone.";

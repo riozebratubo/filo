@@ -252,6 +252,7 @@ struct Caps
     bool textRender      = false;   // a choice of who draws the letters (DirectWrite, ClearType, GDI)
     bool watchModes      = false;   // a choice of how a folder is followed (a handle, the drive's root, the change journal)
     bool openWith        = false;   // Filo's own menu lists the programs that open an item (src/openwith.h)
+    bool systemItems     = false;   // some items are the system's own, out of sight unless asked for (a setting; none on Linux)
     bool codePages       = false;   // the computer has a code page of its own, for names written before UTF-8 (a choice for old zips)
     bool dilDrops        = false;   // drops come through DIL's DropArea, drags go out by its host (no drop target of Filo's own)
 };
@@ -278,6 +279,9 @@ struct Words
     const char* kept     = "";   // the About page: where Filo's files are when they are not beside the program
     const char* upElse   = "";   // "{up else}": where Up from a root goes without the Overview ("" where there is nowhere)
     const char* binNames = "";   // what a command also offered inside the bin is given there (the commands editor's switch)
+    const char* ownIcons = "";   // "{own icons}": the files that carry their own picture ("Read from each ...")
+    const char* hidden   = "";   // "{hidden items}": what a hidden item is here
+    const char* network  = "";   // "{network places}": what a place read over the network is called
     const char* devicesTaken = ""; // "{devices taken}": what the Devices section's hint adds where Filo has a device to itself ("" elsewhere)
 };
 const Words& words();
@@ -329,6 +333,9 @@ inline std::string worded(const char* text)
                   { "{bar hint}", w.barHint },
                   { "{up else}", w.upElse },
                   { "{devices taken}", w.devicesTaken },
+                  { "{own icons}", w.ownIcons },
+                  { "{hidden items}", w.hidden },
+                  { "{network places}", w.network },
                   { "{fonts}", fonts().names },
                   { "{font other}", fonts().other } };
     std::string out;

@@ -141,6 +141,9 @@ struct PaneState
     dragY: real
     dropRow: int
     dropTree: int
+    // What a drop there would do with no key held: 0 not known, 1 copy, 2 move
+    // (Dil.CopyAction, Dil.MoveAction: the DropArea's preferredAction).
+    dropAct: int
     // A line for the status bar: "Undone: copy of 3 items", "Queued: ...".
     note: string
     noteSerial: int
@@ -993,6 +996,7 @@ global Fx
     function dragAt(pane: int, x: real, y: real) native { fx::bridge::drag_at(pane, (float)x, (float)y); }
     function dragLeft(pane: int) native { fx::bridge::drag_left(pane); }
     function dropHere(pane: int, paths: list<string>) native { fx::bridge::drop_here(pane, paths); }
+    function dropText(pane: int, text: string) native { fx::bridge::drop_text(pane, text); }
     // "Open with" (Caps.openWith): the programs for an item, by name; and the
     // rows opened with the one at `index` of the names last asked for.
     function openWithNames(path: string, folder: bool) -> list<string> native { return fx::bridge::open_with_names(path, folder); }
