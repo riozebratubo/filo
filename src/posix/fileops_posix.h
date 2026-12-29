@@ -18,6 +18,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
+#include <vector>
 
 namespace fx {
 namespace pfile {
@@ -78,9 +80,14 @@ public:
     int remove_item(const PathStr& path);
     int rename_item(const PathStr& from, const PathStr& to, bool replace);
     int set_meta(const PathStr& path, const Meta& m);
+    // A folder's names ("." and ".." left out), and what an item is (its mode,
+    // as lstat says it): for a folder that is closed to the user.
+    int list_dir(const PathStr& path, std::vector<PathStr>& names);
+    int stat_item(const PathStr& path, uint32_t& mode);
 
 private:
-    int call(char op, const PathStr& a, const PathStr& b, uint32_t flags, const Meta* m, const Step* step);
+    int call(char op, const PathStr& a, const PathStr& b, uint32_t flags, const Meta* m, const Step* step,
+             std::string* data = nullptr);
 
     pid_t pid_ = 0;
     int   to_  = -1, from_ = -1;

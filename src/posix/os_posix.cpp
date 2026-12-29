@@ -600,7 +600,17 @@ bool same_item_respelled(const PathStr& from, const PathStr& to)
 
 int respell(const PathStr& from, const PathStr& to)
 {
-    const PathStr aside = to + ".filo-" + std::to_string((long)::getpid()) + "-case";
+    // (A short name of its own in the folder: the new name with more after
+    // it was too long a name where the new one was near the 255 bytes a name
+    // may have, and the rename was refused.)
+    static std::atomic<unsigned> serial{ 0 };
+    const size_t                 cut = to.find_last_of('/');
+    PathStr                      aside;
+    struct stat                  st;
+    do
+        aside = to.substr(0, cut == PathStr::npos ? 0 : cut + 1) + ".filo-" + std::to_string((long)::getpid()) + "-" +
+                std::to_string(++serial) + "-case";
+    while (::lstat(aside.c_str(), &st) == 0);
     if (::rename(from.c_str(), aside.c_str()) != 0)
         return errno;
     if (::rename(aside.c_str(), to.c_str()) != 0) {

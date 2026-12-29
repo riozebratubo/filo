@@ -15,10 +15,12 @@
 #include <string>
 #include <vector>
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
 #include <unistd.h>
@@ -233,7 +235,8 @@ int copy_bytes(int in, int out, uint64_t off, uint64_t size, const Step& step, b
     // The whole file as the original's own blocks, where the volume can.
     if (off == 0 && size > 0 && ::ioctl(out, FICLONE, in) == 0)
         return told(size);
-    bool by_kernel = true;
+    bool by_kernel     = true;
+    bool kernel_copied = false;   // its own copy has brought something
 #else
     bool by_kernel = false;
 #endif
@@ -314,6 +317,15 @@ int copy_bytes(int in, int out, uint64_t off, uint64_t size, const Step& step, b
                     return errno;
                 continue;
             }
+            // Nothing by its first call: a file the kernel makes up as it is
+            // read (/proc, /sys) says it is empty, and kernels 5.3 to 5.18
+            // answered "the end" and copied nothing -- an empty copy, said to
+            // be done. Read through instead, which ends at its real end.
+            if (n == 0 && !kernel_copied) {
+                by_kernel = false;
+                continue;
+            }
+            kernel_copied = kernel_copied || n > 0;
         }
 #endif
         if (!by_kernel) {
@@ -423,6 +435,11 @@ int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step
         made = out >= 0;
     } else if (flags & kResume) {
         out = ::open(dst.c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+        // (Its first part taken away meanwhile: begun again, not "not found".)
+        if (out < 0 && errno == ENOENT) {
+            out  = ::open(dst.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+            made = out >= 0;
+        }
         struct stat part;
         if (out >= 0 && (::fstat(out, &part) != 0 || !S_ISREG(part.st_mode) || (uint64_t)part.st_size > (uint64_t)st.st_size)) {
             ::close(out);
@@ -493,8 +510,20 @@ int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step
             // was, where that is this user's to give. Where the folder takes
             // no new file -- only the file itself may be written -- it is
             // written over as before: there is no other way.)
-            part = part_beside(dst);
-            out  = ::open(part.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+            // One nobody may write is not replaced unasked: refused, as
+            // writing over it was (the rename asks nothing of the file).
+            if (::faccessat(AT_FDCWD, dst.c_str(), W_OK, AT_EACCESS) != 0) {
+                const int e = errno;
+                ::close(in);
+                return e;
+            }
+            // Where the volume has no room for both it is written over as
+            // before: a large file replaced on a nearly full volume said
+            // "no space" though the new one fits in the old one's place.
+            struct statvfs vfs;
+            const bool     room = ::statvfs(dst.c_str(), &vfs) != 0 || (uint64_t)vfs.f_bavail * vfs.f_frsize >= (uint64_t)st.st_size;
+            part                = room ? part_beside(dst) : PathStr();
+            out                 = room ? ::open(part.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600) : -1;
             if (out < 0)
                 part.clear();
             else if (!(flags & kKeepOwner))
@@ -654,7 +683,8 @@ int set_meta(const PathStr& path, const Meta& m)
 // flags, two paths (each a length and its bytes) and a Meta; the answer is
 // 'R' and the errno. A copy says 'P' and the bytes so far as it goes, and
 // waits each time for 'g' (go on), 'c' (stop, the partial copy removed) or
-// 's' (stop, kept).
+// 's' (stop, kept). What was asked for -- a folder's names, an item's mode --
+// goes before the answer: 'D', its length and its bytes.
 
 namespace {
 
@@ -718,6 +748,40 @@ bool read_whole(int fd, void* to, size_t len)
         case 'x': e = remove_item(a); break;
         case 'r': e = rename_item(a, b, (w.flags & 1) != 0); break;
         case 's': e = set_meta(a, w.meta); break;
+        case 'l':
+        case 't': {
+            std::string data;
+            if (w.op == 'l') {
+                // The folder's names, each with its end.
+                if (DIR* d = ::opendir(a.c_str())) {
+                    errno = 0;
+                    while (const dirent* de = ::readdir(d)) {
+                        const char* n = de->d_name;
+                        if (n[0] == '.' && (n[1] == 0 || (n[1] == '.' && n[2] == 0)))
+                            continue;
+                        data.append(n, strlen(n) + 1);
+                    }
+                    e = errno;
+                    ::closedir(d);
+                } else
+                    e = errno;
+            } else {
+                struct stat st;
+                e = ::lstat(a.c_str(), &st) == 0 ? 0 : errno;
+                if (e == 0) {
+                    const uint32_t mode = (uint32_t)st.st_mode;
+                    data.assign((const char*)&mode, sizeof mode);
+                }
+            }
+            if (e == 0) {
+                const uint32_t len = (uint32_t)data.size();
+                std::string    head(1, 'D');
+                head.append((const char*)&len, sizeof len);
+                if (!write_whole(1, head.data(), head.size()) || !write_whole(1, data.data(), data.size()))
+                    ::_exit(0);
+            }
+            break;
+        }
         default: break;
         }
         char          msg[1 + sizeof(int32_t)];
@@ -1096,7 +1160,8 @@ void Elevated::close()
     pid_ = 0;
 }
 
-int Elevated::call(char op, const PathStr& a, const PathStr& b, uint32_t flags, const Meta* m, const Step* step)
+int Elevated::call(char op, const PathStr& a, const PathStr& b, uint32_t flags, const Meta* m, const Step* step,
+                   std::string* data)
 {
     if (!ok())
         return EPERM;
@@ -1134,6 +1199,22 @@ int Elevated::call(char op, const PathStr& a, const PathStr& b, uint32_t flags, 
             }
             continue;
         }
+        if (kind == 'D') {
+            uint32_t    len = 0;
+            std::string got;
+            if (!read_whole(from_, &len, sizeof len)) {
+                close();
+                return EPIPE;
+            }
+            got.resize(len);
+            if (len && !read_whole(from_, &got[0], len)) {
+                close();
+                return EPIPE;
+            }
+            if (data)
+                data->swap(got);
+            continue;
+        }
         int32_t code = EPIPE;
         if (kind != 'R' || !read_whole(from_, &code, sizeof code)) {
             close();
@@ -1159,6 +1240,33 @@ int Elevated::rename_item(const PathStr& from, const PathStr& to, bool replace)
     return call('r', from, to, replace ? 1 : 0, nullptr, nullptr);
 }
 int Elevated::set_meta(const PathStr& path, const Meta& m) { return call('s', path, PathStr(), 0, &m, nullptr); }
+
+int Elevated::list_dir(const PathStr& path, std::vector<PathStr>& names)
+{
+    std::string data;
+    const int   e = call('l', path, PathStr(), 0, nullptr, nullptr, &data);
+    names.clear();
+    if (e == 0)
+        for (size_t at = 0; at < data.size();) {
+            const size_t end = std::min(data.find('\0', at), data.size());
+            if (end > at)
+                names.emplace_back(data, at, end - at);
+            at = end + 1;
+        }
+    return e;
+}
+
+int Elevated::stat_item(const PathStr& path, uint32_t& mode)
+{
+    std::string data;
+    const int   e = call('t', path, PathStr(), 0, nullptr, nullptr, &data);
+    if (e != 0)
+        return e;
+    if (data.size() != sizeof mode)
+        return EIO;
+    memcpy(&mode, data.data(), sizeof mode);
+    return 0;
+}
 
 } // namespace pfile
 } // namespace fx

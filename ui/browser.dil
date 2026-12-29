@@ -4229,7 +4229,7 @@ BrowserWindow : Window {
         menuWidth: 260
         MenuItem { text: dTr("Refresh") + win.keyOf("refresh", KeyMap.serial); onTriggered: { Fx.refresh(win.pane) } }
         MenuItem { text: dTr("Open Windows' This PC"); visible: Caps.shellPlaces; height: visible ? implicitHeight : 0; onTriggered: { Fx.openPath(win.pane, Fx.thisPcPath()) } }
-        MenuSeparator { }
+        MenuSeparator { visible: Caps.shellPlaces && Caps.shellProperties; height: visible ? implicitHeight : 0 }
         MenuItem { text: dTr("Properties"); visible: Caps.shellPlaces && Caps.shellProperties; height: visible ? implicitHeight : 0; onTriggered: { Fx.propertiesPath(Fx.thisPcPath()) } }
     }
 

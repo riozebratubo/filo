@@ -134,8 +134,9 @@ struct Run
     // A folder's names. False when it could not be listed (asked about).
     bool names_of(const PathStr& dir, std::vector<PathStr>& out)
     {
-        // (As the user only: the helper lists nothing. What they may not
-        // read, they may not copy out either.)
+        // (A folder closed to the user is listed by the helper, once they
+        // have let it start: asked "as the administrator", it was started and
+        // then answered the same refusal, since it listed nothing.)
         const R r = doer.run("Could not read the folder " + dir,
                              [&] {
                                  out.clear();
@@ -153,8 +154,25 @@ struct Run
                                  ::closedir(d);
                                  return err;
                              },
-                             [&](pfile::Elevated&) { return EACCES; });
+                             [&](pfile::Elevated& root) { return root.list_dir(dir, out); });
         return took(r);
+    }
+
+    // What `path` is (`st`: its mode alone, where the helper had to say it:
+    // an item in a folder the user may not look into). False: not known.
+    bool what_is(const PathStr& path, struct stat& st, const std::string& text)
+    {
+        return took(doer.run(text, [&] { return lstat_of(path, st) ? 0 : errno; },
+                             [&](pfile::Elevated& root) {
+                                 uint32_t  mode = 0;
+                                 const int e    = root.stat_item(path, mode);
+                                 if (e == 0) {
+                                     const struct stat none{};
+                                     st         = none;
+                                     st.st_mode = (mode_t)mode;
+                                 }
+                                 return e;
+                             }));
     }
 
     bool remove_one(const PathStr& path)
@@ -169,8 +187,12 @@ struct Run
         if (!go())
             return false;
         struct stat st;
-        if (!lstat_of(path, st))
-            return errno == ENOENT;
+        if (!lstat_of(path, st)) {
+            if (errno == ENOENT)
+                return true;
+            if (!what_is(path, st, "Could not delete " + path))
+                return false;
+        }
         bool all = true;
         if (S_ISDIR(st.st_mode)) {
             std::vector<PathStr> names;
@@ -198,9 +220,8 @@ struct Run
                 j.gone.push_back(src);
                 return false;
             }
-            return took(doer.run("Could not read " + src, [&] { struct stat s; return lstat_of(src, s) ? 0 : errno; },
-                                 [&](pfile::Elevated&) { return EACCES; })) &&
-                   carry(src, dst, top);
+            if (!what_is(src, st, "Could not read " + src))
+                return false;
         }
         const bool  move = kind == Kind::Move;
         struct stat there;

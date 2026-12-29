@@ -463,12 +463,13 @@ void apps_of_type(const std::string& type, std::string& first, std::vector<std::
 // ---- starting one --------------------------------------------------------------------
 
 // The Exec line as its arguments: split at spaces, a quoted one kept whole
-// (inside it a backslash keeps the next character).
-std::vector<std::string> exec_words(const std::string& exec)
+// (inside it a backslash keeps the next character). `in_quotes`: for each,
+// whether any of it was written between quotes.
+std::vector<std::string> exec_words(const std::string& exec, std::vector<bool>* in_quotes = nullptr)
 {
     std::vector<std::string> out;
     std::string              cur;
-    bool                     any = false, quoted = false;
+    bool                     any = false, quoted = false, had_quote = false;
     for (size_t i = 0; i < exec.size(); ++i) {
         const char c = exec[i];
         if (quoted) {
@@ -479,19 +480,25 @@ std::vector<std::string> exec_words(const std::string& exec)
             else
                 cur += c;
         } else if (c == '"') {
-            quoted = any = true;
+            quoted = any = had_quote = true;
         } else if (c == ' ' || c == '\t') {
-            if (any)
+            if (any) {
                 out.push_back(cur);
+                if (in_quotes)
+                    in_quotes->push_back(had_quote);
+            }
             cur.clear();
-            any = false;
+            any = had_quote = false;
         } else {
             cur += c;
             any = true;
         }
     }
-    if (any)
+    if (any) {
         out.push_back(cur);
+        if (in_quotes)
+            in_quotes->push_back(had_quote);
+    }
     return out;
 }
 
@@ -512,11 +519,19 @@ void exec_takes(const std::vector<std::string>& words, bool& files, bool& severa
 }
 
 // The arguments for `paths` (one, unless the line takes several).
+//
+// A file's name is never put inside a quoted argument that holds more than
+// the name (sh -c "view %f"): what is quoted so is a command for a shell to
+// read, and a file called "$(...).txt" was then a command too. The
+// specification leaves a code there undefined; `unsafe` says the line has one.
 std::vector<std::string> exec_args(const std::vector<std::string>& words, const Entry& e,
-                                   const std::vector<std::string>& paths)
+                                   const std::vector<std::string>& paths, const std::vector<bool>& in_quotes,
+                                   bool* unsafe = nullptr)
 {
     std::vector<std::string> out;
-    for (const std::string& w : words) {
+    for (size_t k = 0; k < words.size(); ++k) {
+        const std::string& w     = words[k];
+        const bool         shell = k < in_quotes.size() && in_quotes[k] && w.size() > 2;
         if (w == "%F" || w == "%U") {
             for (const std::string& p : paths)
                 out.push_back(w == "%U" ? thumbs::uri_of(p) : p);
@@ -539,7 +554,11 @@ std::vector<std::string> exec_args(const std::vector<std::string>& words, const 
             const char c = w[++i];
             if (c == '%')
                 a += '%';
-            else if ((c == 'f' || c == 'F') && !paths.empty())
+            else if (shell && (c == 'f' || c == 'F' || c == 'u' || c == 'U')) {
+                if (unsafe)
+                    *unsafe = true;
+                dropped = true;
+            } else if ((c == 'f' || c == 'F') && !paths.empty())
                 a += paths[0];
             else if ((c == 'u' || c == 'U') && !paths.empty())
                 a += thumbs::uri_of(paths[0]);
@@ -808,7 +827,8 @@ bool start(const std::string& id, const std::vector<PathStr>& paths, std::string
         why = os::error_text(os::err::not_found);
         return false;
     }
-    std::vector<std::string> words = exec_words(e.exec);
+    std::vector<bool>        in_quotes;
+    std::vector<std::string> words = exec_words(e.exec, &in_quotes);
     bool                     files = false, several = false;
     exec_takes(words, files, several);
     if (!files)   // (a line that names none is given one, as the desktops do)
@@ -826,9 +846,14 @@ bool start(const std::string& id, const std::vector<PathStr>& paths, std::string
             runs.push_back({ p });
     bool ok = true;
     for (const auto& run : runs) {
-        std::vector<std::string> args = before;
-        for (std::string& a : exec_args(words, e, run))
+        bool                     unsafe = false;
+        std::vector<std::string> args   = before;
+        for (std::string& a : exec_args(words, e, run, in_quotes, &unsafe))
             args.push_back(std::move(a));
+        if (unsafe) {
+            why = "its launcher puts the file's name inside a quoted command, where a name could be read as a command";
+            return false;
+        }
         std::string dir = e.dir;
         if (dir.empty()) {
             const size_t slash = run[0].find_last_of('/');
@@ -855,7 +880,7 @@ bool start_launcher(const PathStr& file)
     std::vector<std::string> args;
     if (e.terminal && !terminal(args))
         return false;
-    for (std::string& a : exec_args(exec_words(e.exec), e, {}))
+    for (std::string& a : exec_args(exec_words(e.exec), e, {}, {}))
         args.push_back(std::move(a));
     std::string dir = e.dir;
     if (dir.empty()) {

@@ -923,9 +923,13 @@ int apk_icon(Source& src, int want, std::string& bytes, int& good_for, std::vect
             return 0;
     }
     // android:icon, else android:roundIcon: the application's (the first
-    // element that has one; an activity's own comes after it).
+    // element that has one; an activity's own comes after it). Not another
+    // element's: a permission or an instrumentation written before the
+    // application may have a picture too, and that was taken for the app's.
     uint32_t icon = 0, round = 0;
-    each_element(manifest, [&](const std::string&, const std::vector<Attr>& attrs) {
+    each_element(manifest, [&](const std::string& name, const std::vector<Attr>& attrs) {
+        if (name != "application" && name != "activity" && name != "activity-alias")
+            return true;
         for (const Attr& a : attrs) {
             if (a.id == 0x01010002 && a.type == 0x01 && !icon)
                 icon = a.data;
@@ -1151,6 +1155,8 @@ bool launcher_picture(const PathStr& path, const std::string& icon, std::string&
 // the same file, opens nothing.
 struct Kept
 {
+    std::vector<uint8_t> drawn;   // an adaptive icon put together: its pixels (then no bytes)
+    int                  drawn_w = 0, drawn_h = 0;
     PathStr     path;
     int64_t     mtime = 0, size = 0, dir = 0;
     int         good_for = 0;   // the side the bytes are good for; 0: any
@@ -1164,6 +1170,8 @@ std::mutex        g_kept_m;
 std::vector<Kept> g_kept;
 uint64_t          g_kept_tick  = 0;
 size_t            g_kept_bytes = 0;
+
+size_t weight(const Kept& k) { return k.bytes.size() + k.drawn.size(); }
 
 bool kept(const Kept& key, int want, Kept& out)
 {
@@ -1181,25 +1189,25 @@ bool kept(const Kept& key, int want, Kept& out)
 
 void keep(Kept&& k)
 {
-    if (k.bytes.size() > kMostKeptBytes / 8)
+    if (weight(k) > kMostKeptBytes / 4)
         return;
     std::lock_guard<std::mutex> lock(g_kept_m);
     for (size_t i = 0; i < g_kept.size(); ++i)
         if (g_kept[i].path == k.path) {
-            g_kept_bytes -= g_kept[i].bytes.size();
+            g_kept_bytes -= weight(g_kept[i]);
             g_kept.erase(g_kept.begin() + (long)i);
             break;
         }
     // Too many, or too much: the half not asked for longest goes.
-    if (g_kept.size() >= kMostKept || g_kept_bytes + k.bytes.size() > kMostKeptBytes) {
+    if (g_kept.size() >= kMostKept || g_kept_bytes + weight(k) > kMostKeptBytes) {
         std::sort(g_kept.begin(), g_kept.end(), [](const Kept& a, const Kept& b) { return a.used > b.used; });
         g_kept.resize(g_kept.size() / 2);
         g_kept_bytes = 0;
         for (const Kept& e : g_kept)
-            g_kept_bytes += e.bytes.size();
+            g_kept_bytes += weight(e);
     }
     k.used        = ++g_kept_tick;
-    g_kept_bytes += k.bytes.size();
+    g_kept_bytes += weight(k);
     g_kept.push_back(std::move(k));
 }
 
@@ -1334,6 +1342,12 @@ bool pixels(const PathStr& path, int want, std::vector<uint8_t>& rgba, int& widt
     if (kept(k, want, had)) {
         if (theme_icon)
             *theme_icon = had.theme;
+        if (!had.drawn.empty()) {
+            rgba   = had.drawn;
+            width  = had.drawn_w;
+            height = had.drawn_h;
+            return true;
+        }
         return !had.bytes.empty() && decode(had.bytes, want, rgba, width, height);
     }
     // A name with no extension, in a folder with many of them (a system's
@@ -1366,8 +1380,16 @@ bool pixels(const PathStr& path, int want, std::vector<uint8_t>& rgba, int& widt
                    launcher.find_first_of("/\\:") == std::string::npos)
             k.theme = launcher;   // (a name for the icon theme: never a path, which was refused above)
     }
-    if (drawn)
+    if (drawn) {
+        // (Kept as it was put together: the file was opened, its table gone
+        // through and two layers unpacked again each time it was asked for.)
+        k.drawn    = rgba;
+        k.drawn_w  = width;
+        k.drawn_h  = height;
+        k.good_for = want;
+        keep(std::move(k));
         return true;
+    }
     if (theme_icon)
         *theme_icon = k.theme;
     const bool ok = !k.bytes.empty() && decode(k.bytes, want, rgba, width, height);

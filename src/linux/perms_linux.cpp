@@ -28,19 +28,26 @@ namespace {
 const char* const kUsb = "linux.usb";
 
 // The device nodes of the phones and cameras connected ("usb:001/004":
-// src/linux/usb_linux.cpp scan()); `closed`: only those this user may not open.
-std::vector<std::string> nodes(bool closed)
+// src/linux/usb_linux.cpp scan()).
+std::vector<std::string> connected()
 {
-    std::vector<std::string>       out;
-    std::vector<mtp::usb::Found>   found;
+    std::vector<std::string>     out;
+    std::vector<mtp::usb::Found> found;
     mtp::usb::list(found);
-    for (const mtp::usb::Found& f : found) {
-        if (f.id.compare(0, 4, "usb:") != 0)
-            continue;
-        const std::string node = "/dev/bus/usb/" + f.id.substr(4);
-        if (!closed || (::access(node.c_str(), R_OK | W_OK) != 0 && (errno == EACCES || errno == EPERM)))
+    for (const mtp::usb::Found& f : found)
+        if (f.id.compare(0, 4, "usb:") == 0)
+            out.push_back("/dev/bus/usb/" + f.id.substr(4));
+    return out;
+}
+
+// ...and of those, the ones this user may not open. (Of a list already made:
+// the devices were gone through twice each time the page looked.)
+std::vector<std::string> closed_of(const std::vector<std::string>& all)
+{
+    std::vector<std::string> out;
+    for (const std::string& node : all)
+        if (::access(node.c_str(), R_OK | W_OK) != 0 && (errno == EACCES || errno == EPERM))
             out.push_back(node);
-    }
     return out;
 }
 
@@ -64,10 +71,11 @@ std::vector<Item> items(const std::set<std::string>&)
 {
     std::vector<Item> out;
     const bool        prompt = can_prompt();
+    const std::vector<std::string> all = connected();
     out.push_back({ kUsb, "Phones and cameras",
                     "To open a phone or camera connected by USB. Your desktop usually gives this by itself; where it did not, an "
                     "administrator's password gives you the device until it is unplugged.",
-                    nodes(false).empty() ? State::Absent : nodes(true).empty() ? State::Allowed : State::Refused, false,
+                    all.empty() ? State::Absent : closed_of(all).empty() ? State::Allowed : State::Refused, false,
                     false });   // (Ask wants an administrator's password)
     out.push_back({ "linux.admin", "Administrator rights",
                     prompt ? "For what only an administrator may change. Never kept: the system asks for a password when you choose "
@@ -83,7 +91,7 @@ void ask(const std::string& id, bool)
     if (id != kUsb)
         return;
     std::vector<std::string> args = { "pkexec", "chown", std::to_string((unsigned long)::getuid()) };
-    const std::vector<std::string> closed = nodes(true);
+    const std::vector<std::string> closed = closed_of(connected());
     if (closed.empty())
         return;
     args.insert(args.end(), closed.begin(), closed.end());
