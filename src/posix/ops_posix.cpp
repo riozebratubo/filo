@@ -322,26 +322,38 @@ void rename_many(std::vector<std::pair<PathStr, PathStr>> pairs, ManyDone done)
                 now[i] = to;
             return ok;
         };
-        std::function<void(size_t)> go = [&](size_t i) {
-            if (state[i] != 0 || stopped)
-                return;
-            if (pairs[i].first == pairs[i].second) {
-                state[i] = 2;
-                return;
+        // (The items that wait on each other are kept in a list, the last of
+        // them renamed first: this called itself for each holder, and names
+        // moved up by one -- "photo 1" to "photo 2", "photo 2" to "photo 3",
+        // a thousand of them -- were a thousand calls deep on a thread whose
+        // stack is half a megabyte on a Mac.)
+        std::vector<size_t> chain;
+        const auto          go = [&](size_t first) {
+            chain.clear();
+            for (size_t i = first; state[i] == 0 && !stopped;) {
+                if (pairs[i].first == pairs[i].second) {
+                    state[i] = 2;
+                    break;
+                }
+                state[i] = 1;
+                chain.push_back(i);
+                if (holder[i] == kNone)
+                    break;
+                i = holder[i];
             }
-            state[i]       = 1;
-            const size_t h = holder[i];
-            if (h != kNone && state[h] == 0)
-                go(h);
-            if (h != kNone && state[h] == 1) {
-                // A ring: the holder steps aside, and takes its own name when its turn comes.
-                PathStr temp;
-                do
-                    temp = folder_of(now[h]) + ".filo-rename-" + std::to_string(::getpid()) + "-" + std::to_string(++temps);
-                while (!device && there(temp));
-                move_to(h, temp, false);
+            for (size_t k = chain.size(); k-- > 0;) {
+                const size_t i = chain[k];
+                const size_t h = holder[i];
+                if (h != kNone && state[h] == 1) {
+                    // A ring: the holder steps aside, and takes its own name when its turn comes.
+                    PathStr temp;
+                    do
+                        temp = folder_of(now[h]) + ".filo-rename-" + std::to_string(::getpid()) + "-" + std::to_string(++temps);
+                    while (!device && there(temp));
+                    move_to(h, temp, false);
+                }
+                state[i] = !stopped && move_to(i, pairs[i].second, true) ? 2 : 3;
             }
-            state[i] = !stopped && move_to(i, pairs[i].second, true) ? 2 : 3;
         };
         for (size_t i = 0; i < n; ++i)
             go(i);

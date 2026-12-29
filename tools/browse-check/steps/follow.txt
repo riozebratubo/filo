@@ -1,0 +1,41 @@
+# A window keeps its view, sort and filter when its folder is renamed from outside; Recent keeps only
+# folders that could be read and are still there. Started on $T\w (made beforehand, 40 files).
+# (F6 sortSize, F11 viewIcons, F12 viewDetails, F1 editPath.)
+shot:$S\f0.png
+{f6}
+wait:400
+text:item 1
+wait:700
+{enter}
+wait:300
+shot:$S\f1.png
+py:os.rename(r'$T\w', r'$T\w-moved')
+wait:2500
+shot:$S\f2.png
+title
+{esc}
+{esc}
+wait:400
+{f11}
+wait:900
+py:os.rename(r'$T\w-moved', r'$T\w')
+wait:2500
+shot:$S\f3.png
+title
+{f12}
+wait:500
+# A folder that cannot be opened is not one of Recent's; one deleted leaves it.
+{f1}
+wait:300
+text:C:\System Volume Information
+{enter}
+wait:1200
+shot:$S\f4.png
+{f1}
+wait:300
+text:$T\w
+{enter}
+wait:1200
+py:import shutil; shutil.rmtree(r'$T\w')
+wait:2500
+shot:$S\f5.png

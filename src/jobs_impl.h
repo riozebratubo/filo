@@ -118,6 +118,9 @@ struct Job
     // An undo's job (req.undo_of): the items it did undo, and those it found
     // gone, by the path the undo acted on (journal::undone()).
     std::vector<fx::PathStr> undid, gone;
+    // A Restore: the items put back under another name, the one they had being
+    // taken by now -- each (where it was deleted from, where it is).
+    std::vector<std::pair<fx::PathStr, fx::PathStr>> beside;
     // Folders the job could not list (no access, a share or a phone that did
     // not answer): what is in them was not done, and its end says so. They
     // were taken for empty ones, and the job ended "Done".
@@ -199,6 +202,11 @@ const uint32_t kOpUndoRecord     = 0x20000000;   // FOFX_ADDUNDORECORD
 
 // A system error (os::err, os::last_error()) as the number error_text() takes.
 long hr_of(uint32_t error);
+
+// The most bytes one item may hold and still go to the bin of the volume
+// `path` is on (the system's own limit there); UINT64_MAX where there is none
+// or it cannot be told, 0 where a delete on that volume is always for good.
+uint64_t bin_room(const fx::PathStr& path);
 
 // This program's window in front, to own the system's dialogs (null: none of its own is).
 void* front_window();

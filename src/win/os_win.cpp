@@ -279,6 +279,11 @@ DateTime date_of(const SYSTEMTIME& t)
 std::string user_name(uint32_t) { return std::string(); }
 std::string group_name(uint32_t) { return std::string(); }
 bool        set_mode(const PathStr&, uint32_t) { return false; }
+bool        make_link(const PathStr&, const PathStr&)
+{
+    ::SetLastError(ERROR_NOT_SUPPORTED);
+    return false;
+}
 bool        user_id(const std::string&, uint32_t&) { return false; }
 bool        group_id(const std::string&, uint32_t&) { return false; }
 

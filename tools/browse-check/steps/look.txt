@@ -1,0 +1,79 @@
+# Pictures of the window at awkward sizes, of its menus and of the tree. Started on $T\odd.
+# Small and odd sizes.
+size:700,500
+wait:500
+shot:$S\k1.png
+size:480,380
+wait:500
+shot:$S\k2.png
+size:320,260
+wait:500
+shot:$S\k3.png
+size:1500,320
+wait:500
+shot:$S\k4.png
+size:420,900
+wait:500
+shot:$S\k5.png
+size:1100,700
+wait:500
+# Icons and list views when narrow.
+{f11}
+wait:800
+size:520,500
+wait:600
+shot:$S\k6.png
+{f9}
+wait:600
+shot:$S\k7.png
+{f12}
+size:1100,700
+wait:600
+# The menu of a file, of a folder, of the empty part, and the bar's own.
+click:400,565
+wait:300
+rclick:400,565
+wait:1200
+shots:$S\k8
+{esc}
+wait:400
+rclick:400,200
+wait:1200
+shots:$S\k9
+{esc}
+wait:400
+# (down in the list, below the last row there is none: the header's menu instead)
+rclick:800,64
+wait:1200
+shots:$S\k10
+{esc}
+wait:400
+# The sort button, the view button and the main menu.
+click:684,22
+wait:900
+shots:$S\k11
+{esc}
+wait:300
+click:644,22
+wait:900
+shots:$S\k12
+{esc}
+wait:300
+click:1054,22
+wait:900
+shots:$S\k13
+{esc}
+wait:300
+# The crumbs' "«" and a crumb's own menu.
+click:188,22
+wait:900
+shots:$S\k14
+{esc}
+wait:300
+# The tree: C: opened further, a click on a row.
+click:33,478
+wait:900
+shot:$S\k15.png
+click:100,478
+wait:1200
+shot:$S\k16.png

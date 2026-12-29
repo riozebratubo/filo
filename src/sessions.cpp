@@ -531,6 +531,20 @@ void set_auto_save(bool on) { cfg::set_bool("sessions.autoSave", on, "Sessions m
 
 void manage() { ui::Sess::set_openSerial(++g_open_serial); }
 
+void zoomed(double k)
+{
+    bool any = false;
+    for (Saved& s : g_list)
+        for (Win& w : s.wins) {
+            session::zoom_geo(w.geo, k);
+            any = true;
+        }
+    for (Closed& c : g_closing)
+        session::zoom_geo(c.win.geo, k);
+    if (any)   // (none saved: no file is made for it)
+        write();
+}
+
 void windows_changed()
 {
     if (!auto_on() || !loaded())

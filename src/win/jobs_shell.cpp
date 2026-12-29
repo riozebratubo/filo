@@ -247,7 +247,11 @@ bool perform(Job& j, Kind kind, const std::vector<Leaf>& leaves, uint32_t flags,
     // `refused`: found, but not taken by the engine -- where it goes could not
     // be made or opened, or the engine would not queue it. They were passed
     // over without a count: with other items queued the job ended "Done".
-    int queued = 0, missing = 0, refused = 0;
+    // `unnamed`: there, under a name or a path the shell cannot take -- a
+    // device's name ("aux", "con.txt"), a dot or a space at its end. They were
+    // counted with the missing ones: "1 item was no longer there", of an item
+    // still in the list.
+    int queued = 0, missing = 0, refused = 0, unnamed = 0;
     std::vector<std::wstring> from_bin;   // Restore: where each item is in the Recycle Bin ("...\$Rxxx")
     for (const Leaf& l : leaves) {
         if (l.skip)
@@ -258,6 +262,10 @@ bool perform(Job& j, Kind kind, const std::vector<Leaf>& leaves, uint32_t flags,
         else
             item = item_of(l.src);
         if (!item) {
+            if (l.pidl.empty() && os::attrs(long_path(l.src)) != INVALID_FILE_ATTRIBUTES) {
+                ++unnamed;
+                continue;
+            }
             ++missing;   // gone since it was selected, cut or copied: said at the end
             j.gone.push_back(l.pidl.empty() ? l.src : join(l.dest_dir, l.name));
             continue;
@@ -289,6 +297,25 @@ bool perform(Job& j, Kind kind, const std::vector<Leaf>& leaves, uint32_t flags,
             ++refused;
         item->Release();
     }
+    // What the engine would not take, said in the job's own words. To the
+    // Recycle Bin, both kinds are items the bin has no place for (a path too
+    // long for its record is refused when queued), and deleting for good --
+    // Filo's own engine, by the disk -- takes them: said, since "could not be
+    // started" told nobody what to do next.
+    const int    not_taken = refused + unnamed;
+    std::wstring not_taken_said;
+    if (not_taken > 0) {
+        const bool one = not_taken == 1;
+        if (kind == Kind::Recycle)
+            not_taken_said = (one ? std::wstring(L"1 item") : std::to_wstring(not_taken) + L" items") +
+                             L" could not go to the Recycle Bin (a name or a path Windows cannot put there): \"Delete for good\" removes " +
+                             (one ? L"it" : L"them");
+        else if (unnamed > 0 && refused == 0)
+            not_taken_said = (one ? std::wstring(L"1 item has") : std::to_wstring(not_taken) + L" items have") +
+                             L" a name Windows cannot work with (a device's name, or a dot or a space at its end)";
+        else
+            not_taken_said = one ? std::wstring(L"1 item could not be started") : std::to_wstring(not_taken) + L" items could not be started";
+    }
     bool ok = false;
     if (queued > 0) {
         const HRESULT hr = op->PerformOperations();
@@ -305,12 +332,10 @@ bool perform(Job& j, Kind kind, const std::vector<Leaf>& leaves, uint32_t flags,
             j.cancelled = true;
         // The rest was done, and the job says what was not: it ended "Done"
         // with fewer items than it was given, without a word.
-        if (ok && (missing > 0 || refused > 0)) {
+        if (ok && (missing > 0 || not_taken > 0)) {
             std::wstring said = missing > 0 ? gone_text((size_t)missing) : std::wstring();
-            if (refused > 0)
-                said += (said.empty() ? L"" : L"; ") +
-                        (refused == 1 ? std::wstring(L"1 item could not be started")
-                                      : std::to_wstring(refused) + L" items could not be started");
+            if (not_taken > 0)
+                said += (said.empty() ? L"" : L"; ") + not_taken_said;
             ok      = false;
             j.error = said + L"; the rest was done";
         }
@@ -318,7 +343,9 @@ bool perform(Job& j, Kind kind, const std::vector<Leaf>& leaves, uint32_t flags,
         // ("$Ixxx") behind, which the bin no longer lists (src/bin.h).
         if (!from_bin.empty())
             bin::drop_orphans(from_bin);
-    } else
+    } else if (unnamed > 0 || (not_taken > 0 && kind == Kind::Recycle))
+        j.error = not_taken_said + (missing > 0 ? L"; " + gone_text((size_t)missing) : std::wstring());
+    else
         // (Found, and none taken: for a copy, a move or a restore it is the
         // folder they go into that could not be made or opened.)
         j.error = refused > 0 && missing == 0 && (kind == Kind::Copy || kind == Kind::Move || kind == Kind::Restore)
@@ -488,6 +515,43 @@ bool apply_meta(const std::wstring& path, const journal::Meta& want, bool set_c,
 namespace sys {
 
 long hr_of(uint32_t error) { return HRESULT_FROM_WIN32(error); }
+
+// The Recycle Bin's limit for the volume `path` is on: what its Properties
+// window sets ("Maximum size"), kept for each volume by its GUID under the
+// user's BitBucket key -- megabytes, and whether deletes skip the bin there.
+// A volume never set up has no record: then what Windows starts it with, a
+// tenth of the volume's first 40 GB and a twentieth of the rest. A drive that
+// has no bin at all (a share, most removable drives) is not asked: UINT64_MAX.
+uint64_t bin_room(const std::wstring& path)
+{
+    if (path.size() < 3 || path[1] != L':')
+        return UINT64_MAX;
+    wchar_t root[4] = { path[0], L':', L'\\', 0 };
+    if (::GetDriveTypeW(root) != DRIVE_FIXED)
+        return UINT64_MAX;
+    wchar_t volume[64] = {};   // "\\?\Volume{GUID}\"
+    if (!::GetVolumeNameForVolumeMountPointW(root, volume, 64))
+        return UINT64_MAX;
+    const wchar_t* open  = wcschr(volume, L'{');
+    const wchar_t* close = open ? wcschr(open, L'}') : nullptr;
+    if (!close)
+        return UINT64_MAX;
+    const std::wstring key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\" +
+                             std::wstring(open, (size_t)(close - open + 1));
+    DWORD megabytes = 0, nuke = 0, size = sizeof(DWORD);
+    const bool has_nuke = ::RegGetValueW(HKEY_CURRENT_USER, key.c_str(), L"NukeOnDelete", RRF_RT_REG_DWORD, nullptr, &nuke, &size) ==
+                          ERROR_SUCCESS;
+    if (has_nuke && nuke)
+        return 0;
+    size = sizeof(DWORD);
+    if (::RegGetValueW(HKEY_CURRENT_USER, key.c_str(), L"MaxCapacity", RRF_RT_REG_DWORD, nullptr, &megabytes, &size) == ERROR_SUCCESS)
+        return (uint64_t)megabytes << 20;
+    ULARGE_INTEGER total{};
+    if (!::GetDiskFreeSpaceExW(root, nullptr, &total, nullptr))
+        return UINT64_MAX;
+    const uint64_t first = 40ull << 30;
+    return total.QuadPart <= first ? total.QuadPart / 10 : first / 10 + (total.QuadPart - first) / 20;
+}
 
 // The Filo window in front owns the shell's dialogs.
 void* front_window()

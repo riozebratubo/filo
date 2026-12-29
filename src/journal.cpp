@@ -522,11 +522,31 @@ void undo_answer(int pane, bool yes)
     ended(yes);        // no: those waiting are let go, as after an undo that did not work
 }
 
-void undone(int id, bool ok, const std::vector<fx::PathStr>& done, const std::vector<fx::PathStr>& gone)
+void undone(int id, bool ok, const std::vector<fx::PathStr>& done, const std::vector<fx::PathStr>& gone,
+            const std::vector<std::pair<fx::PathStr, fx::PathStr>>& renamed)
 {
     const auto it = g_out.find(id);
     if (it == g_out.end())
         return;
+    // A step on its way to the redo list: each item put back under another
+    // name is deleted again by that one.
+    auto as_now = [&renamed](Step& s) {
+        if (renamed.empty())
+            return;
+        std::unordered_map<fx::PathStr, fx::PathStr> now;
+        for (const auto& r : renamed) {
+            fx::PathStr k = r.first;
+            os::name_key(k);
+            now[std::move(k)] = r.second;
+        }
+        for (Pair& p : s.pairs) {
+            fx::PathStr k = p.from;
+            os::name_key(k);
+            const auto f = now.find(k);
+            if (f != now.end())
+                p.from = f->second;
+        }
+    };
     const int   pane = g_out_pane[id];
     const auto  at   = g_out_at.find(id);
     const OutAt was  = at != g_out_at.end() ? at->second : OutAt{ g_undo.size(), g_era };
@@ -563,8 +583,10 @@ void undone(int id, bool ok, const std::vector<fx::PathStr>& done, const std::ve
             s.pairs = std::move(left.pairs);   // (all of them: the step as it was, for below)
         if (!redone.pairs.empty() || dropped > 0) {
             const size_t all_n = all.size();   // (the step's count, before they were dealt out)
-            if (!redone.pairs.empty() && was.era == g_era)
+            if (!redone.pairs.empty() && was.era == g_era) {
+                as_now(redone);
                 g_redo.push_back(std::move(redone));
+            }
             const bool finished = left.pairs.empty();
             if (finished) {
                 if (dropped > 0)
@@ -590,12 +612,27 @@ void undone(int id, bool ok, const std::vector<fx::PathStr>& done, const std::ve
     }
     if (ok) {
         // Redoable only while nothing new was done since it started.
-        if (was.era == g_era)
+        if (was.era == g_era) {
+            as_now(it->second);
             g_redo.push_back(std::move(it->second));
+        }
     } else {
         // Not taken back: it can be tried again, from where it stood (it was
         // dropped from both lists) -- under any step made meanwhile.
-        bridge::note(pane, "Could not undo the " + label(it->second), 6000);
+        // A rename whose old name something else has by now says so: that is
+        // why, and nothing told it ("Could not undo the rename of ...").
+        std::string why;
+        if (it->second.what == What::Rename)
+            for (const Pair& p : it->second.pairs) {
+                fx::PathStr a = p.from, b = p.to;
+                os::name_key(a);
+                os::name_key(b);
+                if (a != b && os::attrs(long_path(p.from)) != os::kAttrNone && os::attrs(long_path(p.to)) != os::kAttrNone) {
+                    why = ": an item called " + narrow(leaf_of(p.from)) + " is there now";
+                    break;
+                }
+            }
+        bridge::note(pane, "Could not undo the " + label(it->second) + why, 6000);
         const size_t put = std::min(was.at, g_undo.size());
         g_undo.insert(g_undo.begin() + (ptrdiff_t)put, std::move(it->second));
     }

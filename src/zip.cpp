@@ -1018,6 +1018,7 @@ bool extract(const fx::PathStr& zip_path, const fx::PathStr& dest, bool strip_to
         time_t       time = 0;
         uint32_t     mode = 0;       // its mode, from an archive made where files have one (0: none said)
         bool         top  = false;   // a file at the top: in `made` once it is written
+        bool         link = false;   // a link: what the entry holds is the path it names
     };
     std::vector<Task> tasks;
     for (mz_uint i = 0; i < n; ++i) {
@@ -1057,8 +1058,14 @@ bool extract(const fx::PathStr& zip_path, const fx::PathStr& dest, bool strip_to
         t.path  = path;
         t.size  = st.m_uncomp_size;
         t.time  = st.m_time;
-        if ((st.m_version_made_by >> 8) == 3)   // made on Unix: the mode is in the high half
+        if ((st.m_version_made_by >> 8) == 3) {   // made on Unix: the mode is in the high half
             t.mode = (st.m_external_attr >> 16) & 07777;
+            // A link (the kind of item is in the bits above the mode): made as
+            // one where the system has them. It came out as a small text file
+            // holding the path it names.
+            t.link = os::caps().permissions && ((st.m_external_attr >> 16) & 0170000) == 0120000 && st.m_uncomp_size > 0 &&
+                     st.m_uncomp_size <= 4096;
+        }
         t.top   = parts.size() == 1;
         tasks.push_back(std::move(t));
     }
@@ -1069,6 +1076,7 @@ bool extract(const fx::PathStr& zip_path, const fx::PathStr& dest, bool strip_to
     bool                  cancelled = false;   // under `m`
     std::mutex            m;                   // `error`, `skipped`, `cancelled`
     std::vector<uint8_t>  whole(tasks.size(), 0);   // each task's file written to its end
+    std::vector<std::string> links(tasks.size());   // each link's target, read by a worker: made at the end
 
     // One worker: entries in turn, from the shared counter, out of `z`.
     auto work = [&](mz_zip_archive& z) {
@@ -1085,6 +1093,22 @@ bool extract(const fx::PathStr& zip_path, const fx::PathStr& dest, bool strip_to
                 return;
             }
             const Task& t = tasks[k];
+            if (t.link) {
+                // Only read here: the links are made once every file is
+                // written (below), so nothing of this archive is written
+                // through one of its own links to somewhere outside the folder.
+                std::string to((size_t)t.size, '\0');
+                const bool  got = mz_zip_reader_extract_to_mem(&z, t.index, &to[0], to.size(), 0) != 0;
+                if (got && to.find('\0') == std::string::npos)
+                    links[k] = std::move(to);
+                else {
+                    std::lock_guard<std::mutex> g(m);
+                    if (!give_up(t.path, got ? fx::PathStr(FX_T("a link that names nothing")) : zip_error(z), 0))
+                        stop = true;
+                }
+                done += t.size;
+                continue;
+            }
             Sink        s;
             if (!s.file.open_write(long_path(t.path))) {
                 const uint32_t why = os::last_error();
@@ -1155,6 +1179,19 @@ bool extract(const fx::PathStr& zip_path, const fx::PathStr& dest, bool strip_to
     }
     if (stop)
         return false;   // `error` says why (give_up)
+    // The links, now that the files are all there (a name a folder or a file
+    // of the archive has taken meanwhile is refused, and said).
+    for (size_t k = 0; k < tasks.size(); ++k) {
+        if (links[k].empty())
+            continue;
+        if (os::make_link(widen(links[k]), long_path(tasks[k].path)))
+            whole[k] = 1;
+        else {
+            const uint32_t why = os::last_error();
+            if (!give_up(tasks[k].path, os::error_text(why), why))
+                return false;
+        }
+    }
     for (size_t k = 0; k < tasks.size(); ++k)
         if (tasks[k].top && whole[k])
             note_made(leaf_of(tasks[k].path));

@@ -166,7 +166,11 @@ Doer::Result Doer::run(const std::string& text, const std::function<int()>& plai
             if (root_.open(why))
                 e = root(root_);
             else {
-                no_root_ = true;
+                // Not offered again only where there is nothing to ask with.
+                // A prompt dismissed, or a password mistyped, took the offer
+                // away for the rest of the job: the job had to be cancelled
+                // and begun again to get it back.
+                no_root_ = root_.never();
                 trouble  = why;
             }
             break;

@@ -484,6 +484,9 @@ namespace sys {
 // A system error as an HRESULT carries one (0x8007xxxx), as Windows writes it.
 long  hr_of(uint32_t error) { return error == 0 ? 0 : (long)(int32_t)(0x80070000u | (error & 0xFFFFu)); }
 void* front_window() { return nullptr; }
+
+// (The trash here has no limit of its own to an item's size.)
+uint64_t bin_room(const fx::PathStr&) { return UINT64_MAX; }
 bool  thread_begin() { return true; }
 
 void thread_job(Job& j) { doer_of(j); }

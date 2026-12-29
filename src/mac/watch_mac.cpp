@@ -197,6 +197,20 @@ public:
             came.insert(path);
     }
 
+    // Whether the item found at `path` has its name spelled another way on
+    // the disk. The usual volume here finds a name whatever its case, and the
+    // system says both names of a rename: "a.txt" renamed "A.txt" was found
+    // under both, and the old row stayed beside the new one. (What
+    // src/linux/watch_linux.cpp's spelled_so() is for, asked of the item itself.)
+    static bool respelled(const PathStr& path)
+    {
+        PathStr said;
+        if (!os::spelled_name(path, said))
+            return false;   // (not there: the look that follows says so)
+        const size_t cut = path.find_last_of('/');
+        return path.compare(cut == PathStr::npos ? 0 : cut + 1, PathStr::npos, said) != 0;
+    }
+
     void deliver(const std::shared_ptr<Batch>& b)
     {
         std::lock_guard<std::mutex> lock(m);
@@ -259,7 +273,9 @@ public:
         const PathStr base = dir == "/" ? dir : dir + "/";
         if (!overflow) {
             for (const PathStr& name : names) {
-                if (listing_append(b->present, base + name)) {
+                if (respelled(base + name))
+                    b->gone.push_back(name);
+                else if (listing_append(b->present, base + name)) {
                     if (came.count(name))
                         b->added.push_back(name);
                 } else
@@ -288,7 +304,7 @@ public:
             };
             for (const PathStr& rel : deep_paths) {
                 const size_t before = b->deep_present.entries.size();
-                if (!listing_append(b->deep_present, base + rel)) {
+                if (respelled(base + rel) || !listing_append(b->deep_present, base + rel)) {
                     b->deep_gone.push_back(rel);
                     continue;
                 }

@@ -89,6 +89,9 @@ const Def kDefs[] = {
     // ---- Appearance
     { "ui.fontSize", "Appearance", "Text size", "The size of the names in the file list; every other text follows it. One decimal: 16.5.", Int, 160, 90, 280, "",
       nullptr, nullptr, false, nullptr, nullptr, false, true },
+    // (Its choices are 50 % and every 10 % up: the bridge's push_settings() reads the index.)
+    { "ui.zoom", "Appearance", "Zoom", "How large Filo draws everything -- its windows' bars, lists, icons, texts, menus and these settings -- as a share of its usual size. The windows stay where they are on screen.", Choice, 5, 0, 0,
+      "50 %|60 %|70 %|80 %|90 %|100 %|110 %|120 %|130 %|140 %|150 %|160 %|170 %|180 %|190 %|200 %|210 %|220 %|230 %|240 %|250 %" },
     { "theme", "Appearance", "Colours", "Light, dark, or whatever {system} is set to.", Choice, 0, 0, 0, "As {system}|Light|Dark" },
     { "ui.accent", "Appearance", "Accent colour", "The colour of the selection, of what is switched on and of what has the keyboard.", Choice, 0, 0, 0,
       "As {system}|Blue|Teal|Green|Olive|Orange|Red|Pink|Purple|Graphite|Another, given below" },
@@ -135,7 +138,7 @@ const Def kDefs[] = {
       "2026-11-16 14:02|As {system} writes short dates" },
     { "list.sizeFormat", "File list", "Sizes", "How the Size column is written.", Choice, 0, 0, 0,
       "Adaptive (1.20 MB)|Kilobytes (1,229 KB)|Bytes (1,258,291)" },
-    { "sizes.calculate", "File list", "Calculate folder sizes", "Each folder's size is added up in the background when its parent is shown, and kept up to date while it is. The kinds of drive below say where.", Bool, 1, 0, 0, "" },
+    { "sizes.calculate", "File list", "Calculate folder sizes", "Each folder's size is added up in the background when its parent is shown, and kept up to date while it is. The kinds of {drive} below say where.", Bool, 1, 0, 0, "" },
     { "sizes.ssd", "File list", "On SSDs", "Solid-state drives (and RAM disks): adding up a folder is quick.", Bool, 1, 0, 0, "", "sizes.calculate" },
     { "sizes.hdd", "File list", "On hard disks", "Spinning disks: adding up a large folder keeps the disk busy for a while.", Bool, 0, 0, 0, "", "sizes.calculate" },
     { "sizes.network", "File list", "On network locations", "{network places}: every folder is read over the network.", Bool, 0, 0, 0, "", "sizes.calculate" },
@@ -163,7 +166,7 @@ const Def kDefs[] = {
     // ---- Tree
     { "tree.show", "Tree", "Show the tree in new windows", "The tree can be shown or hidden in each window with the bar's first button.", Bool, 1, 0, 0, "" },
     { "tree.pinned", "Tree", "Pinned section", "Desktop, Documents, Downloads and the other pinned folders.", Bool, 1, 0, 0, "" },
-    { "tree.thisPC", "Tree", "{computer} section", "The {drives}, each opening to its folders.", Bool, 1, 0, 0, "" },
+    { "tree.thisPC", "Tree", "{computer} section", "The {drives}, each opening to its folders.{trash row}", Bool, 1, 0, 0, "" },
     { "tree.overview", "Tree", "{computer} {drive} tiles", "A \"{computer}\" row first in the {computer} section: every {drive} and how full it is, as tiles in the file list. Up from a {drive} goes there{up else}. Also a choice of Start folder.", Bool, 1, 0, 0, "" },
     { "tree.devices", "Tree", "Devices section", "Phones, tablets, cameras and players connected by USB, each opening to its storages and folders. Filo speaks to them itself (MTP): listings, copies and thumbnails do not wait for each other, and any copy can be stopped.{devices taken}", Bool, 1, 0, 0, "" },
     { "tree.recent", "Tree", "Recent section", "The folders gone to last, newest first. The palette (Ctrl+P) finds them too.", Bool, 1, 0, 0, "" },
@@ -217,8 +220,8 @@ const Def kDefs[] = {
     { "ops.taskbarProgress", "File operations", "Show progress on the {bar}", "{bar hint}", Bool, 1, 0, 0, "" },
     { "ops.conflicts", "File operations", "When a name is already taken", "Filo's own dialog: replace, skip, keep both or replace if newer, for one name or all of them; folders are merged. Windows' dialog: the one Explorer shows.", Choice, 0, 0, 0,
       "Filo's own dialog|Windows' dialog" },
-    { "ops.queue", "File operations", "Queue operations that share a disk", "A copy, move, delete or zip waits while another one works on any of the same physical disks, then starts; those on other disks run at once. A move within one drive never waits.", Bool, 1, 0, 0, "" },
-    { "ops.verify", "File operations", "Check copies", "After a copy or move by Filo's own engine. Quick: each copy's size and date are the original's. Full: each copy is read back from the disk and compared byte by byte (slower: everything is read twice). A move to another drive always checks quickly before it deletes an original.", Choice, 0, 0, 0,
+    { "ops.queue", "File operations", "Queue operations that share a disk", "A copy, move, delete or zip waits while another one works on any of the same physical disks, then starts; those on other disks run at once. A move within one {drive} never waits.", Bool, 1, 0, 0, "" },
+    { "ops.verify", "File operations", "Check copies", "After a copy or move by Filo's own engine. Quick: each copy's size and date are the original's. Full: each copy is read back from the disk and compared byte by byte (slower: everything is read twice). A move to another {drive} always checks quickly before it deletes an original.", Choice, 0, 0, 0,
       "Off|Quick: size and date|Full: every byte" },
     { "ops.speedLimit", "File operations", "Speed limit (MB/s)", "Copies and moves by Filo's own engine, all of them together, go no faster than this. A change applies to those already running. 0: no limit.", Int, 0, 0, 100000, "" },
     { "ops.commandWarn", "File operations", "Ask before a command gets many items", "A command of yours (Settings, Commands) started with more selected items than the number below asks first.", Bool, 1, 0, 0, "" },

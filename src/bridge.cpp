@@ -39,6 +39,7 @@
 
 #include "dil/platform/dil_platform.h"
 #include "dil/runtime/dil.h"
+#include "theme.dil.h"   // Theme.desktopScale (push_settings(): ui.zoom)
 #include "dil/runtime/dil_after.h"
 #include "dil/runtime/dil_table.h"
 #include "dil/runtime/dil_log.h"
@@ -3709,6 +3710,11 @@ void follow_to(Pane& p, const fx::PathStr& to)
     if (to.empty() || p.closed)
         return;
     const double y = p.scroll_y;
+    // What the folder's own rows are filtered by stays on: it is the same
+    // folder under another name (navigate() ends every search, as for a folder
+    // gone to). A search of the subfolders is a walk, and that one ends.
+    const fx::PathStr  filter       = deep_view(p) ? fx::PathStr() : p.filter;
+    const std::string  filter_shown = p.st.filter;
     fx::PathStr item;
     if (!deep_view(p) && !p.st.loading) {
         const int row = p.view == 0 ? (p.table ? p.table->current_row() : -1) : p.cursor;
@@ -3719,6 +3725,10 @@ void follow_to(Pane& p, const fx::PathStr& to)
         }
     }
     navigate(p, to, false);
+    if (!filter.empty()) {
+        p.filter    = filter;   // (before the read's rows are shown: they come on a later turn)
+        p.st.filter = filter_shown;
+    }
     p.want_scroll = y;
     if (!item.empty()) {
         p.want_name   = item;
@@ -3776,8 +3786,14 @@ void watch_failed(Pane& p, const fx::PathStr& moved_to)
                 return;
             if (!follow.empty()) {
                 follow_history(path, follow);
+                // Its pin, Recent entry, view, columns and sort go with it --
+                // before the window does: navigate() reads the view kept for
+                // the path it goes to, and found none there yet (a folder
+                // sorted by size, or shown as icons, came back by name, in
+                // rows). The windows' scroll spots after, as paths_moved().
+                records_moved({ { path, follow } });
                 follow_to(*q, follow);
-                paths_moved({ { path, follow } });   // its pin, Recent entry, view and sort go with it too
+                spots_moved({ { path, follow } });
                 return;
             }
             watch_failed_then(*q, there, up);
@@ -3825,6 +3841,13 @@ void watch_failed_then(Pane& p, bool there, const fx::PathStr& up)
     // still there. None (its drive went: a stick pulled out) is where the
     // drives are -- the tiles when they are on, as up_of() and a phone
     // unplugged go; it was This PC whatever the setting.
+    // A folder gone while the one above it stays is deleted (or moved where
+    // the window could not follow): no longer one of Recent's. One whose
+    // drive went is kept: the drive comes back.
+    if (!up.empty() && !shellfolder::is_shell(p.path) && !mtp::is_mtp(p.path)) {
+        session::forget_recent(p.path);
+        tree::recent_changed();
+    }
     navigate(p, up.empty() ? top_place() : up, false);
     // That folder went too, between the look and now (a volume let go: the
     // folder it was mounted on is there for a moment more, then removed), so
@@ -5263,6 +5286,13 @@ void on_read(int id, uint32_t gen, std::shared_ptr<Listing> listing,
     p->st.error   = !p->listing->error          ? std::string()
                   : mtp::is_mtp(p->path)        ? device_error(p->path, p->listing->error)
                                                 : error_text(p->listing->error);
+    // The Recent section and the palette: every folder gone to that could be
+    // read (a place the shell shows too) -- not a deleted folder opened from
+    // the bin, which goes by an inner name ("$RXKEZVG") and is gone once
+    // restored or deleted.
+    if ((!p->listing->error || !p->listing->entries.empty()) && !(bin::in_bin(p->path) && !bin::is_top(p->path)) &&
+        session::add_recent(p->path))
+        tree::recent_changed();
     say_counts(*p);
     try_focus(*p);   // not there yet: its change on disk brings it (watch)
     // Read whole: the marks of names no longer in it (deleted or moved by
@@ -5691,16 +5721,17 @@ void navigate(Pane& p, const fx::PathStr& asked, bool remember)
     // Watched from before it is read, so nothing that happens meanwhile is missed.
     p.sizes_on = !shellfolder::is_shell(path) && !is_server(path) && sizes::wanted(path);
     start_watch(p);
-    // The Recent section and the palette: every folder gone to (a place the
-    // shell shows too) -- not a deleted folder opened from the bin, which goes
-    // by an inner name ("$RXKEZVG") and is gone once restored or deleted.
+    // The folder the window is in, for the next start: every folder gone to (a
+    // place the shell shows too) -- not a deleted folder opened from the bin,
+    // which goes by an inner name ("$RXKEZVG") and is gone once restored or deleted.
     const bool deleted = bin::in_bin(path) && !bin::is_top(path);
     if (!deleted) {
         session::set_last_folder(path);
         session::set_slot_folder(p.slot, path);
         sessions::windows_changed();
-        if (session::add_recent(path))
-            tree::recent_changed();
+        // (Its Recent entry once it is read: on_read. Put in here, a folder
+        // that could not be opened -- no access, a path that is a file's --
+        // stood at the top of Recent.)
     }
     load_view(p);
     load_cols(p);
@@ -6130,6 +6161,35 @@ void push_settings()
     // are the style's, 14 where the list's names were 13: they keep that step.
     // Fluent's body is 16.
     dil::screen::set_app_font_scale((float)(text + 1) / 16.0f);
+    // Zoom: how big a dp is, as a share of the style's own Theme.desktopScale
+    // (read before it is first written). DIL reads it before a frame is built
+    // and lays every window out again; written here, not by ui/main.dil, so it
+    // is there before the first frame makes the windows -- they would be made
+    // at the style's size and keep those pixels. (100 % is the style's own
+    // number, not one worked out from it.)
+    {
+        static double own  = 0.0;
+        static int    last = 0;   // the zoom the kept places are in
+        if (own <= 0.0)
+            own = ui::Theme::desktopScale();
+        const int zoom = 50 + 10 * cfg::i("ui.zoom");
+        ui::Theme::set_desktopScale(zoom == 100 ? own : own * zoom / 100.0);
+        // A window keeps its pixels, which are other dp now: the places kept
+        // in dp follow, so each is where it was on screen. The windows that
+        // are up say their own (moved()); a maximised or minimised one says
+        // nothing of the place it goes back to.
+        if (last > 0 && zoom != last) {
+            const double k = (double)last / zoom;
+            session::zoomed(k);
+            sessions::zoomed(k);
+            for (auto& it : g_panes)
+                if (!it.second->closed && (it.second->geo.maximized || it.second->minimized)) {
+                    session::zoom_geo(it.second->geo, k);
+                    session::update(it.second->slot, it.second->geo);
+                }
+        }
+        last = zoom;
+    }
     // The font: the app's own texts by set_app_font(), the controls' by the
     // default family. A name the system has no file for falls back to its own.
     // (The nine named ones are this system's: src/os.h Fonts.)
@@ -6374,7 +6434,7 @@ void settings_changed(const std::string& key)
         Pane& p = *it.second;
         if (p.closed)
             continue;
-        if (looks || key == "view.listMaxWidth" || key == "ui.fontSize" || key == "ui.font" || key == "ui.fontOther") {
+        if (looks || key == "view.listMaxWidth" || key == "ui.fontSize" || key == "ui.zoom" || key == "ui.font" || key == "ui.fontOther") {
             if (!p.order.empty()) {
                 p.model.forget();
                 p.model.changed(0, (int)p.order.size() - 1);
@@ -6723,7 +6783,7 @@ const ui::FileRow& RowModel::row(int i) const
         case 2:
             // In a place the shell names the kind ("Local Disk", not "File folder").
             cell = at < l.kinds.size() && !l.kinds[at].empty() ? narrow(l.kinds[at])
-                                                               : type_name(l.name(e) + e.ext, e.len - e.ext, dir);
+                                                               : type_name(l.name(e) + l.kind_at(e), e.len - l.kind_at(e), dir);
             break;
         case 3:
             if (!dir)
@@ -6783,7 +6843,7 @@ const ui::FileRow& RowModel::row(int i) const
     else if (dir && g_own_icons && icons::own_folder_icon(e.attrs))
         r.icon = icons::for_item(entry_path(*pane, l, pane->order[(size_t)i]), (uint64_t)e.mtime);
     else
-        r.icon = icons::for_type(l.name(e) + e.ext, e.len - e.ext, dir);
+        r.icon = icons::for_type(l.name(e) + l.kind_at(e), e.len - l.kind_at(e), dir);
     // Dimmed: hidden or system -- or cut, waiting to be pasted.
     r.hidden   = (e.attrs & (os::kAttrHidden | os::kAttrSystem)) != 0 ||
                  (!g_cut.empty() && cut_has(entry_path(*pane, l, pane->order[(size_t)i])));
@@ -7002,9 +7062,23 @@ void moved(int pane, int x, int y, int width, int height, int visibility, bool t
     if (visibility == 4)
         p->geo.maximized = true;
     else if (visibility == 2) {
+        const bool wider = p->geo.w != width;
         p->geo.x         = x;
         p->geo.y         = y;
         p->geo.w         = width;
+        // The columns of a folder with none of its own are fitted to the
+        // window (default_cols()): again when its width changes. They were
+        // fitted only as a folder was gone to, so a window made narrower kept
+        // the widths of the wide one -- the name squeezed -- until the next
+        // folder, where they jumped.
+        std::vector<int> own;
+        if (wider && !p->closed && !p->cols.empty() && cfg::b("view.perFolder") && !session::columns_of(p->path, own)) {
+            std::vector<std::pair<int, int>> fitted = default_cols(p);
+            if (fitted != p->cols) {
+                p->cols = std::move(fitted);
+                say_cols(*p);
+            }
+        }
         p->geo.h         = height;
         p->geo.placed    = true;
         p->geo.maximized = false;
@@ -9498,6 +9572,11 @@ void rename_to(int pane, const fx::PathStr& path, const fx::PathStr& name)
             s.what = journal::What::Rename;
             s.pairs.push_back({ path, to, {} });
             journal::add(std::move(s));
+            // A rename refused a moment ago is no longer what there is to say
+            // (its note stood on, in red, beside the item now renamed).
+            for (auto& it : g_panes)
+                if (it.second->st.note.compare(0, 12, "Not renamed:") == 0)
+                    note(it.first, std::string(), 0);
         }
         then(ok);
         if (ok)
@@ -10707,14 +10786,30 @@ void note(int pane, const std::string& text, int ms)
 
 void after_change() { reread_unwatched(); }
 
-void paths_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& in)
+namespace {
+
+// Disk folders only: a phone's are not kept by path that way, a place has none.
+std::vector<std::pair<fx::PathStr, fx::PathStr>> disk_pairs(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& in)
 {
-    // Disk folders only: a phone's are not kept by path that way, a place has none.
     std::vector<std::pair<fx::PathStr, fx::PathStr>> pairs;
     for (const auto& pr : in)
         if (!pr.first.empty() && !pr.second.empty() && !mtp::is_mtp(pr.first) && !mtp::is_mtp(pr.second) &&
             !shellfolder::is_shell(pr.first) && !shellfolder::is_shell(pr.second))
             pairs.push_back(pr);
+    return pairs;
+}
+
+} // namespace
+
+void paths_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& in)
+{
+    records_moved(in);
+    spots_moved(in);
+}
+
+void records_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& in)
+{
+    const std::vector<std::pair<fx::PathStr, fx::PathStr>> pairs = disk_pairs(in);
     if (pairs.empty())
         return;
     // Marks: a marked item renamed or moved keeps its mark, and the marks in a
@@ -10741,6 +10836,11 @@ void paths_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& in)
         pins_said();
     if (recent)
         tree::recent_changed();
+}
+
+void spots_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& in)
+{
+    const std::vector<std::pair<fx::PathStr, fx::PathStr>> pairs = disk_pairs(in);
     // Each window's spots kept for coming back (folded paths): Back into a
     // renamed folder found neither its scroll nor its item.
     std::unordered_map<fx::PathStr, fx::PathStr> to_of;     // folded old path -> where it is now
@@ -10817,6 +10917,11 @@ void items_renamed(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs
         }
         return fx::PathStr();
     };
+    // What is kept by path first: a window that follows reads the view, the
+    // columns and the sort kept for the path it goes to (navigate()), and found
+    // none there while they were moved only afterwards -- a folder shown as
+    // icons, or sorted by size, came back in rows by name when it was renamed.
+    records_moved(pairs);
     if (!to_of.empty()) {
         for (auto& it : g_panes)
             for (std::vector<fx::PathStr>* list : { &it.second->back, &it.second->forward })
@@ -10837,7 +10942,7 @@ void items_renamed(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs
                 follow_to(*p, g.second);
     }
     // After the windows went (navigate() kept the spot of the folder left, by its old path).
-    paths_moved(pairs);
+    spots_moved(pairs);
 }
 
 void item_renamed(const fx::PathStr& from, const fx::PathStr& to) { items_renamed({ { from, to } }); }

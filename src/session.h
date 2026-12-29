@@ -76,6 +76,13 @@ int take_slot();
 // rest). `active` is the window in front, null when there is none.
 Geo place(int slot, const Geo* active);
 
+// The zoom changed ("ui.zoom"): a dp is another number of pixels, and a window
+// keeps its pixels. Every kept place times `k` (the old zoom over the new), so
+// each is where it was on screen; zoom_geo() is one place's. The tree's and
+// the columns' widths stay as they are: they grow with what they hold.
+void zoom_geo(Geo& g, double k);
+void zoomed(double k);
+
 // The window moved, was sized, maximised, or its tree shown or hidden.
 void update(int slot, const Geo& g);
 

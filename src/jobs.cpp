@@ -2553,10 +2553,77 @@ void run(std::shared_ptr<Job> jp)
         uint32_t flags = r.kind == Kind::Restore ? (sys::kOpMakeFolders | sys::kOpAllowUndo)
                     : r.kind == Kind::Recycle ? (sys::kOpNoConfirm | sys::kOpAllowUndo | sys::kOpUndoRecord | sys::kOpRecycle | sys::kOpWarnForGood)
                                               : (uint32_t)sys::kOpNoConfirm;
-        if (j.own_progress)
+        // Several items to the bin that together hold more than the bin takes
+        // (a disk image, a film among them: the bin's limit is a twentieth of
+        // the volume): the engine then has to ask whether they are to be
+        // deleted for good, and with its own window switched off it cannot --
+        // it put up "An unknown error has occurred" over the first item
+        // instead, Try Again, Skip or Cancel, and deleted nothing. (One item
+        // alone is asked about properly either way.) That job runs with
+        // Windows' window, which asks as Explorer does. The items of each
+        // volume are added up until its limit is passed: a folder by the size
+        // kept of it where there is one, else walked.
+        bool engine_asks = false;
+        if (r.kind == Kind::Recycle && j.own_progress && leaves.size() > 1) {
+            j.phase = 1;
+            std::unordered_map<fx::PathStr, uint64_t> rooms, sums;   // a volume's limit (asked once), and what goes there
+            for (const Leaf& l : leaves) {
+                if (engine_asks || j.cancel)
+                    break;
+                if (l.src.size() < 2)
+                    continue;
+                const fx::PathStr  k    = upper(l.src.substr(0, 2));
+                const auto         it   = rooms.find(k);
+                const uint64_t     room = it != rooms.end() ? it->second : (rooms[k] = sys::bin_room(l.src));
+                if (room == UINT64_MAX)
+                    continue;
+                os::Info a;
+                if (room == 0)
+                    engine_asks = true;
+                else if (attrs(l.src, a)) {
+                    uint64_t size = size_of(a);
+                    if ((a.attrs & os::kAttrDir) && !(a.attrs & os::kAttrLink) && !kept_size(l.src, size))
+                        size = tree_bytes(l.src, j.cancel);
+                    engine_asks = (sums[k] += size) > room;
+                }
+            }
+            if (j.cancel) {
+                j.cancelled = true;
+                ok          = false;
+                break;
+            }
+        }
+        if (j.own_progress && !engine_asks)
             flags |= sys::kOpSilent;
+        // Put back where its name is taken by now (something else was made or
+        // moved there since): beside it, under a free name -- "a (2).txt" --
+        // and said. Left to the engine, it asked in Windows' old window about
+        // the item by its name inside the bin ("$R275OX6.txt"). With Windows'
+        // own dialogs chosen (ops.conflicts), that is still its question.
+        if (r.kind == Kind::Restore && j.own_conflicts && os::caps().shellEngine) {
+            std::unordered_set<fx::PathStr> taken;
+            for (Leaf& l : leaves) {
+                if (l.pidl.empty() || l.dest_dir.empty() || l.name.empty())
+                    continue;
+                const fx::PathStr was = join(l.dest_dir, l.name);
+                os::Info          a;
+                if (!attrs(was, a))
+                    continue;
+                l.name = pick_free(l.dest_dir, l.name, &taken, (a.attrs & os::kAttrDir) != 0, nullptr);
+                j.beside.push_back({ was, join(l.dest_dir, l.name) });
+            }
+        }
         j.phase = 3;
         ok = perform(j, r.kind, leaves, flags, pairs);
+        // (Only those that did come back count as put beside.)
+        if (!j.beside.empty()) {
+            std::unordered_set<fx::PathStr> made;
+            for (const journal::Pair& p : pairs)
+                made.insert(upper(p.to));
+            j.beside.erase(std::remove_if(j.beside.begin(), j.beside.end(),
+                                          [&](const std::pair<fx::PathStr, fx::PathStr>& b) { return !made.count(upper(b.second)); }),
+                           j.beside.end());
+        }
         j.step.what = journal::What::Recycle;
         // Gone before Filo's engine and at Windows', said together (perform()
         // says only its own, and nothing of those it was not handed).
@@ -2768,9 +2835,17 @@ void run(std::shared_ptr<Job> jp)
     // An undo: what it undid, by the path it acted on -- the item moved back or
     // recycled (its source here), or where a restored one is again (run_props
     // says its own).
-    if (r.undo_of && r.kind != Kind::Props)
-        for (const journal::Pair& p : pairs)
-            j.undid.push_back(r.kind == Kind::Restore ? p.to : p.from);
+    // (One put back under another name is known to the journal by the path it
+    // was deleted from: Job.beside.)
+    if (r.undo_of && r.kind != Kind::Props) {
+        std::unordered_map<fx::PathStr, fx::PathStr> was_of;   // upper(where it is) -> where it was
+        for (const auto& b : j.beside)
+            was_of[upper(b.second)] = b.first;
+        for (const journal::Pair& p : pairs) {
+            const auto w = r.kind == Kind::Restore ? was_of.find(upper(p.to)) : was_of.end();
+            j.undid.push_back(w != was_of.end() ? w->second : r.kind == Kind::Restore ? p.to : p.from);
+        }
+    }
 
     // What it did, for the journal: what worked, even when not all of it did.
     if (!pairs.empty() && r.kind != Kind::Delete && r.kind != Kind::Restore) {
@@ -3302,9 +3377,17 @@ void finish(const std::shared_ptr<Job>& jp)
     if (j.req.undo_of)
         // Worked in part (or found some gone): the journal splits the step by
         // what it did (it took a part for the whole, either way).
-        journal::undone(j.req.undo_of, j.ok && j.gone.empty(), j.undid, j.gone);
+        journal::undone(j.req.undo_of, j.ok && j.gone.empty(), j.undid, j.gone, j.beside);
     else if (j.has_step && j.req.journal)
         journal::add(j.step, j.req.redo);
+    // Put back beside what has its name now: said (after the journal's own note).
+    if (!j.beside.empty())
+        bridge::note(j.req.pane,
+                     j.beside.size() == 1
+                         ? "Put back as \"" + narrow(leaf_of(j.beside[0].second)) + "\": something else is called \"" +
+                               narrow(leaf_of(j.beside[0].first)) + "\" there now"
+                         : std::to_string(j.beside.size()) + " items were put back under new names: theirs are taken there now",
+                     10000);
     // A folder moved (here, an undo or a redo of a move, done in part too):
     // its pin, its Recent entry, its view and sort go where it went.
     if (j.req.kind == Kind::Move && j.has_step && !j.step.pairs.empty()) {

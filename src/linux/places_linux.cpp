@@ -20,6 +20,11 @@
 #include <cstring>
 
 namespace fx {
+namespace bridge {
+namespace sys {
+PathStr volume_name(const PathStr& root);   // src/linux/bridge_linux.cpp: a root's name for the lists
+}
+} // namespace bridge
 namespace places {
 
 namespace {
@@ -157,7 +162,7 @@ std::vector<Root> roots()
     };
     add(os::known_folder(os::Folder::Home), "Home");
     for (const PathStr& v : bridge::sys::roots())
-        add(v, v == "/" ? PathStr("File System") : leaf(v));
+        add(v, bridge::sys::volume_name(v));
     // The desktop's bookmarks, each once and none that is a row already.
     std::vector<Mark> marks;
     const char* const desktop = ::getenv("XDG_CURRENT_DESKTOP");

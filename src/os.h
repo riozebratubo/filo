@@ -284,6 +284,7 @@ struct Words
     const char* wheel    = "";   // "{wheel follows}": what "Mouse wheel speed"'s first choice follows here (bridge_os.h follow_wheel())
     const char* kept     = "";   // the About page: where Filo's files are when they are not beside the program
     const char* upElse   = "";   // "{up else}": where Up from a root goes without the Overview ("" where there is nowhere)
+    const char* trashRow = "";   // "{trash row}": what the tree's first section's hint adds where the bin is its last row ("" elsewhere)
     const char* binNames = "";   // what a command also offered inside the bin is given there (the commands editor's switch)
     const char* ownIcons = "";   // "{own icons}": the files that carry their own picture ("Read from each ...")
     const char* hidden   = "";   // "{hidden items}": what a hidden item is here
@@ -338,6 +339,7 @@ inline std::string worded(const char* text)
                   { "{bar}", w.bar },
                   { "{bar hint}", w.barHint },
                   { "{up else}", w.upElse },
+                  { "{trash row}", w.trashRow },
                   { "{devices taken}", w.devicesTaken },
                   { "{own icons}", w.ownIcons },
                   { "{hidden items}", w.hidden },
@@ -403,6 +405,10 @@ std::string user_name(uint32_t uid);
 std::string group_name(uint32_t gid);
 // ...and an item's mode set (what a link names: a link has none of its own).
 bool        set_mode(const PathStr& path, uint32_t mode);
+// ...and a link made at `path` that names `target` (as written: nothing is
+// asked of what it names). False where it could not be made, or where there
+// are no such links to make (last_error() says).
+bool        make_link(const PathStr& target, const PathStr& path);
 bool        user_id(const std::string& name, uint32_t& uid);
 bool        group_id(const std::string& name, uint32_t& gid);
 uint32_t attrs(const PathStr& path);

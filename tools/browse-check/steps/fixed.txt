@@ -1,0 +1,45 @@
+# The fixed build's small things. Started on $T\odd (F6 find, F1 editPath).
+# A dot-file's type and picture.
+text:.git
+wait:700
+shot:$S\x1.png
+{esc}
+{esc}
+wait:300
+# "aux" renamed (the shell cannot name it), a refused rename's note gone at the next that works.
+text:aux
+wait:600
+{enter}
+wait:300
+{esc}
+{esc}
+wait:300
+{f2}
+wait:400
+text:a<b
+{enter}
+wait:700
+shot:$S\x2.png
+{esc}
+wait:300
+{f2}
+wait:400
+text:was aux
+{enter}
+wait:1200
+shot:$S\x3.png
+py:print('aux there:', os.path.exists('\\\\?\\' + r'$T\odd\aux'), ' was aux there:', os.path.exists(r'$T\odd\was aux'))
+py:os.rename(r'$T\odd\was aux', '\\\\?\\' + r'$T\odd\aux')
+# Search below: a short name beside its folder.
+{f1}
+wait:300
+text:$T
+{enter}
+wait:1200
+{f6}
+wait:500
+click:952,638
+wait:500
+text:bottom
+wait:2500
+shot:$S\x4.png

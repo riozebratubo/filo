@@ -324,6 +324,12 @@ void items_renamed(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs
 // spots that are those folders or under them follow them. (item_renamed does
 // it; a Move job's end, and a window's folder moved by another program, too.)
 void paths_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs);
+// Its two halves: what is kept by path (marks, pins, Recent, each folder's
+// view, columns and sort), and the windows' kept scroll spots. A window that
+// follows its folder goes between the two: navigate() reads the view kept for
+// the path it goes to, and keeps the spot of the folder left by its old path.
+void records_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs);
+void spots_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& pairs);
 // The cursor goes to `path` in the pane's window once its list has it (its name typed when `rename`).
 void focus_made(int pane, const fx::PathStr& path, bool rename);
 // Several items a job made (pasted, dropped, extracted): those in the pane's

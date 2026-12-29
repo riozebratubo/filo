@@ -11,6 +11,7 @@
 #include "dil/support/dil_desktop.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -769,6 +770,25 @@ Geo place(int slot, const Geo* active)
         return by_rule(fallback, active, sized());
     }
     return by_rule(how - 2, active, sized());
+}
+
+void zoom_geo(Geo& g, double k)
+{
+    if (g.w <= 0)
+        return;   // never seen
+    g.x = (int)std::lround(g.x * k);
+    g.y = (int)std::lround(g.y * k);
+    g.w = std::max(1, (int)std::lround(g.w * k));
+    g.h = std::max(1, (int)std::lround(g.h * k));
+}
+
+void zoomed(double k)
+{
+    for (Geo& g : g_slots)
+        zoom_geo(g, k);
+    for (Geo& g : g_closed)
+        zoom_geo(g, k);
+    save_soon();
 }
 
 void update(int slot, const Geo& g)

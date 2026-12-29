@@ -57,7 +57,12 @@ IShellItem* item_of(const std::wstring& path)
 // (watch::hold_off: Windows refuses to rename a folder while anything under
 // it is open, and a window showing a subfolder held one); `held_to`: where
 // it is once renamed.
-void run(DWORD flags, std::function<bool(IFileOperation*)> fill, Done done, std::wstring held = std::wstring(),
+// What `fill` answers: nothing to do (it failed, or refused), the engine is to
+// run what it queued, or it did the work itself (kDone: an item the shell
+// cannot name).
+enum { kNothing = 0, kQueued = 1, kDone = 2 };
+
+void run(DWORD flags, std::function<int(IFileOperation*)> fill, Done done, std::wstring held = std::wstring(),
          std::wstring held_to = std::wstring())
 {
     const HWND owner = owner_window();
@@ -70,7 +75,10 @@ void run(DWORD flags, std::function<bool(IFileOperation*)> fill, Done done, std:
             op->SetOperationFlags(flags);
             if (owner)
                 op->SetOwnerWindow(owner);
-            if (fill(op) && SUCCEEDED(op->PerformOperations())) {
+            const int filled = fill(op);
+            if (filled == kDone)
+                ok = true;
+            else if (filled == kQueued && SUCCEEDED(op->PerformOperations())) {
                 BOOL aborted = FALSE;
                 op->GetAnyOperationsAborted(&aborted);
                 ok = !aborted;
@@ -265,15 +273,15 @@ void new_item(const std::wstring& dir, const std::wstring& name, bool folder, Ma
     run(kUndoable, [dir, name, folder, path, taken_note](IFileOperation* op) {
         if (::GetFileAttributesW(long_path(path).c_str()) != INVALID_FILE_ATTRIBUTES) {
             taken_note();
-            return false;
+            return (int)kNothing;
         }
         IShellItem* where = item_of(dir);
         if (!where)
-            return false;
+            return (int)kNothing;
         const HRESULT hr = op->NewItem(where, folder ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL, name.c_str(),
                                        nullptr, nullptr);
         where->Release();
-        return SUCCEEDED(hr);
+        return SUCCEEDED(hr) ? (int)kQueued : (int)kNothing;
     }, [done, path](bool ok) {
         if (done)
             done(ok, path);
@@ -376,15 +384,42 @@ void rename(const std::wstring& path, const std::wstring& new_name, Done done)
             if (::GetFileAttributesW(long_path(to).c_str()) != INVALID_FILE_ATTRIBUTES && !same_item(path, to)) {
                 const std::string text = "Not renamed: an item called " + narrow(new_name) + " is already there";
                 dil::post([text] { bridge::note(0, text, 6000); });
-                return false;
+                return (int)kNothing;
             }
         }
         IShellItem* item = item_of(path);
-        if (!item)
-            return false;
+        if (!item) {
+            // An item the shell cannot name -- "aux", "con.txt" and the other
+            // device names, made by a program that writes "\\?\" paths: it is
+            // on the disk, and the disk renames it (as a batch rename and an
+            // undo do, rename_many()). Nothing was done, and nothing said: the
+            // one file a rename is most wanted for kept its name. Gone
+            // meanwhile, or refused: said.
+            const std::wstring to = renamed_path(path, new_name);
+            DWORD              e  = ERROR_FILE_NOT_FOUND;
+            if (!to.empty() && ::GetFileAttributesW(long_path(path).c_str()) != INVALID_FILE_ATTRIBUTES) {
+                if (::MoveFileExW(long_path(path).c_str(), long_path(to).c_str(), 0)) {
+                    ::SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, path.substr(0, path.find_last_of(L'\\')).c_str(),
+                                     nullptr);
+                    return (int)kDone;
+                }
+                e = ::GetLastError();
+            }
+            wchar_t* said = nullptr;
+            ::FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, e, 0,
+                             (LPWSTR)&said, 0, nullptr);
+            std::wstring why = said ? said : L"";
+            if (said)
+                ::LocalFree(said);
+            while (!why.empty() && (why.back() == L'\n' || why.back() == L'\r' || why.back() == L' ' || why.back() == L'.'))
+                why.pop_back();
+            const std::string text = "Not renamed: " + (why.empty() ? "error " + std::to_string(e) : narrow(why));
+            dil::post([text] { bridge::note(0, text, 6000); });
+            return (int)kNothing;
+        }
         const HRESULT hr = op->RenameItem(item, new_name.c_str(), nullptr);
         item->Release();
-        return SUCCEEDED(hr);
+        return SUCCEEDED(hr) ? (int)kQueued : (int)kNothing;
     }, std::move(done), path, renamed_path(path, new_name));
 }
 

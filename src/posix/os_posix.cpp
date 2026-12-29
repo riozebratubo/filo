@@ -172,6 +172,7 @@ const Words& words()
         t.kept     = "In your settings folder (~/.config, or where XDG_CONFIG_HOME says). A settings.json put beside the program -- beside the "
                      ".AppImage file, for one -- makes a portable copy.";
         t.upElse   = "";   // (nowhere: "/" has nothing above it)
+        t.trashRow = " The Trash is this section's last row, and goes with it.";
         t.binNames = "gets the files where the Trash keeps them";
         t.ownIcons = "launcher (.desktop file)";
         t.hidden   = "Files and folders whose name starts with a dot";
@@ -402,6 +403,7 @@ bool number_of(const std::string& text, uint32_t& out)
 } // namespace
 
 bool set_mode(const PathStr& path, uint32_t mode) { return ::chmod(path.c_str(), (mode_t)(mode & 07777)) == 0 ? true : fail(); }
+bool make_link(const PathStr& target, const PathStr& path) { return ::symlink(target.c_str(), path.c_str()) == 0 ? true : fail(); }
 
 bool user_id(const std::string& name, uint32_t& uid)
 {

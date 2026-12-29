@@ -82,7 +82,11 @@ void undo_answer(int pane, bool yes);
 // and the rest stays on the undo list where the step stood, for Ctrl+Z to try
 // again (the whole step went back, and an item gone for good failed every
 // later Ctrl+Z; or the whole step counted as undone, and what was not was lost).
-void undone(int id, bool ok, const std::vector<fx::PathStr>& done = {}, const std::vector<fx::PathStr>& gone = {});
+// `renamed`: items an undone delete put back under another name, the one they
+// had being taken by now -- each (where it was, where it is): the redo deletes
+// it where it is. (By its old path it would delete the item that took its name.)
+void undone(int id, bool ok, const std::vector<fx::PathStr>& done = {}, const std::vector<fx::PathStr>& gone = {},
+            const std::vector<std::pair<fx::PathStr, fx::PathStr>>& renamed = {});
 
 // "Copy of 3 items": what a step is, for "Undo ..." and the status bar.
 std::string label(const Step& s);

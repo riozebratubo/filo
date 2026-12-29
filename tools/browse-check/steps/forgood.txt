@@ -1,0 +1,11 @@
+# Everything in the folder deleted for good (F4 selectAll, F3 deleteForever), then what is said of it (F6 showOps).
+{f4}
+wait:400
+{f3}
+wait:6000
+shot:$S\g1.png
+py:print('left after deleting all for good:', [ascii(n)[:50] for n in sorted(os.listdir('\\\\?\\' + os.path.abspath(r'$T')))])
+count
+{f6}
+wait:1200
+shots:$S\g2

@@ -1,0 +1,59 @@
+# An open window following outside changes. Started on $T\w (made empty beforehand).
+py:[open(r'$T\w\item %03d.txt' % i, 'w').write('x' * i) for i in range(300)]
+wait:1500
+shot:$S\w1.png
+{end}
+wait:300
+# Half deleted, 50 new, 20 renamed, all at once.
+py:[os.remove(r'$T\w\item %03d.txt' % i) for i in range(0, 300, 2)]; [open(r'$T\w\new %03d.txt' % i, 'w').close() for i in range(50)]; [os.rename(r'$T\w\item %03d.txt' % i, r'$T\w\renamed %03d.txt' % i) for i in range(1, 40, 2)]
+wait:2000
+shot:$S\w2.png
+py:print('on disk now:', len(os.listdir(r'$T\w')))
+# A filter on, then changes that match it and do not.
+text:new 01
+wait:800
+shot:$S\w3.png
+py:[open(r'$T\w\new 01%d extra.txt' % i, 'w').close() for i in range(5)]; open(r'$T\w\other.txt', 'w').close(); os.remove(r'$T\w\new 010.txt')
+wait:1500
+shot:$S\w4.png
+{esc}
+wait:500
+shot:$S\w5.png
+# Sorted by size; a file grows.
+{f6}
+wait:500
+py:open(r'$T\w\other.txt', 'w').write('y' * 500000)
+wait:2000
+{home}
+wait:300
+shot:$S\w6.png
+# A burst: 5000 made and deleted again.
+py:[open(r'$T\w\burst %04d.tmp' % i, 'w').close() for i in range(5000)]
+wait:300
+shot:$S\w7.png
+py:[os.remove(r'$T\w\burst %04d.tmp' % i) for i in range(5000)]
+wait:2500
+shot:$S\w8.png
+py:print('on disk now:', len(os.listdir(r'$T\w')))
+cpu:3000
+mem
+# A subfolder made, filled and removed (its size shown).
+py:os.mkdir(r'$T\w\sub'); open(r'$T\w\sub\big.bin', 'wb').write(b'z' * 3000000)
+wait:2500
+shot:$S\w9.png
+py:shutil.rmtree(r'$T\w\sub')
+wait:1500
+# The folder itself renamed from outside, and back.
+py:os.rename(r'$T\w', r'$T\w-moved')
+wait:2000
+shot:$S\w10.png
+title
+py:os.rename(r'$T\w-moved', r'$T\w')
+wait:2000
+shot:$S\w11.png
+# The folder removed.
+py:shutil.rmtree(r'$T\w')
+wait:2500
+shot:$S\w12.png
+title
+cpu:3000

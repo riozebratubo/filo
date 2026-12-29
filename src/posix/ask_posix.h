@@ -47,7 +47,7 @@ private:
     bool                     can_skip_;
     const std::atomic<bool>* cancel_;
     pfile::Elevated          root_;
-    bool                     no_root_  = false;   // asked for and not given: not offered again
+    bool                     no_root_  = false;   // nothing to ask for it with here: not offered again
     bool                     skip_all_ = false;
     int                      first_error_ = 0;
     size_t                   skipped_     = 0;

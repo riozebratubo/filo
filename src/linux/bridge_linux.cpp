@@ -43,6 +43,9 @@
 #include <mutex>
 #include <thread>
 
+#include <algorithm>
+
+#include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
@@ -284,6 +287,95 @@ void listen(const Events& e)
     start_drive();
 }
 
+// ---- the desktop's own shares ---------------------------------------------------------
+// A share GNOME's file manager mounted ("smb://", "sftp://", "dav://") is a
+// folder inside the desktop's one folder for them, $XDG_RUNTIME_DIR/gvfs: no
+// mount of the kernel's list, so none of mounts() below -- the test there for
+// "/gvfs/" in a mount's path never found one, and no such share was ever a
+// row. They are read here instead, by the thread of listen_broadcasts() (the
+// folder is another program's to answer for: never asked on the frame
+// thread), and roots() hands out what was read last.
+namespace {
+
+PathStr gvfs_dir()
+{
+    PathStr run = os::env("XDG_RUNTIME_DIR");
+    if (run.empty() || run[0] != '/')
+        run = "/run/user/" + std::to_string((unsigned long)::getuid());
+    return run + "/gvfs";
+}
+
+std::mutex           g_gvfs_m;
+std::vector<PathStr> g_gvfs;   // under g_gvfs_m: the shares there now, each its whole path
+
+// Read again. True when they are not the ones read last.
+bool gvfs_read()
+{
+    std::vector<PathStr> now;
+    const PathStr        dir = gvfs_dir();
+    if (DIR* d = ::opendir(dir.c_str())) {
+        while (const dirent* e = ::readdir(d)) {
+            const char* n = e->d_name;
+            // (A phone or a camera the desktop holds is Filo's own to show: src/mtp.h.)
+            if (n[0] == '.' || strncmp(n, "mtp:", 4) == 0 || strncmp(n, "gphoto2:", 8) == 0 || strncmp(n, "afc:", 4) == 0)
+                continue;
+            now.push_back(dir + "/" + n);
+        }
+        ::closedir(d);
+    }
+    std::sort(now.begin(), now.end());
+    std::lock_guard<std::mutex> g(g_gvfs_m);
+    if (now == g_gvfs)
+        return false;
+    g_gvfs.swap(now);
+    return true;
+}
+
+} // namespace
+
+// A root's name for the lists: a volume's is its folder's (the desktop mounts
+// one under its own label, /media/<user>/<label>); a share's is made from
+// what its folder says of it ("smb-share:server=nas,share=films": "films on nas").
+PathStr volume_name(const PathStr& root)
+{
+    if (root == "/")
+        return "File System";
+    PathStr r = root;
+    while (r.size() > 1 && r.back() == '/')
+        r.pop_back();
+    const PathStr leaf   = r.substr(r.find_last_of('/') + 1);
+    const PathStr shares = gvfs_dir() + "/";
+    const size_t  colon  = leaf.find(':');
+    if (r.compare(0, shares.size(), shares) != 0 || colon == PathStr::npos)
+        return leaf;
+    auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+    PathStr server, share;
+    for (size_t at = colon + 1; at < leaf.size();) {
+        const size_t  end = std::min(leaf.find(',', at), leaf.size());
+        const PathStr one = leaf.substr(at, end - at);
+        at                = end + 1;
+        const size_t eq = one.find('=');
+        if (eq == PathStr::npos)
+            continue;
+        PathStr value;   // ("%2F" and its like, as the folder's name writes them)
+        for (size_t i = eq + 1; i < one.size(); ++i) {
+            if (one[i] == '%' && i + 2 < one.size() && digit(one[i + 1]) >= 0 && digit(one[i + 2]) >= 0) {
+                value += (char)(digit(one[i + 1]) * 16 + digit(one[i + 2]));
+                i += 2;
+            } else
+                value += one[i];
+        }
+        const PathStr key = one.substr(0, eq);
+        if (key == "share")
+            share = value;
+        else if ((key == "server" || key == "host") && server.empty())
+            server = value;
+    }
+    if (server.empty())
+        return leaf;
+    return share.empty() ? server : share + " on " + server;
+}
+
 // A volume mounted or let go: the kernel marks its list of mounts
 // (/proc/self/mountinfo) as changed for whoever waits on it, and the list has
 // to be read through before it says so again. Told a moment later (one stick
@@ -298,16 +390,7 @@ void listen_broadcasts()
         if (fd < 0)
             return;
         char buf[4096];
-        for (;;) {
-            pollfd p = { fd, POLLPRI | POLLERR, 0 };
-            if (::poll(&p, 1, -1) < 0 && errno != EINTR)
-                break;
-            if (!(p.revents & (POLLPRI | POLLERR)))
-                continue;
-            os::sleep_ms(300);
-            ::lseek(fd, 0, SEEK_SET);
-            while (::read(fd, buf, sizeof buf) > 0) {
-            }
+        const auto say = [] {
             dil::post([] {
                 void (*devices)() = nullptr;
                 {
@@ -318,6 +401,30 @@ void listen_broadcasts()
                 if (devices)
                     devices();
             });
+        };
+        // The desktop's own shares (gvfs_read()) are in no list the kernel
+        // marks, and what their folder holds is made up by another program,
+        // which the kernel tells nobody of: looked at every five seconds --
+        // only where the desktop has such a folder at all (GNOME and its kin).
+        struct stat    folder;
+        const bool     shares = ::stat(gvfs_dir().c_str(), &folder) == 0 && S_ISDIR(folder.st_mode);
+        if (shares && gvfs_read())
+            say();
+        for (;;) {
+            pollfd    p = { fd, POLLPRI | POLLERR, 0 };
+            const int n = ::poll(&p, 1, shares ? 5000 : -1);
+            if (n < 0 && errno != EINTR)
+                break;
+            const bool mounted = n > 0 && (p.revents & (POLLPRI | POLLERR)) != 0;
+            if (mounted) {
+                os::sleep_ms(300);
+                ::lseek(fd, 0, SEEK_SET);
+                while (::read(fd, buf, sizeof buf) > 0) {
+                }
+            }
+            const bool shared = shares && gvfs_read();
+            if (mounted || shared)
+                say();
         }
         ::close(fd);
     }).detach();
@@ -481,8 +588,9 @@ bool browsable(const Mount& m)
                              "/.snapshots" })
         if (starts(m.at, sys) && !starts(m.at, "/run/media") && !starts(m.at, "/run/user"))
             return false;
+    // (A share the desktop mounted is no mount of this list: gvfs_read().)
     if (starts(m.at, "/run/user"))
-        return m.at.find("/gvfs/") != PathStr::npos;   // a share the desktop mounted
+        return false;
     return true;
 }
 
@@ -500,23 +608,21 @@ std::vector<PathStr> roots()
         if (!had)
             out.push_back(m.at);
     }
+    {
+        std::lock_guard<std::mutex> g(g_gvfs_m);
+        out.insert(out.end(), g_gvfs.begin(), g_gvfs.end());
+    }
     return out;
 }
 
 bool drive_facts(const PathStr& root, PathStr& label, bool& sized, uint64_t& avail, uint64_t& total)
 {
-    // A volume is known by where it is: the desktop mounts one under its own
-    // label (/media/<user>/<label>).
-    if (root == "/")
-        label = "File System";
-    else {
-        PathStr r = root;
-        while (r.size() > 1 && r.back() == '/')
-            r.pop_back();
-        label = r.substr(r.find_last_of('/') + 1);
-    }
+    label = volume_name(root);
+    // (A share the desktop mounted is not asked how full it is: the question
+    // goes to its server, and one that does not answer would hold the caller.)
+    const PathStr shares = gvfs_dir() + "/";
     struct statvfs v;
-    sized = ::statvfs(root.c_str(), &v) == 0 && v.f_blocks > 0;
+    sized = root.compare(0, shares.size(), shares) != 0 && ::statvfs(root.c_str(), &v) == 0 && v.f_blocks > 0;
     if (sized) {
         avail = (uint64_t)v.f_bavail * v.f_frsize;
         total = (uint64_t)v.f_blocks * v.f_frsize;

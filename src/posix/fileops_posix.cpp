@@ -243,8 +243,10 @@ int copy_bytes(int in, int out, uint64_t off, uint64_t size, const Step& step, b
 #ifdef __APPLE__
     // The whole file by the system's own copy, which says how far it is; a
     // copy carried on from its first part, and what that copy refuses, is
-    // read and written below.
-    if (off == 0 && size > 0) {
+    // read and written below. So is a file with parts that were never
+    // written: the system's copy is not known to leave them out, and the
+    // reading below goes by the written parts alone.
+    if (off == 0 && size > 0 && !sparse) {
         const std::function<int(uint64_t)> on = told;
         CopyTold                           t;
         t.told = &on;
@@ -891,7 +893,7 @@ int own_pipe(int fd[2])
 // `pid`: the prompt's process, which lasts as long as the helper does.
 // `admin` false: the same script without the prompt (FILO_HELPER_VIA=script:
 // to try the script and the pipes; the helper is then this user's).
-bool open_prompted(const char* exe, bool admin, pid_t& pid, int& to, int& from, PathStr& why)
+bool open_prompted(const char* exe, bool admin, pid_t& pid, int& to, int& from, PathStr& why, bool& never)
 {
     char dir[] = "/tmp/filo-helper-XXXXXX";
     if (!::mkdtemp(dir)) {
@@ -937,6 +939,7 @@ bool open_prompted(const char* exe, bool admin, pid_t& pid, int& to, int& from, 
     const int e = ::posix_spawn(&pid, argv[0], &acts, nullptr, const_cast<char* const*>(argv), environ);
     posix_spawn_file_actions_destroy(&acts);
     if (e != 0) {
+        never = e == ENOENT;   // (no osascript: there is nothing to ask with)
         ::close(hold_in);
         ::close(hold_out);
         tidy();
@@ -1061,7 +1064,8 @@ bool Elevated::open(PathStr& why)
         return true;
     char exe[4096];
     if (!own_file(exe, sizeof exe)) {
-        why = "this program's own file could not be found";
+        why    = "this program's own file could not be found";
+        never_ = true;
         return false;
     }
 #ifdef __linux__
@@ -1094,7 +1098,7 @@ bool Elevated::open(PathStr& why)
     if (!direct) {
         pid_t pid = 0;
         int   to = -1, from = -1;
-        if (!open_prompted(exe, !(via && strcmp(via, "script") == 0), pid, to, from, why))
+        if (!open_prompted(exe, !(via && strcmp(via, "script") == 0), pid, to, from, why, never_))
             return false;
         pid_  = pid;
         to_   = to;
@@ -1103,11 +1107,14 @@ bool Elevated::open(PathStr& why)
     }
 #endif
     int in[2], out[2];
-    if (own_pipe(in) != 0)
+    if (own_pipe(in) != 0) {
+        why = "the prompt for administrator rights could not be started";
         return false;
+    }
     if (own_pipe(out) != 0) {
         ::close(in[0]);
         ::close(in[1]);
+        why = "the prompt for administrator rights could not be started";
         return false;
     }
     const char* with_prompt[] = { "pkexec", exe, kHelperArg, nullptr };
@@ -1123,6 +1130,7 @@ bool Elevated::open(PathStr& why)
     ::close(in[0]);
     ::close(out[1]);
     if (e != 0) {
+        never_ = e == ENOENT;   // (no pkexec: there is nothing to ask with)
         ::close(in[1]);
         ::close(out[0]);
         why = e == ENOENT ? "this system has no way to ask for administrator rights (pkexec was not found)"

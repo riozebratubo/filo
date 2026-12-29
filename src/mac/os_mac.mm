@@ -60,6 +60,7 @@ const Words& words()
         t.wheel    = "a row for each line the system counts, at the scrolling speed of its Mouse settings, as the Finder does";
         t.kept     = "In your Library's Application Support folder.";
         t.upElse   = "";   // (nowhere: "/" has nothing above it)
+        t.trashRow = " The Trash is this section's last row, and goes with it.";
         t.binNames = "gets the files where the Trash keeps them";
         t.ownIcons = "application, and each .icns, .webloc and .inetloc file,";
         t.hidden   = "Files and folders whose name starts with a dot";

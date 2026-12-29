@@ -72,7 +72,7 @@ Windows' handling of phones (MTP) is slow, hangs, and can't really be cancelled.
 
 ### Made to fit you
 
-- **A settings window that covers everything:** fonts, text size, row height, accent and background colours, zebra rows, date and size formats, tree sections (Pinned, Recent, This PC, Devices, Places, Storage), the search bar's position, where new windows open, and more. It has its own search, and changes apply immediately.
+- **A settings window that covers everything:** fonts, text size, a zoom for everything (50 % to 250 %), row height, accent and background colours, zebra rows, date and size formats, tree sections (Pinned, Recent, This PC, Devices, Places, Storage), the search bar's position, where new windows open, and more. It has its own search, and changes apply immediately.
 - **Every action can be rebound,** with a main and an alternative key for each. Clashes are shown, and you can reset one key or all of them.
 - **Windows remember their places.** Each numbered window comes back where you left it, with its tree width and columns, on the right monitor. The last session can reopen too.
 - Light, dark or follow the system, with the system accent colour.

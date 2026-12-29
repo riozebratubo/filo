@@ -1,0 +1,53 @@
+# A folder of many items ($T\many: 20,000 files, 2,000 folders): how long things take, and a hammering.
+mem
+shot:$S\m1.png
+# Typing a filter: the CPU each letter costs.
+text:item 0a
+cpu:1500
+shot:$S\m2.png
+{esc}
+{esc}
+wait:500
+# Sorting by size, by type, and back by name.
+{f6}
+cpu:1200
+{f8}
+cpu:1200
+shot:$S\m3.png
+{f7}
+cpu:1200
+# Select all, and what the status bar says.
+{f4}
+cpu:1200
+shot:$S\m4.png
+{esc}
+# Into the first folder and back up, as fast as the keys go.
+{home}
+wait:300
+seq:enter back 150
+cpu:3000
+shot:$S\m5.png
+title
+# The same with a pause that lets some reads end and others not.
+seq:enter back 60 15
+cpu:3000
+title
+# Refresh over and over.
+seq:f5 200
+cpu:3000
+shot:$S\m6.png
+# Views switched quickly.
+seq:f9 f11 f12 40
+cpu:3000
+shot:$S\m7.png
+# 3,000 files made beside, while the folder is sorted by name and scrolled to its end.
+{end}
+wait:300
+py:[open(r'$T\many\zz new %04d.txt' % i, 'w').close() for i in range(3000)]
+cpu:3000
+shot:$S\m8.png
+py:[os.remove(r'$T\many\zz new %04d.txt' % i) for i in range(3000)]
+cpu:3000
+shot:$S\m9.png
+mem
+cpu:3000

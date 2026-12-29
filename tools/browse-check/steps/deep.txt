@@ -1,0 +1,30 @@
+# Search in this folder and below. Started on $T (F6 find).
+{f6}
+wait:500
+shot:$S\d0.png
+click:952,638
+wait:500
+text:bottom
+wait:2500
+shot:$S\d1.png
+cpu:1000
+{enter}
+wait:400
+shot:$S\d2.png
+# A change from outside while the finds are shown.
+py:open(r'$T\odd\folder1\bottom line.txt', 'w').write('x'); os.remove(r'$T\odd\folder1\inside.txt')
+wait:2500
+shot:$S\d3.png
+py:os.remove(r'$T\odd\folder1\bottom line.txt'); open(r'$T\odd\folder1\inside.txt', 'wb').write(b'x' * 5000)
+# Many finds: every "item".
+{f6}
+wait:400
+text: item
+wait:3000
+shot:$S\d4.png
+cpu:1500
+mem
+{esc}
+{esc}
+wait:600
+shot:$S\d5.png

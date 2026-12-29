@@ -2930,8 +2930,13 @@ BrowserWindow : Window {
                                     anchors.right: parent.right
                                     anchors.rightMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
+                                    // (The name as it is drawn: with a search on that is the one
+                                    // with its matched letters in bold, wider than the plain one
+                                    // this went by -- "bottom.txt" was cut to "bottom.…" beside
+                                    // a folder that had the room to give.)
                                     width: Math.min(implicitWidth, parent.width * 0.6,
-                                                    Math.max(parent.width * 0.25, parent.width - 28 - win.pic - nameLabel.implicitWidth))
+                                                    Math.max(parent.width * 0.25, parent.width - 30 - win.pic
+                                                             - (model.rich != "" ? richLabel.implicitWidth : nameLabel.implicitWidth)))
                                     horizontalAlignment: Text.AlignRight
                                     text: model.where
                                     elide: Text.ElideLeft
@@ -2940,6 +2945,7 @@ BrowserWindow : Window {
                                 }
                                 // The name while a filter is on: the letters it matched in bold.
                                 Text {
+                                    id: richLabel
                                     visible: column == 0 && model.rich != ""
                                     x: 14 + win.pic
                                     width: model.where != "" ? parent.width - 28 - win.pic - whereLabel.width : parent.width - 22 - win.pic

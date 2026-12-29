@@ -1,0 +1,9 @@
+# Everything in the folder to the Recycle Bin (F4 selectAll, Delete), then what is said of it (F6 showOps).
+{f4}
+wait:400
+{del}
+wait:4000
+py:print('left:', [ascii(n)[:50] for n in sorted(os.listdir('\\\\?\\' + os.path.abspath(r'$T')))])
+{f6}
+wait:1200
+shots:$S\$N

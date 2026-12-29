@@ -545,8 +545,9 @@ const fx::PathStr* type_of(const Listing& l, uint32_t index)
     const TypeNameFn fn = g_type_names.load();
     if (!fn)
         return nullptr;
-    const Entry& e = l.entries[index];
-    return &fn(l.name(e) + e.ext, e.len - e.ext, Listing::is_dir(e));
+    const Entry& e  = l.entries[index];
+    const int    at = l.kind_at(e);
+    return &fn(l.name(e) + at, e.len - at, Listing::is_dir(e));
 }
 
 bool sort_less(const Listing& l, const SortSpec& spec, uint32_t ia, uint32_t ib)

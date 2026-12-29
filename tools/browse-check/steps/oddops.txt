@@ -1,0 +1,63 @@
+# Operations on awkward items. Started on $T\odd (a tree of its own: it is emptied).
+# Where the cursor goes after a delete in the middle.
+{home}
+keys:down 20
+wait:300
+shot:$S\o1.png
+{del}
+wait:1500
+shot:$S\o2.png
+{down}
+wait:300
+shot:$S\o3.png
+# A device name renamed to a plain one, then one with a space at its end, then the lone surrogate.
+text:aux
+wait:600
+{enter}
+wait:400
+{esc}
+{esc}
+wait:300
+shot:$S\o4.png
+{f2}
+wait:400
+text:was aux
+{enter}
+wait:900
+shot:$S\o5.png
+py:print('aux there:', os.path.exists('\\\\?\\' + r'$T\odd\aux'), ' was aux there:', os.path.exists(r'$T\odd\was aux'))
+text:ends with space
+wait:600
+{enter}
+wait:400
+{esc}
+{esc}
+wait:300
+{f2}
+wait:400
+text:no space now
+{enter}
+wait:900
+shot:$S\o6.png
+py:print('names with "space":', [n for n in os.listdir('\\\\?\\' + r'$T\odd') if 'space' in n])
+# Everything to the Recycle Bin.
+{f4}
+wait:400
+{del}
+wait:6000
+shot:$S\o7.png
+py:print('left after recycling all:', sorted(os.listdir('\\\\?\\' + r'$T\odd')))
+shots:$S\o8
+# Undone.
+{f9}
+wait:6000
+shot:$S\o9.png
+py:print('there after undo:', len(os.listdir('\\\\?\\' + r'$T\odd')))
+# Everything deleted for good.
+{f4}
+wait:400
+{f3}
+wait:6000
+shot:$S\o10.png
+py:print('left after deleting all for good:', sorted(os.listdir('\\\\?\\' + r'$T\odd')))
+shots:$S\o11

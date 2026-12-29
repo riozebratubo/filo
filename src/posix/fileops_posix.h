@@ -71,6 +71,10 @@ public:
     // prompt on this system (`why` says).
     bool open(PathStr& why);
     bool ok() const { return pid_ > 0; }
+    // open() failed because this system has no such prompt to ask with: asking
+    // again would fail the same way. (A prompt that was dismissed, or a
+    // password that was wrong, is not that: it can be asked for again.)
+    bool never() const { return never_; }
     void close();
 
     int copy_item(const PathStr& src, const PathStr& dst, unsigned flags, const Step& step);
@@ -91,6 +95,7 @@ private:
 
     pid_t pid_ = 0;
     int   to_  = -1, from_ = -1;
+    bool  never_ = false;
 };
 
 // What main() asks first: `argv` says this process is that helper. It serves

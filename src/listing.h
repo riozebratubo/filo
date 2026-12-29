@@ -73,6 +73,16 @@ struct Listing
 
     const fx::Char* name(const Entry& e) const { return names.data() + e.name; }
     static bool    is_dir(const Entry& e) { return (e.attrs & 0x10u) != 0; }   // FILE_ATTRIBUTE_DIRECTORY
+    // Where in its name the part that says a file's kind starts (its Type's
+    // name, its kind's picture): its extension -- and, on Windows, the whole of
+    // a name that is a dot and letters with no other dot (".gitignore",
+    // ".editorconfig"), which has no extension here (a leading dot is a name)
+    // and is one to the shell: Explorer says "Git Ignore Source File" and shows
+    // its program's picture where this said "File" on a blank page.
+    int kind_at(const Entry& e) const
+    {
+        return fx::kDrivePaths && e.ext >= e.len && e.len > 1 && !is_dir(e) && name(e)[0] == FX_T('.') ? 0 : e.ext;
+    }
 };
 
 // Also the fields a column can show (0 is the name, always the first column).

@@ -1,0 +1,16 @@
+# The batch rename and the properties windows over everything in the folder (F4 selectAll, F8 batchRename, F12 editProps).
+{f4}
+wait:400
+{f8}
+wait:1500
+shots:$S\r1
+win:Batch rename
+text: [C]
+wait:800
+shot:$S\r2.png
+{esc}
+wait:600
+win:
+{f12}
+wait:1500
+shots:$S\r3

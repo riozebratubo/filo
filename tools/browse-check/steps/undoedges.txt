@@ -1,0 +1,41 @@
+# Undo when the place it goes back to is taken meanwhile. Started on $T\ops\from (F9 undo, F11 redo, F6 showOps).
+{home}
+keys:down 3
+wait:300
+{f2}
+wait:400
+text:renamed
+{enter}
+wait:900
+# The old name taken by another file from outside, then undo.
+py:open(r'$T\ops\from\file 0.txt', 'w').write('made from outside')
+wait:1200
+{f9}
+wait:1500
+shot:$S\u1.png
+py:d = r'$T\ops\from'; print('after undo of a rename onto a taken name:', {n: open(os.path.join(d, n), 'rb').read()[:20] for n in ('file 0.txt', 'renamed.txt') if os.path.exists(os.path.join(d, n))})
+shots:$S\u2
+# Deleted to the bin, its name taken from outside, then undo.
+py:os.remove(r'$T\ops\from\file 0.txt')
+wait:1000
+text:renamed
+wait:600
+{enter}
+wait:300
+{esc}
+{esc}
+wait:300
+{del}
+wait:2000
+py:print('renamed.txt there after delete:', os.path.exists(r'$T\ops\from\renamed.txt')); open(r'$T\ops\from\renamed.txt', 'w').write('another, made from outside')
+wait:1200
+{f9}
+wait:3000
+shot:$S\u3.png
+shots:$S\u4
+py:d = r'$T\ops\from'; print('after undo of a delete onto a taken name:', {n: open(os.path.join(d, n), 'rb').read()[:30] for n in sorted(os.listdir(d)) if n.lower().startswith('renamed')})
+count
+# Redone: the item put back (under its new name, when it got one) is the one deleted again, not the one that took its name.
+{f11}
+wait:3000
+py:d = r'$T\ops\from'; print('after the redo:', {n: open(os.path.join(d, n), 'rb').read()[:30] for n in sorted(os.listdir(d)) if n.lower().startswith('renamed')})

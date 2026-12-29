@@ -80,6 +80,9 @@ void windows_changed();
 void window_closed(int slot, const fx::PathStr& path, const session::Geo& g, bool minimized, bool others);
 void end();
 
+// The zoom changed: every saved window's place times `k` (session::zoomed()).
+void zoomed(double k);
+
 // The Manage window's rows.
 dil::Model<ui::SessionRow>* rows();
 
