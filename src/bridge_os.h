@@ -131,6 +131,14 @@ void set_text_render(int render);
 // what a notch says. (The setting's hint says which: src/os.h Words::wheel.)
 void follow_wheel();
 
+// ---- the taskbar button's own menu --------------------------------------------------
+
+// Where os::caps().jumpList: the menu of Filo's button on the taskbar lists
+// `pins` and then `recent` (folders a "filo <folder>" opens; one said twice
+// is listed once), each opening a window on it. Both empty: no list. Written
+// on a thread of its own; any thread.
+void jump_list(const std::vector<PathStr>& pins, const std::vector<PathStr>& recent);
+
 // ---- windows and keys ---------------------------------------------------------------
 
 // The system's own window of a DIL window (dil::Item's address as the windows

@@ -1,6 +1,7 @@
 // File operations -- see ops.h.
 
 #include "src/ops.h"
+#include "src/work.h"
 
 #include "src/devclip.h"
 #include "src/listing.h"
@@ -66,7 +67,7 @@ void run(DWORD flags, std::function<int(IFileOperation*)> fill, Done done, std::
          std::wstring held_to = std::wstring())
 {
     const HWND owner = owner_window();
-    std::thread([flags, fill, done, owner, held, held_to] {
+    work::run("ops: item_of", [flags, fill, done, owner, held, held_to] {
         watch::Hold   hold = held.empty() ? watch::Hold() : watch::hold_off({ held });
         bool          ok = false;
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -95,7 +96,7 @@ void run(DWORD flags, std::function<int(IFileOperation*)> fill, Done done, std::
         hold.release();
         if (done)
             dil::post([done, ok] { done(ok); });
-    }).detach();
+    });
 }
 
 const DWORD kUndoable = FOF_ALLOWUNDO | FOFX_ADDUNDORECORD | FOF_NOCONFIRMMKDIR;
@@ -248,7 +249,7 @@ void new_item(const std::wstring& dir, const std::wstring& name, bool folder, Ma
         dil::post([text] { bridge::note(0, text, 6000); });
     };
     if (mtp::is_mtp(dir)) {
-        std::thread([dir, name, folder, done, taken_note] {
+        work::run("ops: new_item", [dir, name, folder, done, taken_note] {
             std::wstring made, error;
             std::wstring key = name;
             fold(key);
@@ -263,7 +264,7 @@ void new_item(const std::wstring& dir, const std::wstring& name, bool folder, Ma
             // The path the device gave it (the engine's own), not the one asked for.
             if (done)
                 dil::post([done, ok, made] { done(ok, made); });
-        }).detach();
+        });
         return;
     }
     std::wstring path = dir;
@@ -296,7 +297,7 @@ void new_free_item(const std::wstring& dir, const std::wstring& stem, const std:
                    std::function<void(bool ok, const std::wstring& name)> done)
 {
     const HWND owner = owner_window();
-    std::thread([dir, stem, ext, folder, done, owner] {
+    work::run("ops: new_item", [dir, stem, ext, folder, done, owner] {
         bool         ok = false;
         std::wstring name;
         // A device's folder: the first name it does not have, made by the engine.
@@ -345,7 +346,7 @@ void new_free_item(const std::wstring& dir, const std::wstring& stem, const std:
         }
         if (done)
             dil::post([done, ok, name] { done(ok, name); });
-    }).detach();
+    });
 }
 
 namespace {
@@ -362,14 +363,14 @@ std::wstring renamed_path(const std::wstring& path, const std::wstring& new_name
 void rename(const std::wstring& path, const std::wstring& new_name, Done done)
 {
     if (mtp::is_mtp(path)) {
-        std::thread([path, new_name, done] {
+        work::run("ops: rename", [path, new_name, done] {
             std::wstring made, error;
             const bool   ok = mtp::rename(path, new_name, made, error);
             if (!ok)
                 say_device_error("Could not rename to " + narrow(new_name), error);
             if (done)
                 dil::post([done, ok] { done(ok); });
-        }).detach();
+        });
         return;
     }
     run(kUndoable, [path, new_name](IFileOperation* op) {
@@ -425,7 +426,7 @@ void rename(const std::wstring& path, const std::wstring& new_name, Done done)
 
 void rename_many(std::vector<std::pair<std::wstring, std::wstring>> pairs, ManyDone done)
 {
-    std::thread([pairs, done]() mutable {   // (its pairs are put in order, below)
+    work::run("ops: rename_many", [pairs, done]() mutable {   // (its pairs are put in order, below)
         using Pair = std::pair<std::wstring, std::wstring>;
         // Filo's own watches under the folders renamed let them go meanwhile (ops::run()).
         watch::Hold hold;
@@ -646,7 +647,7 @@ void rename_many(std::vector<std::pair<std::wstring, std::wstring>> pairs, ManyD
         hold.release();
         if (done)
             dil::post([done, renamed, all] { done(renamed, all); });
-    }).detach();
+    });
 }
 
 // ---- the clipboard ---------------------------------------------------------------

@@ -1,6 +1,7 @@
 // The tree -- see tree.h.
 
 #include "src/tree.h"
+#include "src/work.h"
 
 #include "src/places.h"
 
@@ -732,7 +733,7 @@ void queue_read(ReadTask task)
     g_reads.push_back(std::move(task));
     if (g_readers < kMostReads) {
         ++g_readers;
-        std::thread(reader).detach();
+        work::run("tree: queue_read", [] { reader(); });
     }
 }
 
@@ -1065,7 +1066,7 @@ void check_empty(const fx::PathStr& key, const fx::PathStr& path)
     if (path.empty() || !g_checking.insert(key).second)
         return;
     const bool all = cfg::b("tree.showHidden");
-    std::thread([key, path, all] {
+    work::run("tree: check_empty", [key, path, all] {
         fx::PathStr pattern = path;
         if (pattern.back() != fx::kSep)
             pattern += fx::kSep;
@@ -1108,7 +1109,7 @@ void check_empty(const fx::PathStr& key, const fx::PathStr& path)
             if (rearmed)
                 sync_watches();
         });
-    }).detach();
+    });
 }
 
 void on_watch(const fx::PathStr& key, uint64_t id, const std::shared_ptr<watch::Batch>& b)

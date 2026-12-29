@@ -9,6 +9,7 @@
 // with nothing asks for a window too, and "--instance=<name>" is a Filo of its
 // own.)
 #include "src/bridge_os.h"
+#include "src/work.h"
 
 #include "src/posix/bin_posix.h"
 #include "src/linux/mime_linux.h"
@@ -217,7 +218,7 @@ bool be_the_instance(const std::function<std::string()>& path)
         }
         // (The lock is held for as long as this Filo runs: its handle is never closed.)
         g_listen_fd = s;
-        std::thread(&serve).detach();
+        work::run("bridge_linux: be_the_instance", [] { serve(); });
         return true;
     }
     return true;
@@ -385,7 +386,7 @@ void listen_broadcasts()
     static std::atomic<bool> begun{ false };
     if (begun.exchange(true))
         return;
-    std::thread([] {
+    work::run("bridge_linux: listen_broadcasts", [] {
         const int fd = ::open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
         if (fd < 0)
             return;
@@ -427,7 +428,7 @@ void listen_broadcasts()
                 say();
         }
         ::close(fd);
-    }).detach();
+    });
 }
 
 // (No volume is held by a watch here -- src/linux/watch_linux.cpp -- so none
@@ -734,7 +735,7 @@ void shell_open(const PathStr& file, const PathStr& dir)
         return;
     if (dil::url::open_external(file_uri(file)))
         return;
-    std::thread([file, dir] {
+    work::run("bridge_linux: shell_open", [file, dir] {
         const char* argv[] = { "xdg-open", file.c_str(), nullptr };
         posix_spawn_file_actions_t acts;
         posix_spawn_file_actions_init(&acts);
@@ -744,7 +745,7 @@ void shell_open(const PathStr& file, const PathStr& dir)
         if (os::spawn_program(&pid, "xdg-open", true, &acts, const_cast<char* const*>(argv)) == 0)
             os::reap(pid);
         posix_spawn_file_actions_destroy(&acts);
-    }).detach();
+    });
 }
 
 // (A shortcut file is Windows'; a link here is the file system's own, and is

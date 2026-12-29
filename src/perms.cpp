@@ -1,6 +1,7 @@
 // The Permissions page and the asking -- see perms.h.
 
 #include "src/perms.h"
+#include "src/work.h"
 
 #include "src/config.h"
 
@@ -94,7 +95,7 @@ void run(std::vector<std::string> ids, bool alone)
         return;
     g_asking = true;
     ui::Perm::set_asking(true);
-    std::thread([ids = std::move(ids), alone] {
+    work::run("perms: run", [ids = std::move(ids), alone] {
         for (const std::string& id : ids) {
             sys::ask(id, alone);
             dil::post([id] {
@@ -108,14 +109,14 @@ void run(std::vector<std::string> ids, bool alone)
             ui::Perm::set_asking(false);
             refresh();
         });
-    }).detach();
+    });
 }
 
 // What is not given now, on a worker; then `then` with it, on the frame thread.
 // `by_itself`: only those the system has a question of its own for (Item::asks).
 void look(std::function<void(std::vector<std::string> ids)> then, bool by_itself = false)
 {
-    std::thread([was = asked(), then = std::move(then), by_itself] {
+    work::run("perms: look", [was = asked(), then = std::move(then), by_itself] {
         const std::vector<Item> items = sys::items(was);
         dil::post([items, then, by_itself] {
             show(items);
@@ -126,7 +127,7 @@ void look(std::function<void(std::vector<std::string> ids)> then, bool by_itself
                         ids.push_back(it.id);
             then(std::move(ids));
         });
-    }).detach();
+    });
 }
 
 } // namespace

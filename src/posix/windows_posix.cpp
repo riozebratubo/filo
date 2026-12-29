@@ -115,6 +115,9 @@ int last_used(const std::vector<void*>& windows)
     return -1;
 }
 
+// Windows' (os::caps().jumpList is off here: never asked).
+void jump_list(const std::vector<PathStr>&, const std::vector<PathStr>&) {}
+
 } // namespace sys
 } // namespace bridge
 } // namespace fx

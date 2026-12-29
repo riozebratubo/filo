@@ -3,6 +3,7 @@
 // (FILO_SHOT, FILO_DRIVE: the steps are listed above start_drive()). A desktop
 // that lets no program picture or type into another's window has no other way.
 #include "src/posix/drive_posix.h"
+#include "src/work.h"
 
 #include "src/bridge_os.h"
 #include "src/jobs.h"
@@ -75,7 +76,7 @@ void start_drive()
                  (script.empty() ? "" : ";" + script);
     if (script.empty())
         return;
-    std::thread([script] {
+    work::run("drive_posix: start_drive", [script] {
         size_t at = 0;
         while (at <= script.size()) {
             const size_t  end  = std::min(script.find(';', at), script.size());
@@ -270,7 +271,7 @@ void start_drive()
             });
             os::sleep_ms(60);
         }
-    }).detach();
+    });
 }
 
 } // namespace sys

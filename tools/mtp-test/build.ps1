@@ -20,7 +20,7 @@ New-Item -ItemType Directory -Force -Path $Out | Out-Null
 
 # The engine and what is under it: whichever of these the tree has.
 $want = 'src\mtp.cpp', 'src\win\mtp_wpd.cpp', 'src\listing.cpp', 'src\win\listing_win.cpp', 'src\win\os_win.cpp',
-        'src\win\sizes_win.cpp', 'src\win\disks.cpp', 'src\disks.cpp'
+        'src\win\sizes_win.cpp', 'src\win\disks.cpp', 'src\disks.cpp', 'src\work.cpp'
 $src = @((Join-Path $PSScriptRoot 'main.cpp'), (Join-Path $PSScriptRoot 'stubs.cpp'))
 foreach ($w in $want) { $p = Join-Path $Filo $w; if (Test-Path $p) { $src += $p } }
 $exe = Join-Path $Out 'mtp_test.exe'

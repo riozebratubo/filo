@@ -16,6 +16,7 @@
 
 #include "main.dil.h"
 #include "src/bridge.h"
+#include "src/work.h"
 
 #include "dil/runtime/dil.h"
 
@@ -47,6 +48,10 @@ int dil_main(dil::Application& app)
         return 0;   // the running Filo opens the window
     const int code = app.run<ui::FiloHost>();
     fx::bridge::ended();
+    // One of Filo's own files still being written off the frame thread (the
+    // session, the marks) given a moment to end; no work starts from here on
+    // (src/work.h).
+    fx::work::finish();
 #ifndef _WIN32
     // Ended here, not by a return: the workers that wait for work for as long
     // as Filo runs (the hashes', the tree's, the sizes') wait on condition

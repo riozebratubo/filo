@@ -254,6 +254,7 @@ struct Caps
     bool devices         = false;   // phones and cameras (MTP)
     bool devicesTaken    = false;   // ...and one Filo has opened is no other program's meanwhile (a USB interface has one claim)
     bool taskbarPerWindow = false;  // a job's progress on each window's own button
+    bool jumpList        = false;   // the taskbar button has a menu of folders to fill (bridge_os.h jump_list)
     bool caseSensitive   = false;   // names differing only by case are different items (the usual volume's rule)
     bool textRender      = false;   // a choice of who draws the letters (DirectWrite, ClearType, GDI)
     bool watchModes      = false;   // a choice of how a folder is followed (a handle, the drive's root, the change journal)

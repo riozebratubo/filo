@@ -1,6 +1,7 @@
 // File operation jobs -- see jobs.h.
 
 #include "src/jobs.h"
+#include "src/work.h"
 
 #include "src/jobs_impl.h"
 
@@ -1303,7 +1304,7 @@ bool transfer(const std::shared_ptr<Job>& jp, Kind kind, std::vector<Leaf> leave
             j.total_bytes = total;
         else {
             count_stop = std::make_shared<std::atomic<bool>>(false);
-            std::thread([jp, to_walk, total, stop = count_stop] {
+            work::run("jobs: transfer", [jp, to_walk, total, stop = count_stop] {
                 uint64_t t = total;
                 for (const fx::PathStr& d : to_walk) {
                     if (stop->load() || jp->cancel)
@@ -1312,7 +1313,7 @@ bool transfer(const std::shared_ptr<Job>& jp, Kind kind, std::vector<Leaf> leave
                 }
                 if (!stop->load() && !jp->cancel)
                     jp->total_bytes = t;
-            }).detach();
+            });
         }
     }
     if (j.cancel) {
@@ -2056,7 +2057,7 @@ bool transfer_any(const std::shared_ptr<Job>& jp, Kind kind, std::vector<Leaf> l
     j.work_total  = to_walk.empty() ? total : 0;
     j.phase       = 3;
     if (!to_walk.empty())
-        std::thread([jp, counted, to_walk, total] {
+        work::run("jobs: transfer_any", [jp, counted, to_walk, total] {
             uint64_t t = total;
             for (const auto& w : to_walk) {
                 if (counted->stop || jp->cancel)
@@ -2071,7 +2072,7 @@ bool transfer_any(const std::shared_ptr<Job>& jp, Kind kind, std::vector<Leaf> l
             jp->work_total  = std::max<uint64_t>(t, jp->done_bytes.load());
             jp->work_done   = jp->done_bytes.load();
             jp->counting    = false;
-        }).detach();
+        });
 
     mtp::Control c       = control_for(j);
     bool         ok      = true;
@@ -2892,7 +2893,7 @@ void start(const std::shared_ptr<Job>& j)
     j->started = Clock::now();
     if (!j->own_progress)
         bridge::note(j->req.pane, std::string(), 0);
-    std::thread([j] { run(j); }).detach();
+    work::run("jobs: start", [j] { run(j); });
 }
 
 // Starts what may start: in queue order, a job whose disks no running job
@@ -3541,7 +3542,7 @@ void submit(Request r)
         paths.push_back(q.dest);
     const bool rename_move = q.kind == Kind::Move && !q.items.empty();
     const bool queue_on    = cfg::b("ops.queue");
-    std::thread([j, paths, rename_move, queue_on] {
+    work::run("jobs: submit", [j, paths, rename_move, queue_on] {
         // Asked once per folder, not per item: each disk question is a
         // GetVolumePathNameW (~250 us, measured), and 100,000 selected items
         // asked one by one -- with the destination asked again for each --
@@ -3592,7 +3593,7 @@ void submit(Request r)
             j->state  = Waiting;
             schedule();
         });
-    }).detach();
+    });
 }
 
 dil::Model<ui::JobRow>* rows() { return &g_rows; }
@@ -3667,7 +3668,7 @@ void dismiss(int id)
         // its journal (on a worker: a share can be slow); what it copied stays.
         if (g_jobs[(size_t)i]->state == Interrupted) {
             const fx::PathStr journal = g_jobs[(size_t)i]->cut_journal;
-            std::thread([journal] { fastops::forget(journal); }).detach();
+            work::run("jobs: dismiss", [journal] { fastops::forget(journal); });
         }
         g_jobs.erase(g_jobs.begin() + i);
         g_rows.remove(i);
@@ -3789,11 +3790,11 @@ void clean_leftovers()
     // Filo's own engine's journals (src/fastops.h), beside settings.json; the
     // cut-off ones read on a worker (a big copy's plan is a big file).
     fastops::set_journal_dir(cfg::folder() + FX_SEP FX_T("jobs"));
-    std::thread([] {
+    work::run("jobs: clean_leftovers", [] {
         std::vector<fastops::Interrupted> found = fastops::interrupted([](unsigned long pid) { return filo_alive(pid); });
         if (!found.empty())
             dil::post([found] { add_cut_off(found); });
-    }).detach();
+    });
 
     // Read now (cfg::folder() is known); deleted on a worker: a large staging
     // folder must not hold up the first window.
@@ -3833,7 +3834,7 @@ void clean_leftovers()
     }
     if (dirs.empty() && part_dirs.empty())
         return;
-    std::thread([dirs, part_dirs] {
+    work::run("jobs: clean_leftovers", [dirs, part_dirs] {
         // A device copy's folders: its part files only (by their names), and
         // the folder let go of the list whatever is found.
         for (const PartRoot& r : part_dirs) {
@@ -3862,7 +3863,7 @@ void clean_leftovers()
             if (os::attrs(long_path(d)) == os::kAttrNone || !stage_name(name))
                 pending(d, false);
         }
-    }).detach();
+    });
 }
 
 void shutdown()

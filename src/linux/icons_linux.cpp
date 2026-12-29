@@ -15,6 +15,7 @@
 //
 // Not yet: a theme changed while Filo runs.
 #include "src/icons.h"
+#include "src/work.h"
 
 #include "src/bridge_os.h"
 #include "src/shellfolder.h"
@@ -544,11 +545,11 @@ std::string theme_name()
     while (!kept.empty() && (kept.back() == '\n' || kept.back() == '\r'))
         kept.pop_back();
     if (!kept.empty() && kept.find('/') == std::string::npos) {
-        std::thread([ask, keep, kept] {
+        work::run("icons_linux: theme_name", [ask, keep, kept] {
             const std::string now = ask();
             if (!now.empty() && now != kept)
                 keep(now);
-        }).detach();
+        });
         return kept;
     }
     name = ask();
@@ -825,7 +826,7 @@ void start()
     thumbs::set_loader(&load_scaled);
     appicons::set_svg_reader(&svg_pixels);
     dil::add_image_sized_provider("fxicon", &provide);
-    std::thread(find_themes).detach();
+    work::run("icons_linux: start", [] { find_themes(); });
 }
 
 std::string for_type(const Char* ext, int len, bool folder)

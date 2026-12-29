@@ -1,6 +1,7 @@
 // Finding by name under a folder -- see walk.h.
 
 #include "src/os.h"
+#include "src/work.h"
 
 #include "src/walk.h"
 #include "src/mtp.h"
@@ -182,7 +183,7 @@ void worker(std::shared_ptr<Shared> sp)
 // nothing. Matched as a disk's walk matches.
 void walk_device(std::shared_ptr<Shared> sp)
 {
-    std::thread([sp] {
+    work::run("walk: walk_device", [sp] {
         Shared&                s     = *sp;
         using clock                  = std::chrono::steady_clock;
         std::shared_ptr<Found> chunk = std::make_shared<Found>();
@@ -222,7 +223,7 @@ void walk_device(std::shared_ptr<Shared> sp)
         if (!s.cancel->load())
             s.on_done();
         (void)done;
-    }).detach();
+    });
 }
 
 } // namespace
@@ -249,7 +250,7 @@ void walk(const fx::PathStr& root, const fx::PathStr& needle, bool partial,
     s->alive    = n;   // before the first thread runs: they count themselves out
     s->threads  = n;
     for (int i = 0; i < n; ++i)
-        std::thread(worker, s).detach();
+        work::run("walk: walk_device", [s] { worker(s); });
 }
 
 } // namespace fx

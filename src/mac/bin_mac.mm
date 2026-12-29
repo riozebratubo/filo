@@ -20,6 +20,7 @@
 //    other. So without that leave the Trash here is what Filo put there, and
 //    with it everything.
 #include "src/bin.h"
+#include "src/work.h"
 #include "src/posix/bin_posix.h"
 
 #include "src/config.h"
@@ -499,14 +500,14 @@ void say_changed()
 // `work` on a thread of its own; `done(ok)` back on the frame thread.
 void off_thread(std::function<bool()> work, std::function<void(bool)> done)
 {
-    std::thread([work = std::move(work), done = std::move(done)] {
+    work::run("bin_mac: off_thread", [work = std::move(work), done = std::move(done)] {
         const bool ok = work();
         say_changed();
         dil::post([done, ok] {
             if (done)
                 done(ok);
         });
-    }).detach();
+    });
 }
 
 // What the system said of a move to the trash, as an errno.
@@ -670,7 +671,7 @@ void on_changed(std::function<void()> changed)
     static std::atomic<bool> begun{ false };
     if (begun.exchange(true))
         return;
-    std::thread([] {
+    work::run("bin_mac: on_changed", [] {
         const int fd = ::open(home_trash().c_str(), O_EVTONLY | O_CLOEXEC);
         if (fd < 0)
             return;
@@ -696,7 +697,7 @@ void on_changed(std::function<void()> changed)
         }
         ::close(kq);
         ::close(fd);
-    }).detach();
+    });
 }
 
 // ---- src/bin.h --------------------------------------------------------------------------

@@ -14,6 +14,7 @@
 // program holding it is asked to let go only after let_take(): the user's yes.
 
 #include "src/mtp_transport.h"
+#include "src/work.h"
 
 #include "src/posix/usb_pipe.h"
 
@@ -358,7 +359,7 @@ void wait_for(const PathStr& base)
     if (g_waiter)
         return;
     g_waiter = true;
-    std::thread([] {
+    work::run("mtp_usb: wait_for", [] {
         for (;;) {
             os::sleep_ms(3000);
             std::vector<PathStr> all;
@@ -388,7 +389,7 @@ void wait_for(const PathStr& base)
             if (changed)
                 fx::mtp::rescan();
         }
-    }).detach();
+    });
 }
 
 } // namespace

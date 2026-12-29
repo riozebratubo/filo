@@ -1,6 +1,7 @@
 // The shell's own context menu -- see shellmenu.h.
 
 #include "src/shellmenu.h"
+#include "src/work.h"
 #include "src/listing.h"
 #include "src/ops.h"
 
@@ -251,14 +252,14 @@ void context_menu_at(std::vector<std::wstring> paths, std::wstring dir, bool ext
                      std::function<void()> done, std::function<void()> none)
 {
     const POINT at{ x, y };
-    std::thread([paths, dir, extended, at, done, none] { run(paths, dir, extended, at, done, none); }).detach();
+    work::run("shellmenu: pump_once", [paths, dir, extended, at, done, none] { run(paths, dir, extended, at, done, none); });
 }
 
 void properties(const std::vector<std::wstring>& paths, std::function<void(size_t)> missing)
 {
     if (paths.empty())
         return;
-    std::thread([paths, missing] {
+    work::run("shellmenu: properties", [paths, missing] {
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         bool          shown = false;
         if (paths.size() == 1) {
@@ -324,7 +325,7 @@ void properties(const std::vector<std::wstring>& paths, std::function<void(size_
         }
         if (SUCCEEDED(co))
             ::CoUninitialize();
-    }).detach();
+    });
 }
 
 bool copy_text(const std::wstring& text)

@@ -33,6 +33,7 @@
 //
 //  - How a folder is followed (`mode`) is Windows' choice: not asked here.
 #include "src/watch.h"
+#include "src/work.h"
 
 #include "src/posix/os_posix.h"
 
@@ -479,8 +480,8 @@ public:
                 limit = std::max<size_t>(1024, (size_t)strtoull(text, nullptr, 10) / 2);
         }
         wake = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-        std::thread([this] { run(); }).detach();
-        std::thread([this] { walk(); }).detach();
+        work::run("watch_linux: begin", [this] { run(); });
+        work::run("watch_linux: begin", [this] { walk(); });
         return true;
     }
 
@@ -599,7 +600,7 @@ public:
                 }
                 if (job.look && wake >= 0 && !sweeping) {
                     sweeping = true;
-                    std::thread([this] { sweep(); }).detach();
+                    work::run("watch_linux: walk", [this] { sweep(); });
                 }
             }
             if (job.look && job.self && !job.rel.empty()) {

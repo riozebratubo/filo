@@ -1,6 +1,7 @@
 // Batch rename -- see batch.h.
 
 #include "src/batch.h"
+#include "src/work.h"
 
 #include "src/bridge.h"
 #include "src/journal.h"
@@ -385,7 +386,7 @@ void open(int pane, const std::vector<fx::PathStr>& paths, const std::vector<int
             const uint64_t gen = g_gen;
             auto           at  = std::make_shared<CheckingAt>();
             const auto     since = std::make_shared<std::chrono::steady_clock::time_point>();
-            std::thread([dirs, gen, at, since] {
+            work::run("batch: cased_name", [dirs, gen, at, since] {
                 auto got = std::make_shared<std::vector<Folder>>(dirs->size());
                 for (size_t i = 0; i < dirs->size(); ++i) {
                     Folder& f = (*got)[i];
@@ -409,7 +410,7 @@ void open(int pane, const std::vector<fx::PathStr>& paths, const std::vector<int
                     if (!g_items.empty())
                         set_again();
                 });
-            }).detach();
+            });
             // A folder that keeps it waiting is named (a dead share's timeout, or none).
             g_check_timer = dil::every(500, [gen, at, since] {
                 if (gen != g_gen || !g_checking) {
@@ -581,7 +582,7 @@ void recheck()
         if (!dirs->empty()) {
             g_relisting        = true;
             const uint64_t gen = g_gen;
-            std::thread([dirs, gen, start] {
+            work::run("batch: recheck", [dirs, gen, start] {
                 auto got = std::make_shared<std::vector<Folder>>(dirs->size());
                 for (size_t i = 0; i < dirs->size(); ++i)
                     (*got)[i].listed = list_names((*dirs)[i], (*got)[i].names, (*got)[i].shorts);
@@ -605,7 +606,7 @@ void recheck()
                     if (changed && !g_items.empty())
                         set_again();
                 });
-            }).detach();
+            });
         }
     }
     if (g_there.empty() || g_there_asking)
@@ -636,7 +637,7 @@ void recheck()
     g_recheck_at += n;
     g_there_asking     = true;
     const uint64_t gen = g_gen;
-    std::thread([asked, gen] {
+    work::run("batch: recheck", [asked, gen] {
         for (Ask& a : *asked)
             a.there = os::attrs(long_path(a.path)) != os::kAttrNone;
         dil::post([asked, gen] {
@@ -654,7 +655,7 @@ void recheck()
             if (changed && !g_items.empty())
                 set_again();
         });
-    }).detach();
+    });
 }
 
 int next_clash(int after)

@@ -71,6 +71,7 @@ const Def kDefs[] = {
     { "start.from", "General", "Start folder", "What a new Filo shows when it is not given a folder. By window number: the first window opens the folder the first window showed last, the second the second's, and so on.", Choice, 4, 0, 0,
       "Home folder|The folder shown last|The folder shown last by window number|The folder below|{computer} ({drive} tiles)" },
     { "start.custom", "General", "Custom start folder", "Used when Start folder is \"The folder below\".", Text, 0, 0, 0, "" },
+    { "ui.jumpList", "General", "Pinned and recent folders in the taskbar button's menu", "A right click on Filo's taskbar button lists the pinned folders and the folders gone to last; picking one opens a window on it. Off: Filo's list is taken away.", Bool, 1, 0, 0, "" },
     { "nav.return", "General", "Coming back to a folder", "Backspace, Back and Forward: the item you were on, at the same height on screen as you left it (wherever the folder's order has moved it since), or the same scroll position as before.", Choice, 0, 0, 0,
       "The item at the same height|The same scroll position" },
     // (Follow Windows was a switch of its own, wheel.followWindows: parse_file.)
@@ -89,9 +90,12 @@ const Def kDefs[] = {
     // ---- Appearance
     { "ui.fontSize", "Appearance", "Text size", "The size of the names in the file list; every other text follows it. One decimal: 16.5.", Int, 160, 90, 280, "",
       nullptr, nullptr, false, nullptr, nullptr, false, true },
-    // (Its choices are 50 % and every 10 % up: the bridge's push_settings() reads the index.)
-    { "ui.zoom", "Appearance", "Zoom", "How large Filo draws everything -- its windows' bars, lists, icons, texts, menus and these settings -- as a share of its usual size. The windows stay where they are on screen.", Choice, 5, 0, 0,
-      "50 %|60 %|70 %|80 %|90 %|100 %|110 %|120 %|130 %|140 %|150 %|160 %|170 %|180 %|190 %|200 %|210 %|220 %|230 %|240 %|250 %" },
+    // (Its choices are 50 % and every 5 % up: the bridge's push_settings() reads the index.
+    // Was ui.zoom, every 10 % up: parse_file.)
+    { "ui.zoomStep", "Appearance", "Zoom", "How large Filo draws everything -- its windows' bars, lists, icons, texts, menus and these settings -- as a share of its usual size. The windows stay where they are on screen.", Choice, 10, 0, 0,
+      "50 %|55 %|60 %|65 %|70 %|75 %|80 %|85 %|90 %|95 %|100 %|105 %|110 %|115 %|"
+      "120 %|125 %|130 %|135 %|140 %|145 %|150 %|155 %|160 %|165 %|170 %|175 %|180 %|185 %|"
+      "190 %|195 %|200 %|205 %|210 %|215 %|220 %|225 %|230 %|235 %|240 %|245 %|250 %" },
     { "theme", "Appearance", "Colours", "Light, dark, or whatever {system} is set to.", Choice, 0, 0, 0, "As {system}|Light|Dark" },
     { "ui.accent", "Appearance", "Accent colour", "The colour of the selection, of what is switched on and of what has the keyboard.", Choice, 0, 0, 0,
       "As {system}|Blue|Teal|Green|Olive|Orange|Red|Pink|Purple|Graphite|Another, given below" },
@@ -606,6 +610,16 @@ Read parse_file(Ints& ints, Texts& texts)
             ints["start.from"]      = was == 0 || was == 1 ? was : was == 2 || was == 3 ? was + 1 : 4;
         }
     }
+    // Zoom was ui.zoom, 50 % and every 10 % up (0 .. 20), before its steps were
+    // of 5 %: the same zoom is twice as far down. (The next save leaves it out.)
+    {
+        const dil::json::Value& old = root["ui.zoom"];
+        if (old.is_number() && !root["ui.zoomStep"].is_number()) {
+            const int was = (int)old.to_int();
+            if (was >= 0 && was <= 20)
+                ints["ui.zoomStep"] = was * 2;
+        }
+    }
     return Read::Ok;
 }
 
@@ -882,6 +896,8 @@ bool offered(const Def& d)
         { "view.deviceThumbnails", &os::Caps::devices },
         // The places only the system's shell shows.
         { "tree.places", &os::Caps::shellPlaces },
+        // The taskbar button's own menu.
+        { "ui.jumpList", &os::Caps::jumpList },
         // Choices only one system gives.
         { "ui.textRender", &os::Caps::textRender },
         { "watch.mode", &os::Caps::watchModes },

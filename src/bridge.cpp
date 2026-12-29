@@ -1,6 +1,7 @@
 // Between the windows and the folders -- see bridge.h.
 
 #include "src/bridge.h"
+#include "src/work.h"
 #include "src/bridge_os.h"
 #include "src/bin.h"
 #include "src/barorder.h"
@@ -39,7 +40,7 @@
 
 #include "dil/platform/dil_platform.h"
 #include "dil/runtime/dil.h"
-#include "theme.dil.h"   // Theme.desktopScale (push_settings(): ui.zoom)
+#include "theme.dil.h"   // Theme.desktopScale (push_settings(): ui.zoomStep)
 #include "dil/runtime/dil_after.h"
 #include "dil/runtime/dil_table.h"
 #include "dil/runtime/dil_log.h"
@@ -490,6 +491,43 @@ bool is_server(const fx::PathStr& p)
 bool markable(const fx::PathStr& dir)
 {
     return !dir.empty() && !mtp::is_mtp(dir) && !shellfolder::is_shell(dir) && !is_server(dir) && !bin::in_bin(dir);
+}
+
+// ---- the taskbar button's own menu (src/bridge_os.h jump_list) ----------------------
+// The pinned folders and the newest of the recent ones that a "filo <folder>"
+// opens: a disk's or a share's, not a phone's or a place of the shell's.
+// Written when the lists it shows changed (session::on_changed) or the
+// setting ui.jumpList did. Not by a Filo named with --instance: the list is
+// kept by the exe's path, and it would write over the one in use.
+bool                     g_named_instance = false;
+bool                     g_jump_sent      = false;   // the two below are what the button shows
+std::vector<fx::PathStr> g_jump_pins, g_jump_recent;
+
+void jump_list_follow()
+{
+    if (!os::caps().jumpList || g_named_instance)
+        return;
+    constexpr size_t         kMost = 20;
+    std::vector<fx::PathStr> pins, recent;
+    if (cfg::b("ui.jumpList")) {
+        for (const fx::PathStr& f : session::pins())
+            if (markable(f) && pins.size() < kMost)
+                pins.push_back(f);
+        for (const fx::PathStr& f : session::recents())
+            if (markable(f) && recent.size() < kMost)
+                recent.push_back(f);
+    }
+    if (!g_jump_sent) {
+        g_jump_sent = true;
+        // Switched off before this Filo started: its list was taken away then.
+        if (pins.empty() && recent.empty())
+            return;
+    } else if (pins == g_jump_pins && recent == g_jump_recent) {
+        return;
+    }
+    g_jump_pins   = pins;
+    g_jump_recent = recent;
+    sys::jump_list(pins, recent);
 }
 
 // The marks file came in (marks::load_async): the windows' rows read again.
@@ -2075,7 +2113,7 @@ void resort(Pane& p)
     const uint32_t                 epoch   = p.listing_epoch;
     p.sorting = true;
     p.sort_late.clear();
-    std::thread([id, gen, listing, spec, epoch] {
+    work::run("bridge: resort", [id, gen, listing, spec, epoch] {
         auto order = std::make_shared<std::vector<uint32_t>>();
         sort_order(*listing, spec, *order);
         dil::post([id, gen, listing, order, spec, epoch] {
@@ -2132,7 +2170,7 @@ void resort(Pane& p)
             show(*q);
             restore_selection(*q, held);
         });
-    }).detach();
+    });
 }
 
 // ---- changes on disk (src/watch.h) -----------------------------------------------
@@ -3406,7 +3444,7 @@ void resync(Pane& p)
     const int          id  = p.id;
     const uint32_t     gen = p.read_gen;
     const fx::PathStr  dir = p.path;
-    std::thread([id, gen, dir, token] {
+    work::run("bridge: resync", [id, gen, dir, token] {
         const auto            t0 = std::chrono::steady_clock::now();
         auto                  fresh = std::make_shared<Listing>();
         std::atomic<bool>     never{ false };
@@ -3457,7 +3495,7 @@ void resync(Pane& p)
                 note(id, "Only part of the folder could be read again: " + error_text(fresh->error), 8000);
             q->st.loadMs = ms;
         });
-    }).detach();
+    });
 }
 
 // What a device's folder is to the user, by its error (src/mtp.h's codes).
@@ -3512,7 +3550,7 @@ void resync_device(Pane& p, bool fresh)
     const int          id  = p.id;
     const uint32_t     gen = p.read_gen;
     const fx::PathStr  dir = p.path;
-    std::thread([id, gen, dir, fresh, token] {
+    work::run("bridge: resync_device", [id, gen, dir, fresh, token] {
         const auto        t0    = std::chrono::steady_clock::now();
         auto              now   = std::make_shared<Listing>();
         std::atomic<bool> never{ false };
@@ -3561,7 +3599,7 @@ void resync_device(Pane& p, bool fresh)
             if (fresh)
                 q->st.loadMs = ms;
         });
-    }).detach();
+    });
 }
 
 // What a device folder holds changed (its event, Filo's own operation): the
@@ -3762,7 +3800,7 @@ void watch_failed(Pane& p, const fx::PathStr& moved_to)
     const int          id   = p.id;
     const uint32_t     gen  = p.watch_gen;
     const fx::PathStr  path = p.path;
-    std::thread([id, gen, path, moved_to] {
+    work::run("bridge: watch_failed", [id, gen, path, moved_to] {
         const uint32_t attrs = os::attrs(long_path(path));
         const bool     there = attrs != os::kAttrNone && (attrs & os::kAttrDir);
         fx::PathStr up, follow;
@@ -3798,7 +3836,7 @@ void watch_failed(Pane& p, const fx::PathStr& moved_to)
             }
             watch_failed_then(*q, there, up);
         });
-    }).detach();
+    });
 }
 
 void watch_failed_then(Pane& p, bool there, const fx::PathStr& up)
@@ -5210,10 +5248,10 @@ void free_later(std::shared_ptr<Listing> l, NameIndex&& index)
     index.clear();
     if (n < 20000)
         return;   // (freed here: a thread costs more)
-    std::thread([l = std::move(l), own = std::move(own)]() mutable {
+    work::run("bridge: free_later", [l = std::move(l), own = std::move(own)]() mutable {
         own.clear();
         l.reset();
-    }).detach();
+    });
 }
 
 void on_read(int id, uint32_t gen, std::shared_ptr<Listing> listing,
@@ -5393,7 +5431,7 @@ void read(Pane& p)
     pre.swap(p.pre_listed);
     if (pre && !os::same_text(pre->dir.c_str(), -1, dir.c_str(), -1))
         pre.reset();
-    std::thread([id, gen, dir, spec, cancel, sized, fresh, pre] {
+    work::run("bridge: read", [id, gen, dir, spec, cancel, sized, fresh, pre] {
         const auto t0      = std::chrono::steady_clock::now();
         // FILO_TEST_SLOW_READ=<ms>: every read starts that much later, as with a drive waking up.
         static const uint32_t s_slow = [] {
@@ -5479,7 +5517,7 @@ void read(Pane& p)
         dil::post([id, gen, listing = std::move(listing), order, spec, ms, index = std::move(index)]() mutable {
             on_read(id, gen, std::move(listing), order, spec, ms, std::move(index));
         });
-    }).detach();
+    });
 }
 
 // The columns a folder has until it is given its own: Modified, Type, Size,
@@ -5946,7 +5984,7 @@ void refresh_drives()
     const uint32_t  look     = g_drive_look;
     // A disk still being asked by an earlier refresh shows its last row.
     auto last = std::make_shared<std::vector<ui::DriveRow>>(g_disk_rows);
-    std::thread([icons_on, format, serial, last, look] {
+    work::run("bridge: refresh_drives", [icons_on, format, serial, last, look] {
         // Each drive is asked on a thread of its own: they were asked one
         // after another, so a mapped drive whose server is gone held the
         // whole list -- a stick just put in showed only once that drive's
@@ -6005,7 +6043,7 @@ void refresh_drives()
                 continue;
             const fx::PathStr  d    = widen(ask->rows[i].root);
             const uint32_t     type = types[i];
-            std::thread([ask, i, d, type, icons_on, format, kind_name] {
+            work::run("bridge: refresh_drives", [ask, i, d, type, icons_on, format, kind_name] {
                 fx::PathStr    label;
                 bool           sized = false;
                 uint64_t       avail = 0, total = 0;
@@ -6033,7 +6071,7 @@ void refresh_drives()
                 ask->got[i]  = 1;
                 --ask->left;
                 ask->cv.notify_all();
-            }).detach();
+            });
         }
         // The devices' rows are made at each publish on the frame thread, as
         // they are then (publish_drives): made here, a refresh that waited on a
@@ -6063,7 +6101,7 @@ void refresh_drives()
             publish(lock, false);
         } else
             publish(lock, true);
-    }).detach();
+    });
 }
 
 // ---- settings ---------------------------------------------------------------------
@@ -6172,7 +6210,7 @@ void push_settings()
         static int    last = 0;   // the zoom the kept places are in
         if (own <= 0.0)
             own = ui::Theme::desktopScale();
-        const int zoom = 50 + 10 * cfg::i("ui.zoom");
+        const int zoom = 50 + 5 * cfg::i("ui.zoomStep");
         ui::Theme::set_desktopScale(zoom == 100 ? own : own * zoom / 100.0);
         // A window keeps its pixels, which are other dp now: the places kept
         // in dp follow, so each is where it was on screen. The windows that
@@ -6347,6 +6385,9 @@ void settings_changed(const std::string& key)
     // The jobs' bars on the taskbar buttons switched on or off.
     if (all || key == "ops.taskbarProgress")
         jobs::refresh_bars();
+    // The taskbar button's menu of folders switched on or off.
+    if (key == "ui.jumpList")
+        jump_list_follow();
     // Overview switched off: a window showing it goes to Windows' This PC.
     if ((all || key == "tree.overview") && !overview_on())
         for (auto& it : g_panes)
@@ -6434,7 +6475,7 @@ void settings_changed(const std::string& key)
         Pane& p = *it.second;
         if (p.closed)
             continue;
-        if (looks || key == "view.listMaxWidth" || key == "ui.fontSize" || key == "ui.zoom" || key == "ui.font" || key == "ui.fontOther") {
+        if (looks || key == "view.listMaxWidth" || key == "ui.fontSize" || key == "ui.zoomStep" || key == "ui.font" || key == "ui.fontOther") {
             if (!p.order.empty()) {
                 p.model.forget();
                 p.model.changed(0, (int)p.order.size() - 1);
@@ -6869,8 +6910,10 @@ bool start()
     g_no_state.dropTree = -1;
     // --instance=<name>: a Filo of its own beside the one in use.
     for (const std::string& a : dil::platform::arguments())
-        if (a.compare(0, 11, "--instance=") == 0 && a.size() > 11)
+        if (a.compare(0, 11, "--instance=") == 0 && a.size() > 11) {
             sys::name_instance(widen(a.substr(11)));
+            g_named_instance = true;
+        }
     // Another Filo is up (or coming up): it opens the window, and this one ends.
     if (!sys::be_the_instance([] { return narrow(argument_path()); }))
         return false;
@@ -6941,7 +6984,7 @@ bool start()
                 if (ok)
                     keep_clip_copy(folder);
                 else
-                    std::thread([folder] { remove_folder_tree(folder); }).detach();
+                    work::run("bridge: start", [folder] { remove_folder_tree(folder); });
                 std::lock_guard<std::mutex> g(w->m);
                 w->done = true;
                 w->ok   = ok;
@@ -6993,6 +7036,8 @@ bool start()
     sys::follow_wheel();   // (before the settings: wheel.speed's "follow the system")
     push_settings();
     sessions::load();   // (after push_settings(): its times are written as the settings say)
+    session::on_changed(&jump_list_follow);
+    jump_list_follow();
     cfg::on_change(&settings_changed);
     // Again now the settings are read: where the engine starts only with the
     // Devices section on (off Windows), the call above came before the setting
@@ -7532,7 +7577,7 @@ void go_device_relative(Pane& p, const fx::PathStr& rel, const std::string& type
     }
     const int      pane = p.id;
     const uint32_t gen  = p.nav_gen;
-    std::thread([pane, gen, dest, rel, typed] {
+    work::run("bridge: go_device_relative", [pane, gen, dest, rel, typed] {
         mtp::Info  info;
         const bool known = mtp::stat(dest, info);
         dil::post([pane, gen, dest, rel, typed, known, info] {
@@ -7563,7 +7608,7 @@ void go_device_relative(Pane& p, const fx::PathStr& rel, const std::string& type
             q->want_due    = std::chrono::steady_clock::now() + std::chrono::seconds(60);
             try_focus(*q);
         });
-    }).detach();
+    });
 }
 
 void go(int pane, const std::string& path)
@@ -7645,7 +7690,7 @@ void go(int pane, const std::string& path)
     // answers after seconds, and the path's own letters are looked up part by
     // part. The window goes there only when it has not gone elsewhere meanwhile.
     const uint32_t gen = p->nav_gen;
-    std::thread([pane, gen, to, path, device_alt] {
+    work::run("bridge: go", [pane, gen, to, path, device_alt] {
         // A device's name typed that the folder does not hold: that device.
         if (!device_alt.empty() && os::attrs(long_path(to)) == os::kAttrNone) {
             dil::post([pane, gen, device_alt] {
@@ -7724,7 +7769,7 @@ void go(int pane, const std::string& path)
                 try_focus(*q);
             }
         });
-    }).detach();
+    });
 }
 
 std::vector<double> crumb_fit(const std::vector<std::string>& names, double text_size, double box_w, double scale)
@@ -7967,7 +8012,7 @@ void up(int pane)
         // The shell is asked on a worker (a phone, a network place answers
         // after seconds); the window goes up when it answers, if still there.
         const uint32_t gen = p->nav_gen;
-        std::thread([pane, gen, from] {
+        work::run("bridge: up", [pane, gen, from] {
             shellfolder::parent(from);   // kept: up_of() finds it
             dil::post([pane, gen, from] {
                 Pane* q = find(pane);
@@ -7979,7 +8024,7 @@ void up(int pane)
                     came_back(*q, from);
                 }
             });
-        }).detach();
+        });
         return;
     }
     const fx::PathStr to = up_of(from);
@@ -8571,7 +8616,7 @@ bool remove_folder_tree(const fx::PathStr& dir)
 // The temp folders of Filo that are no longer running (killed): removed, on a worker.
 void clean_device_temps()
 {
-    std::thread([] {
+    work::run("bridge: clean_device_temps", [] {
         const fx::PathStr temp = temp_folder();
         // Whether `pid` is a Filo still running: jobs::filo_alive (this
         // program's own name too, so a renamed portable Filo; one that cannot
@@ -8595,7 +8640,7 @@ void clean_device_temps()
                 return true;
             });
         }
-    }).detach();
+    });
 }
 
 // ---- the copies made for another program's paste of a phone's items --------------
@@ -8640,7 +8685,7 @@ void prune_clip_copies()
             continue;
         c.removing                = true;
         const fx::PathStr folder = c.folder;
-        std::thread([folder] {
+        work::run("bridge: prune_clip_copies", [folder] {
             const bool all = remove_folder_tree(folder);
             dil::post([folder, all] {
                 for (size_t i = 0; i < g_clip_copies.size(); ++i)
@@ -8652,7 +8697,7 @@ void prune_clip_copies()
                         break;
                     }
             });
-        }).detach();
+        });
     }
 }
 
@@ -8710,7 +8755,7 @@ void prune_opened()
             return;
         const fx::PathStr dir = oldest->second.dir;
         g_opened.erase(oldest);
-        std::thread([dir] { remove_folder_tree(dir); }).detach();
+        work::run("bridge: prune_opened", [dir] { remove_folder_tree(dir); });
     }
 }
 
@@ -8728,7 +8773,7 @@ void open_device_file(Pane& p, const fx::PathStr& file)
     fold(key);
     if (!g_opening.insert(key).second)
         return;   // (already on its way)
-    std::thread([pane, file, key] {
+    work::run("bridge: open_device_file", [pane, file, key] {
         mtp::Info info;
         const bool known = mtp::stat(file, info);
         dil::post([pane, file, key, info, known] {
@@ -8745,7 +8790,7 @@ void open_device_file(Pane& p, const fx::PathStr& file)
                 // Changed on the device, or the copy is gone: copied again (the old one away).
                 const fx::PathStr dir = c.dir;
                 g_opened.erase(it);
-                std::thread([dir] { remove_folder_tree(dir); }).detach();
+                work::run("bridge: open_device_file", [dir] { remove_folder_tree(dir); });
             }
             if (!known) {
                 g_opening.erase(key);
@@ -8754,7 +8799,7 @@ void open_device_file(Pane& p, const fx::PathStr& file)
             }
             copy_and_open(pane, file, info);   // (it ends g_opening's entry)
         });
-    }).detach();
+    });
 }
 
 void copy_and_open(int pane, const fx::PathStr& file, const mtp::Info& info)
@@ -8783,14 +8828,14 @@ void copy_and_open(int pane, const fx::PathStr& file, const mtp::Info& info)
         g_opening.erase(key);
         if (!ok) {
             // Cancelled or failed: its folder goes (what came of it is not the file).
-            std::thread([dir] { remove_folder_tree(dir); }).detach();
+            work::run("bridge: copy_and_open", [dir] { remove_folder_tree(dir); });
             return;
         }
         os::set_attrs(long_path(target), os::kAttrReadOnly);
         const auto had = g_opened.find(key);
         if (had != g_opened.end() && had->second.dir != dir) {
             const fx::PathStr old = had->second.dir;
-            std::thread([old] { remove_folder_tree(old); }).detach();
+            work::run("bridge: copy_and_open", [old] { remove_folder_tree(old); });
         }
         OpenedCopy c;
         c.target      = target;
@@ -8828,7 +8873,7 @@ void open_file(Pane& p, const fx::PathStr& file, bool new_window)
     }
     const int          id  = p.id;
     const uint32_t     gen = p.nav_gen;
-    std::thread([id, gen, file, dir, new_window] {
+    work::run("bridge: open_file", [id, gen, file, dir, new_window] {
         const fx::PathStr target = link_target(file);
         const uint32_t attrs  = target.empty() ? os::kAttrNone : os::attrs(long_path(target));
         const bool     folder = attrs != os::kAttrNone && (attrs & os::kAttrDir);
@@ -8843,7 +8888,7 @@ void open_file(Pane& p, const fx::PathStr& file, bool new_window)
             else if (q && !q->closed && q->nav_gen == gen)   // (gone elsewhere meanwhile: it stays there)
                 navigate(*q, clean_path(target, fx::PathStr(), false), true);
         });
-    }).detach();
+    });
 }
 
 } // namespace
@@ -9405,7 +9450,7 @@ bool none_for_soon(const fx::PathStr& dir)
         bool                    done = false, none = false;
     };
     auto a = std::make_shared<Ask>();
-    std::thread([a, dir] {
+    work::run("bridge: none_for_soon", [a, dir] {
         const bool none = bin::none_for(dir);
         {
             std::lock_guard<std::mutex> g(a->m);
@@ -9413,7 +9458,7 @@ bool none_for_soon(const fx::PathStr& dir)
             a->done = true;
         }
         a->cv.notify_all();
-    }).detach();
+    });
     std::unique_lock<std::mutex> lock(a->m);
     a->cv.wait_for(lock, std::chrono::milliseconds(300), [&] { return a->done; });
     return a->done && a->none;
@@ -9659,7 +9704,7 @@ void prune_found(const std::vector<fx::PathStr>& gone)
         const int                      id    = p.id;
         const uint32_t                 gen   = p.walk_gen;
         const std::shared_ptr<Listing> found = p.found;
-        std::thread([id, gen, found, maybe, paths] {
+        work::run("bridge: prune_found", [id, gen, found, maybe, paths] {
             auto out = std::make_shared<std::vector<uint32_t>>();
             for (size_t k = 0; k < maybe.size(); ++k)
                 if (os::attrs(long_path(paths[k])) == os::kAttrNone)
@@ -9671,7 +9716,7 @@ void prune_found(const std::vector<fx::PathStr>& gone)
                 if (q && !q->closed && q->walk_gen == gen && q->found == found)
                     drop_found(*q, *out);
             });
-        }).detach();
+        });
     }
 }
 
@@ -9962,7 +10007,7 @@ void restore(int pane, const std::vector<int>& rows)
     for (auto& d : by_dest) {
         const fx::PathStr               dest  = d.first;
         const std::vector<fx::PathStr>  items = d.second;
-        std::thread([pane, dest, items] {
+        work::run("bridge: restore", [pane, dest, items] {
             std::vector<fx::PathStr> made;    // deepest first
             for (fx::PathStr f = dest; !f.empty(); f = parent_of(f)) {
                 if (os::attrs(long_path(f)) != os::kAttrNone)
@@ -9980,14 +10025,14 @@ void restore(int pane, const std::vector<int>& rows)
                 transfer_into(pane, items, dest, true, [made](bool done) {
                     if (done || made.empty())
                         return;
-                    std::thread([made] {
+                    work::run("bridge: restore", [made] {
                         for (const fx::PathStr& f : made)    // (only an empty folder goes)
                             if (!os::remove_dir(long_path(f)))
                                 break;
-                    }).detach();
+                    });
                 }, true);
             });
-        }).detach();
+        });
     }
 }
 
@@ -10161,7 +10206,7 @@ void pin_folders(const std::vector<fx::PathStr>& paths)
 {
     // Which are folders, asked off the frame thread: this runs inside the
     // drop, and a share gone away held Filo and the program dragged from.
-    std::thread([paths] {
+    work::run("bridge: pin_folders", [paths] {
         std::vector<fx::PathStr> dirs;
         for (const fx::PathStr& f : paths) {
             const uint32_t a = os::attrs(long_path(f));
@@ -10180,7 +10225,7 @@ void pin_folders(const std::vector<fx::PathStr>& paths)
             if (any)
                 pins_said();
         });
-    }).detach();
+    });
 }
 
 void move_pin(int pane, int row, int by)
@@ -11086,7 +11131,7 @@ void size_storage(int pane)
     auto cancel         = std::make_shared<std::atomic<bool>>(false);
     g_storage_walks[key] = cancel;
     note(pane, "Adding up the folders of " + shown + "...", 0);
-    std::thread([pane, root, key, shown, cancel] {
+    work::run("bridge: size_storage", [pane, root, key, shown, cancel] {
         size_t            folders = 0;
         auto              last    = std::chrono::steady_clock::now();
         const auto        t0      = last;
@@ -11120,7 +11165,7 @@ void size_storage(int pane)
                     resync(q);
             }
         });
-    }).detach();
+    });
 }
 
 bool path_is_pinned(const std::string& path) { return session::is_pinned(widen(path)); }
@@ -11339,7 +11384,7 @@ void compress(int pane, const std::vector<int>& rows)
     // is a trip to the disk ("x.zip", "x (2).zip"...), on a share a round trip
     // each, and a share that stopped answering froze the window. Held from
     // there until the job holds it (a second Compress meanwhile picks another).
-    std::thread([pane, dir, base, paths] {
+    work::run("bridge: compress", [pane, dir, base, paths] {
         const fx::PathStr zip = jobs::take_free_path(dir, base + FX_T(".zip"), false);
         dil::post([pane, zip, paths] {
             jobs::hold_name(zip, false);   // the job holds it from submit() on
@@ -11355,7 +11400,7 @@ void compress(int pane, const std::vector<int>& rows)
             r.done = [](bool) { reread_unwatched(); };
             jobs::submit(std::move(r));
         });
-    }).detach();
+    });
 }
 
 void extract_to(int pane, const fx::PathStr& zip_path, const fx::PathStr& dest, bool staged, bool strip)
@@ -11396,25 +11441,25 @@ void extract(int pane, int row, int how)
         // answering the window froze). Held from the pick: the zip is read
         // first, and a second "Extract to" meanwhile picked the same folder
         // (the second job then wrote into it).
-        std::thread([pane, zip_path, dir, stem] {
+        work::run("bridge: extract", [pane, zip_path, dir, stem] {
             const fx::PathStr  folder = jobs::take_free_path(dir, stem, true);
             const bool         strip  = zip::single_top_folder(zip_path);
             dil::post([pane, zip_path, folder, strip] {
                 jobs::hold_name(folder, false);   // the job holds it from submit() on
                 extract_to(pane, zip_path, folder, false, strip);
             });
-        }).detach();
+        });
     } else {
         // Somewhere picked. The picker is the pane's own window's (found here,
         // on the frame thread): it was whatever window was in front when the
         // worker got there -- another program's, switched to in that moment,
         // was disabled for as long as the picker stayed up.
         void* const owner = pane_hwnd(pane);
-        std::thread([pane, zip_path, dir, owner] {
+        work::run("bridge: extract", [pane, zip_path, dir, owner] {
             const fx::PathStr picked = sys::pick_folder(owner, FX_T("Extract to"), dir);
             if (!picked.empty())
                 dil::post([pane, zip_path, picked] { extract_to(pane, zip_path, picked, true, false); });
-        }).detach();
+        });
     }
 }
 

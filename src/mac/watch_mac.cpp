@@ -29,6 +29,7 @@
 // (The gathering and the batch are src/linux/watch_linux.cpp's, written again:
 // to be one file for both once both are built side by side.)
 #include "src/watch.h"
+#include "src/work.h"
 
 #include "src/posix/os_posix.h"
 
@@ -497,7 +498,7 @@ Handle start(const PathStr& dir_in, bool subtree, Sink sink, bool paths, bool fo
     // folders (Documents, Desktop...) the system may ask first, and the open
     // waits for the answer -- a window would not come until then.
     if (!folders_only)
-        std::thread([weak = std::weak_ptr<Watch>(w), dir] {
+        work::run("watch_mac: start", [weak = std::weak_ptr<Watch>(w), dir] {
             struct Opened
             {
                 std::weak_ptr<Watch> w;
@@ -518,7 +519,7 @@ Handle start(const PathStr& dir_in, bool subtree, Sink sink, bool paths, bool fo
                     ::close(o->fd);
                 delete o;
             });
-        }).detach();
+        });
 
     CFStringRef path = CFStringCreateWithFileSystemRepresentation(kCFAllocatorDefault, dir.c_str());
     if (!path)

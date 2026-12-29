@@ -1,6 +1,7 @@
 // Marks kept by path -- see marks.h.
 
 #include "src/os.h"
+#include "src/work.h"
 
 #include "src/marks.h"
 
@@ -157,7 +158,7 @@ void save_soon()
     g_save.cancel();
     g_save = dil::after(400, [] {
         g_dirty = false;
-        std::thread([] { write_now(); }).detach();
+        work::run("marks: save_soon", [] { write_now(); }, work::Kept);
     });
 }
 
@@ -259,7 +260,7 @@ const Cache& cache_for(const Listing& l)
 
 void load_async(void (*loaded)())
 {
-    std::thread([loaded] {
+    work::run("marks: load_async", [loaded] {
         std::vector<std::pair<fx::PathStr, std::vector<fx::PathStr>>> read;
         read_file(read);
         std::vector<std::pair<fx::PathStr, SetPtr>> made;
@@ -292,7 +293,7 @@ void load_async(void (*loaded)())
         g_ready_cv.notify_all();
         if (loaded && !made.empty())
             dil::post([loaded] { loaded(); });
-    }).detach();
+    });
 }
 
 bool wait_ready(int ms)

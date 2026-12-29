@@ -1,6 +1,7 @@
 // File hashes -- see hashes.h.
 
 #include "src/hashes.h"
+#include "src/work.h"
 
 #include "src/listing.h"
 #include "src/shellmenu.h"
@@ -451,7 +452,7 @@ void start_workers(int lanes)
     const int want_n = std::min(kMaxWorkers, std::max(1, lanes));
     while (g_workers < want_n) {
         ++g_workers;
-        std::thread(worker).detach();
+        work::run("hashes: start_workers", [] { worker(); });
     }
 }
 
@@ -522,7 +523,7 @@ std::shared_ptr<Many> many(std::vector<Job> jobs, int algo, std::function<void(s
         return nullptr;
     }
     auto ctl = std::make_shared<Many>();
-    std::thread([jobs = std::move(jobs), algo, out, ctl, done = std::move(done)] {
+    work::run("hashes: many", [jobs = std::move(jobs), algo, out, ctl, done = std::move(done)] {
         for (size_t i = 0; i < jobs.size() && !ctl->cancel.load(); ++i) {
             if ((*out)[i].empty()) {
                 std::string got[kAlgos];
@@ -540,7 +541,7 @@ std::shared_ptr<Many> many(std::vector<Job> jobs, int algo, std::function<void(s
             if (!ctl->cancel.load())
                 done(std::move(*out));
         });
-    }).detach();
+    });
     return ctl;
 }
 
@@ -581,7 +582,7 @@ void compute()
         say_status("Reading the file... " + std::to_string((int)(f * 100.0)) + "%", false);
     });
     const fx::PathStr path = g_win_path;
-    std::thread([gen, cancel, done, path] {
+    work::run("hashes: compute", [gen, cancel, done, path] {
         auto       out  = std::make_shared<std::array<std::string, kAlgos>>();
         int64_t    size = 0, mtime = 0;
         const bool ok   = read_file(path, (1u << kAlgos) - 1, out->data(), *cancel, size, mtime, done.get());
@@ -611,7 +612,7 @@ void compute()
             if (KeptFn fn = g_kept.load())
                 fn();
         });
-    }).detach();
+    });
 }
 
 void cancel()

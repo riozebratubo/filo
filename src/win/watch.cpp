@@ -1,6 +1,7 @@
 // Watching a folder for changes -- see watch.h.
 
 #include "src/watch.h"
+#include "src/work.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -1302,7 +1303,7 @@ public:
         std::lock_guard<std::mutex> lock(m_);
         if (!port_) {
             port_ = ::CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1);
-            std::thread([this] { serve(); }).detach();
+            work::run("watch: add", [this] { serve(); });
         }
         fresh_.push_back(w);
         ::PostQueuedCompletionStatus(port_, 0, 0, nullptr);
@@ -1457,7 +1458,7 @@ private:
                 return nullptr;
             }
             count_root(drive, 2);   // (two handles on its root: close() and the reader let go of one each)
-            std::thread([this, w] { usn_reader(w); }).detach();
+            work::run("watch: open_root", [this, w] { usn_reader(w); });
             return w;
         }
         if (!::CreateIoCompletionPort(h, port_, 1, 0) || !w->issue()) {
@@ -2057,7 +2058,7 @@ Handle start(const std::wstring& dir, bool subtree, Sink sink, bool paths, bool 
     w->ctl_event  = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (enrol(w))
         ::SetEvent(w->ctl_event);   // under a hold now on: let go of at once
-    std::thread([w] { w->run(); }).detach();
+    work::run("watch: start", [w] { w->run(); });
     return w;
 }
 

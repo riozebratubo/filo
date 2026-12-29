@@ -1,6 +1,7 @@
 // The places that are not folders on a disk -- see shellfolder.h.
 
 #include "src/shellfolder.h"
+#include "src/work.h"
 #include "src/mtp.h"
 
 #ifndef NOMINMAX
@@ -286,7 +287,7 @@ std::wstring name_soon(const std::wstring& path)
         if (!g_asking.insert(path).second)
             return meanwhile();   // being asked (it was the whole path)
     }
-    std::thread([path] {
+    work::run("shellfolder: name_soon", [path] {
         const std::wstring name = ask_name(path);
         {
             std::lock_guard<std::mutex> lock(g_names_lock);
@@ -297,7 +298,7 @@ std::wstring name_soon(const std::wstring& path)
             if (g_names_changed)
                 g_names_changed();
         });
-    }).detach();
+    });
     return meanwhile();
 }
 

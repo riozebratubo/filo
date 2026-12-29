@@ -2,6 +2,7 @@
 // itself is named as Windows' is (shellfolder::kRecycleBin): one list of what
 // every volume's trash holds.
 #include "src/bin.h"
+#include "src/work.h"
 #include "src/posix/bin_posix.h"
 
 #include "src/shellfolder.h"
@@ -570,14 +571,14 @@ void follow_trashes()
 // `work` on a thread of its own; `done(ok)` back on the frame thread.
 void off_thread(std::function<bool()> work, std::function<void(bool)> done)
 {
-    std::thread([work = std::move(work), done = std::move(done)] {
+    work::run("bin_linux: off_thread", [work = std::move(work), done = std::move(done)] {
         const bool ok = work();
         say_changed();
         dil::post([done, ok] {
             if (done)
                 done(ok);
         });
-    }).detach();
+    });
 }
 
 } // namespace
@@ -751,7 +752,7 @@ void on_changed(std::function<void()> changed)
     static std::atomic<bool> begun{ false };
     if (begun.exchange(true))
         return;
-    std::thread(follow_trashes).detach();
+    work::run("bin_linux: on_changed", [] { follow_trashes(); });
 }
 
 // ---- src/bin.h --------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 // The Recycle Bin -- see bin.h.
 
 #include "src/bin.h"
+#include "src/work.h"
 #include "src/shellfolder.h"
 
 #include "dil/runtime/dil_after.h"
@@ -183,7 +184,7 @@ void drop_orphan_records(const std::vector<std::wstring>& entries)
 void off_thread(std::function<bool(HWND)> work, std::function<void(bool)> done)
 {
     const HWND owner = owner_window();
-    std::thread([work, done, owner] {
+    work::run("bin: off_thread", [work, done, owner] {
         bool ok = false;
         {
             Apartment apartment;
@@ -191,7 +192,7 @@ void off_thread(std::function<bool(HWND)> work, std::function<void(bool)> done)
         }
         if (done)
             dil::post([done, ok] { done(ok); });
-    }).detach();
+    });
 }
 
 } // namespace

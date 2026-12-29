@@ -234,6 +234,22 @@ cd dil
 
 Linux gives an AppImage under `out/` (`--no-appimage` stops at the plain program in `out/filo-linux-<arch>/`). macOS gives `out/filo-macos/Filo.app` and its zip: universal, ad hoc signed. Add `--run` to start what was built.
 
+On a Mac, Filo's own `./build.sh` (from Filo's folder, with DIL beside it or `DIL_ROOT` set) does the same build and then signs the app with a self-signed certificate named "Filo Local Signing", made at the first build in a keychain of its own (`sign.sh`). macOS keeps what you allowed Filo (Full Disk Access, your folders) by the app's signature, and an ad hoc signature is another one at every build: signed this way, what you allowed once holds for the builds after. It is for local builds only: the certificate never leaves your Mac.
+
+### Tests and releases
+
+`tests\` holds Filo's automated tests, a CMake project of its own built with DIL's test framework (DIL's `docs/TESTING.md`): names compared, folded and matched, and how work off the main thread is started. From the Filo folder, on Windows:
+
+```powershell
+cmake -S tests -B build\tests -A x64
+cmake --build build\tests --config Release
+ctest --test-dir build\tests -C Release -L dil --output-on-failure
+```
+
+See `tests\README.md` for what is covered and what to add next. The harnesses in `tools\` check whole engines (copying, zip, phones) against real files.
+
+`github_release.bat` makes a Windows release: it asks for the version, builds `filo.exe`, tags the current commit and drafts the GitHub release with the exe and the list of commits since the previous one. It needs the [GitHub CLI](https://cli.github.com), logged in. On a Mac, `./build.sh --dmg` (or `./package.sh` after a build) makes the disk image, `Filo-<version>.dmg`.
+
 ## Donations are welcome
 
 If you like Filo and want to support its development, you can buy me a coffee. Any amount is fine and appreciated, and your support means a lot to me. Thank you!
@@ -245,4 +261,5 @@ If you like Filo and want to support its development, you can buy me a coffee. A
 ## Check out my other projects
 
 - [Winzee](https://github.com/riozebratubo/winzee): a lightweight taskbar replacement for Windows 11
+- [Maczee](https://github.com/riozebratubo/maczee): a lightweight taskbar for macOS
 - [Tilecopy](https://github.com/riozebratubo/tilecopy): a local delta file copy tool for Windows that supports folders and raw drives

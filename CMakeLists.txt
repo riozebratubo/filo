@@ -41,6 +41,7 @@ set(FILO_SOURCES
     src/win/icons.cpp
     src/appicons.cpp
     src/session.cpp
+    src/work.cpp
     src/sessions.cpp
     src/win/shellfolder.cpp
     src/win/bin.cpp
@@ -74,6 +75,7 @@ set(FILO_SOURCES
     src/win/mtp_wpd.cpp
     src/win/places_win.cpp
     src/win/perms_win.cpp
+    src/win/jumplist.cpp
     third_party/miniz/miniz.c
     third_party/zstd/zstddeclib.c
 )

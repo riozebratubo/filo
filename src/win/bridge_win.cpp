@@ -5,6 +5,7 @@
 // code src/bridge.cpp had, moved.
 
 #include "src/bridge_os.h"
+#include "src/work.h"
 
 #include "src/listing.h"
 #include "src/ops.h"
@@ -663,7 +664,7 @@ void shell_open(const std::wstring& file, const std::wstring& dir)
         if (pid != os::pid())
             owner = nullptr;
     }
-    std::thread([file, dir, owner] {
+    work::run("bridge_win: shell_open", [file, dir, owner] {
         const HRESULT      co    = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         const std::wstring start = startable_dir(dir);   // (past MAX_PATH: refused as the program's folder)
         SHELLEXECUTEINFOW  info{};
@@ -677,7 +678,7 @@ void shell_open(const std::wstring& file, const std::wstring& dir)
         ::ShellExecuteExW(&info);
         if (SUCCEEDED(co))
             ::CoUninitialize();
-    }).detach();
+    });
 }
 
 PathStr link_target(const PathStr& file)

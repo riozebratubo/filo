@@ -1,6 +1,7 @@
 // The user's own commands -- see commands.h.
 
 #include "src/commands.h"
+#include "src/work.h"
 
 #include "src/barorder.h"
 #include "src/menuorder.h"
@@ -508,7 +509,7 @@ void start(int pane, const Command& c, const std::vector<fx::PathStr>& paths, co
     // The shell starts it (a .bat, a .lnk and a document work as a program does), off the frame thread.
     // What did not start is said in the window's status bar (it failed without a word).
     const std::string label = c.name.empty() ? c.program : c.name;
-    std::thread([pane, label, program, dir, lines] {
+    work::run("commands: start", [pane, label, program, dir, lines] {
         std::string  why;
         const size_t failed = sys::start_lines(program, dir, lines, why);
         if (!failed)
@@ -518,7 +519,7 @@ void start(int pane, const Command& c, const std::vector<fx::PathStr>& paths, co
             text += " (" + std::to_string(failed) + " of " + std::to_string(lines.size()) + ")";
         text += ": " + why;
         dil::post([pane, text] { bridge::note(pane, text, 10000); });
-    }).detach();
+    });
 }
 
 } // namespace
@@ -725,7 +726,7 @@ void pick_async(int what, const std::string& current, std::function<void(const s
         return;
     void* const        owner = sys::front_window();
     const fx::PathStr  cur   = widen(current);
-    std::thread([what, cur, owner, done = std::move(done)] {
+    work::run("commands: pick_async", [what, cur, owner, done = std::move(done)] {
         fx::PathStr  got;
         const bool   ok = sys::pick(owner, what, cur, got);
         const std::string picked = ok ? narrow(got) : std::string();
@@ -734,7 +735,7 @@ void pick_async(int what, const std::string& current, std::function<void(const s
             if (ok)
                 done(picked);
         });
-    }).detach();
+    });
 }
 
 } // namespace

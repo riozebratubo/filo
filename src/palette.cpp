@@ -1,6 +1,7 @@
 // The palette -- see palette.h.
 
 #include "src/palette.h"
+#include "src/work.h"
 
 #include "src/bridge.h"
 #include "src/commands.h"
@@ -417,7 +418,7 @@ void ask_worker(int pane, uint32_t gen, const fx::PathStr& typed, uint32_t hide)
     std::shared_ptr<DirList>& dir = g_dirs[pane];
     if (!dir)
         dir = std::make_shared<DirList>();
-    std::thread([pane, cache = dir] {
+    work::run("palette: ask_worker", [pane, cache = dir] {
         for (;;) {
             Ask a;
             {
@@ -449,7 +450,7 @@ void ask_worker(int pane, uint32_t gen, const fx::PathStr& typed, uint32_t hide)
                     publish(pane, *hits, gen, attrs);
             });
         }
-    }).detach();
+    });
 }
 
 } // namespace

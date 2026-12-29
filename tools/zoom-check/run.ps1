@@ -1,4 +1,4 @@
-# The Zoom setting ("ui.zoom": 50 % and every 10 % up, so 5 is 100 % and 8 is 130 %), tried on a
+# The Zoom setting ("ui.zoomStep": 50 % and every 5 % up, so 10 is 100 % and 16 is 130 %), tried on a
 # portable copy of Filo without its window being brought forward (jobs-drive\drive.py; needs
 # Pillow for the pictures):
 #
@@ -6,6 +6,7 @@
 #
 #   start   started at 100 % and at 130 %: the window's pixels (1.3 times as many at 130 %)
 #   again   the 130 % one started again on what it kept: the same pixels as before
+#   old     a settings.json of before the 5 % steps ("ui.zoom", every 10 % up: 8 is 130 %)
 #   live    started at 100 %, the setting changed to 130 % while it runs (Filo reads its
 #           settings.json again within two seconds): the window keeps its pixels, and the place
 #           it keeps (session.json, in dp) is 1 / 1.3 of what it was
@@ -49,19 +50,23 @@ function Kept([string]$app) {
     return "$($first.width)x$($first.height) dp at $($first.x),$($first.y)"
 }
 
-$a = App 'at100' '{"ui.zoom":5}'
+$a = App 'at100' '{"ui.zoomStep":10}'
 Drive $a "wait:4000;shot:$Out\start-100.png;wait:1500"
 "start  100 %   window $(Px "$Out\start-100.png") px   kept $(Kept $a)"
 
-$b = App 'at130' '{"ui.zoom":8}'
+$b = App 'at130' '{"ui.zoomStep":16}'
 Drive $b "wait:4000;shot:$Out\start-130.png;wait:1500"
 "start  130 %   window $(Px "$Out\start-130.png") px   kept $(Kept $b)"
 Drive $b "wait:4000;shot:$Out\again-130.png;wait:1500"
 "again  130 %   window $(Px "$Out\again-130.png") px   kept $(Kept $b)"
 
-$c = App 'live' '{"ui.zoom":5}'
+$o = App 'old130' '{"ui.zoom":8}'
+Drive $o "wait:4000;shot:$Out\old-130.png;wait:1500"
+"old    130 %   window $(Px "$Out\old-130.png") px   kept $(Kept $o)"
+
+$c = App 'live' '{"ui.zoomStep":10}'
 $settings = Join-Path $c 'settings.json'
-$job = Start-Job { param($file) Start-Sleep -Seconds 6; [IO.File]::WriteAllText($file, '{"ui.zoom":8}') } -ArgumentList $settings
+$job = Start-Job { param($file) Start-Sleep -Seconds 6; [IO.File]::WriteAllText($file, '{"ui.zoomStep":16}') } -ArgumentList $settings
 Drive $c "wait:4000;shot:$Out\live-before.png;wait:8000;shot:$Out\live-after.png;wait:2500"
 Wait-Job $job | Out-Null; Remove-Job $job
 "live   100 %   window $(Px "$Out\live-before.png") px"

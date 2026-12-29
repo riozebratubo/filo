@@ -3,6 +3,7 @@
 // temporary folder). The records stay in Windows' forms: what the system says
 // in its own (mode bits, seconds since 1970, errno) is turned here.
 #include "src/posix/os_posix.h"
+#include "src/work.h"
 
 #include "src/listing.h"
 #include "src/listing_os.h"
@@ -1111,11 +1112,11 @@ namespace {
 
 void reap_alone(pid_t pid)
 {
-    std::thread([pid] {
+    work::run("os_posix: reap_alone", [pid] {
         int status = 0;
         while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
         }
-    }).detach();
+    });
 }
 
 #ifdef __linux__
@@ -1185,7 +1186,7 @@ void reap(pid_t pid)
                 return;
             }
             g_reap_up = true;
-            std::thread(reap_all).detach();
+            work::run("os_posix: reap", [] { reap_all(); });
         }
         g_reap_new.push_back(pid);
     }
@@ -1203,7 +1204,7 @@ void reap(pid_t pid)
             if (queue >= 0) {
                 ::fcntl(queue, F_SETFD, FD_CLOEXEC);
                 const int q = queue;
-                std::thread([q] {
+                work::run("os_posix: reap", [q] {
                     for (;;) {
                         struct kevent ev;
                         const int     n = ::kevent(q, nullptr, 0, &ev, 1, nullptr);
@@ -1215,7 +1216,7 @@ void reap(pid_t pid)
                         while (::waitpid((pid_t)ev.ident, &status, 0) < 0 && errno == EINTR) {
                         }
                     }
-                }).detach();
+                });
             }
         }
     }

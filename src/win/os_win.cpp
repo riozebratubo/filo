@@ -89,6 +89,7 @@ const Caps& caps()
         w.trash = w.trashPerVolume = true;
         w.devices          = true;
         w.taskbarPerWindow = true;
+        w.jumpList         = true;
         w.caseSensitive    = false;
         w.textRender       = true;
         w.watchModes       = true;

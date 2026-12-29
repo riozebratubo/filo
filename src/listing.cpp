@@ -5,6 +5,8 @@
 
 #include "src/marks.h"
 
+#include "dil/search/dil_search.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -110,97 +112,11 @@ bool is_pattern(const fx::Char* needle, int n)
     return false;
 }
 
-// A pattern with * (any run of letters, none too) or ? (one letter), over the
-// whole name, as Windows' own "*.mp3": the letters written are the hits.
-// Classic one-star backtracking: on a miss after a star, the star takes one
-// more letter and the hits from there are dropped.
-// (This and what follows it to match_score() read a name in units: os.h.)
-bool glob(const fx::Unit* name, int len, const fx::Unit* needle, int n, std::vector<int>* hits)
-{
-    int    i = 0, j = 0, star = -1, mark = 0;
-    size_t hmark = 0;
-    while (i < len) {
-        if (j < n && needle[j] != FX_T('*') && (needle[j] == FX_T('?') || g_order[(uint16_t)name[i]] == needle[j])) {
-            if (hits && needle[j] != FX_T('?'))
-                hits->push_back(i);
-            ++i;
-            ++j;
-        } else if (j < n && needle[j] == FX_T('*')) {
-            star  = j++;
-            mark  = i;
-            hmark = hits ? hits->size() : 0;
-        } else if (star >= 0) {
-            j = star + 1;
-            i = ++mark;
-            if (hits)
-                hits->resize(hmark);
-        } else {
-            return false;
-        }
-    }
-    while (j < n && needle[j] == FX_T('*'))
-        ++j;
-    return j == n;
-}
-
+// (What follows to match_score() reads a name in units: os.h. The matching
+// itself -- a pattern with * and ?, the needle held as written, its letters
+// in order, and how each is scored -- is DIL's dil/search, with a file
+// name's rules: kSearch.)
 namespace {
-
-inline bool has_wild(const fx::Unit* needle, int n)
-{
-    for (int k = 0; k < n; ++k)
-        if (needle[k] == FX_T('*') || needle[k] == FX_T('?'))
-            return true;
-    return false;
-}
-
-int match_units(const fx::Unit* name, int len, const fx::Unit* needle, int n, bool partial, int* at, std::vector<int>* hits)
-{
-    if (n <= 0)
-        return 2;
-    for (int k = 0; k < n; ++k) {
-        if (needle[k] != FX_T('*') && needle[k] != FX_T('?'))
-            continue;
-        // Wildcards: the whole name against the pattern, full match or none.
-        if (glob(name, len, needle, n, hits)) {
-            if (at)
-                *at = hits && !hits->empty() ? (*hits)[0] : 0;
-            return 2;
-        }
-        if (hits)
-            hits->clear();
-        return 0;
-    }
-    const fx::Unit first = needle[0];
-    for (int s = 0; s + n <= len; ++s) {
-        if (g_order[(uint16_t)name[s]] != first)
-            continue;
-        int k = 1;
-        while (k < n && g_order[(uint16_t)name[s + k]] == needle[k])
-            ++k;
-        if (k == n) {
-            if (at)
-                *at = s;
-            if (hits)
-                for (int i = 0; i < n; ++i)
-                    hits->push_back(s + i);
-            return 2;
-        }
-    }
-    if (!partial)
-        return 0;
-    int k = 0;
-    for (int i = 0; i < len && k < n; ++i)
-        if (g_order[(uint16_t)name[i]] == needle[k]) {
-            if (hits)
-                hits->push_back(i);
-            ++k;
-        }
-    if (k == n)
-        return 1;
-    if (hits)
-        hits->clear();
-    return 0;
-}
 
 inline bool alnum(fx::Unit c)
 {
@@ -238,139 +154,29 @@ int stem_len(const fx::Unit* name, int len)
     return len;
 }
 
-int score_units(const fx::Unit* name, int len, const fx::Unit* needle, int n, bool partial, std::vector<int>* hits)
+// A name as the engine reads it: each unit folded as a search folds it
+// (g_order: without case, without accents), its word starts and its stem.
+struct SearchName
 {
-    if (hits)
-        hits->clear();
-    if (n <= 0)
-        return 0;
-    if (has_wild(needle, n)) {
-        if (!glob(name, len, needle, n, hits))
-            return 0;
-        return 1000 - std::min(len, 500);   // the shorter name first
-    }
-    // Held as written: the best of every place it is held at.
-    int best = -1, best_at = -1;
-    const int stem = stem_len(name, len);
-    for (int s = 0; s + n <= len; ++s) {
-        int k = 0;
-        while (k < n && g_order[(uint16_t)name[s + k]] == needle[k])
-            ++k;
-        if (k < n)
-            continue;
-        int sc = 10000;
-        if (s == 0 && (n == len || n == stem))
-            sc += 3000;   // the whole name, or the whole name but its extension
-        if (s == 0)
-            sc += 1500;
-        else if (word_start(name, s))
-            sc += 900;
-        if (s + n == len || s + n == stem || (s + n < len && word_start(name, s + n)))
-            sc += 200;   // ends where a word does
-        sc -= std::min(s, 200) * 3;
-        sc -= std::min(len - n, 300);
-        if (sc > best) {
-            best    = sc;
-            best_at = s;
-        }
-    }
-    if (best >= 0) {
-        if (hits)
-            for (int i = 0; i < n; ++i)
-                hits->push_back(best_at + i);
-        return best;
-    }
-    if (!partial)
-        return 0;
-    // Its letters in order: the best way to pick them, letters side by side
-    // and at word starts counting most, each letter skipped a little against.
-    // score[k][i]: needle[0..k] taken, needle[k] at name[i]. Over a long
-    // name, the first way found (greedy) is enough.
-    const int kMostDp = 512;
-    if (len > kMostDp) {
-        std::vector<int> greedy;
-        if (match_units(name, len, needle, n, true, nullptr, &greedy) != 1)
-            return 0;
-        int sc = 0;
-        for (size_t q = 0; q < greedy.size(); ++q)
-            sc += 10 + (word_start(name, greedy[q]) ? 15 : 0) + (q > 0 && greedy[q] == greedy[q - 1] + 1 ? 20 : 0);
-        if (hits)
-            *hits = greedy;
-        return sc;
-    }
-    const int kNo = -1000000000;
-    // One buffer for each thread, kept between names (a sort of 100,000 partial
-    // matches allocated two tables a name); the way back (`from`) only when the
-    // letters are wanted -- a ranking needs the score alone.
-    static thread_local std::vector<int> score_buf, from_buf;
-    const size_t cells = (size_t)n * (size_t)len;
-    score_buf.assign(cells, kNo);
-    if (hits)
-        from_buf.assign(cells, -1);
-    std::vector<int>& score = score_buf;
-    int* const        from  = hits ? from_buf.data() : nullptr;
-    for (int k = 0; k < n; ++k) {
-        // The best of score[k-1][j] + j for j < i - 1: a gap of i - j - 1 letters
-        // costs one point a letter.
-        int run = kNo, run_at = -1;
-        for (int i = 0; i < len; ++i) {
-            if (k > 0 && i >= 2) {
-                const int j = i - 2;
-                const int v = score[(size_t)(k - 1) * len + j];
-                if (v > kNo && v + j > run) {
-                    run    = v + j;
-                    run_at = j;
-                }
-            }
-            if (g_order[(uint16_t)name[i]] != needle[k])
-                continue;
-            const int bonus = 10 + (word_start(name, i) ? 15 : 0) + (i == 0 ? 10 : 0);
-            int       v = kNo, at = -1;
-            if (k == 0) {
-                v = bonus - std::min(i, 30);
-            } else {
-                if (i >= 1) {
-                    const int adj = score[(size_t)(k - 1) * len + (i - 1)];
-                    if (adj > kNo) {
-                        v  = adj + bonus + 20;
-                        at = i - 1;
-                    }
-                }
-                if (run > kNo && run - i + 1 + bonus > v) {
-                    v  = run - i + 1 + bonus;
-                    at = run_at;
-                }
-            }
-            score[(size_t)k * len + i] = v;
-            if (from)
-                from[(size_t)k * len + i] = at;
-        }
-    }
-    int end = -1, top = kNo;
-    for (int i = 0; i < len; ++i)
-        if (score[(size_t)(n - 1) * len + i] > top) {
-            top = score[(size_t)(n - 1) * len + i];
-            end = i;
-        }
-    if (end < 0 || top <= kNo)
-        return 0;
-    if (hits && from) {
-        hits->assign((size_t)n, 0);
-        int i = end;
-        for (int k = n - 1; k >= 0 && i >= 0; --k) {
-            (*hits)[(size_t)k] = i;
-            i                  = from[(size_t)k * len + i];
-        }
-    }
-    return top - std::min(len - n, 100) / 4;
-}
+    const fx::Unit* p;
+    int             n;
+
+    int      size() const { return n; }
+    fx::Unit at(int i) const { return g_order[(uint16_t)p[i]]; }
+    bool     word_start(int i) const { return fx::word_start(p, i); }
+    int      stem() const { return stem_len(p, n); }
+    uint64_t letters() const { return ~0ull; }   // (no mask kept: Options::letter_mask is off)
+};
+
+// A file name's rules: patterns, the extension, the best of every placing.
+const dil::search::Options kSearch = dil::search::Options::files();
 
 } // namespace
 
 int match(const fx::Char* name, int len, const fx::Char* needle, int n, bool partial, int* at, std::vector<int>* hits)
 {
     const fx::Units in(name, len), with(needle, n);
-    const int       kind = match_units(in.p, in.n, with.p, with.n, partial, at, hits);
+    const int       kind = dil::search::find(SearchName{ in.p, in.n }, with.p, with.n, partial, kSearch, at, hits);
     in.back(at, hits);
     return kind;
 }
@@ -378,7 +184,7 @@ int match(const fx::Char* name, int len, const fx::Char* needle, int n, bool par
 int match_score(const fx::Char* name, int len, const fx::Char* needle, int n, bool partial, std::vector<int>* hits)
 {
     const fx::Units in(name, len), with(needle, n);
-    const int       score = score_units(in.p, in.n, with.p, with.n, partial, hits);
+    const int       score = dil::search::score(SearchName{ in.p, in.n }, with.p, with.n, partial, kSearch, hits);
     in.back(nullptr, hits);
     return score;
 }

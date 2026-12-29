@@ -1,6 +1,7 @@
 // Folder sizes -- see sizes.h.
 
 #include "src/sizes.h"
+#include "src/work.h"
 
 #include "src/config.h"
 #include "src/listing.h"
@@ -554,7 +555,7 @@ std::shared_ptr<Walk> walk(std::vector<fx::PathStr> roots, std::vector<uint32_t>
     s->alive    = n;
     s->threads  = n;
     for (int i = 0; i < n; ++i)
-        std::thread(worker, s).detach();
+        work::run("sizes: forget", [s] { worker(s); });
     return steer;
 }
 

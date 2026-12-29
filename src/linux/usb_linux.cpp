@@ -14,6 +14,7 @@
 // `gio mount -u` (what "Eject" in the file manager does), KDE's helper by
 // being asked to end (let_go_kio()).
 #include "src/posix/usb_pipe.h"
+#include "src/work.h"
 
 #include <algorithm>
 #include <atomic>
@@ -539,7 +540,7 @@ Pipe* open(const PathStr& id, bool ask, Why& why, PathStr& said, bool& can_ask)
 
 void watch(std::function<void()> changed)
 {
-    std::thread([changed = std::move(changed)] {
+    work::run("usb_linux: watch", [changed = std::move(changed)] {
         // The kernel's own notices (what udev listens to; any user may).
         const int s = ::socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
         sockaddr_nl a{};
@@ -578,7 +579,7 @@ void watch(std::function<void()> changed)
                 changed();
             }
         }
-    }).detach();
+    });
 }
 
 } // namespace usb

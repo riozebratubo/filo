@@ -1,6 +1,7 @@
 // Device items to other programs and back -- see devclip.h.
 
 #include "src/devclip.h"
+#include "src/work.h"
 
 #include "src/listing.h"
 #include "src/mtp.h"
@@ -162,7 +163,7 @@ void ensure_thread()
     std::unique_lock<std::mutex> lock(g_m);
     if (g_up)
         return;
-    std::thread(loop).detach();
+    work::run("devclip: ensure_thread", [] { loop(); });
     g_cv.wait(lock, [] { return g_up; });
 }
 
@@ -254,7 +255,7 @@ bool render_waiting(const std::vector<std::wstring>& paths, std::wstring& folder
     };
     auto         s      = std::make_shared<State>();
     const Render render = g_render;
-    std::thread([s, paths, render] {
+    work::run("devclip: render_waiting", [s, paths, render] {
         std::wstring f;
         const bool   ok = render && render(paths, f);
         std::lock_guard<std::mutex> g(s->m);
@@ -262,7 +263,7 @@ bool render_waiting(const std::vector<std::wstring>& paths, std::wstring& folder
         s->ok     = ok;
         s->done   = true;
         s->cv.notify_all();
-    }).detach();
+    });
     for (;;) {
         {
             std::unique_lock<std::mutex> l(s->m);

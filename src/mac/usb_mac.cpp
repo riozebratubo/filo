@@ -12,6 +12,7 @@
 // phone while it runs: the interface is then asked for all the same (a seize,
 // which a holder may answer), and said to be held when it is not given.
 #include "src/posix/usb_pipe.h"
+#include "src/work.h"
 
 #include <algorithm>
 #include <atomic>
@@ -326,7 +327,7 @@ Pipe* open(const PathStr& id, bool ask, Why& why, PathStr& said, bool& can_ask)
 
 void watch(std::function<void()> changed)
 {
-    std::thread([changed = std::move(changed)] {
+    work::run("usb_mac: watch", [changed = std::move(changed)] {
         static std::function<void()> told;
         told = changed;
         IONotificationPortRef port = IONotificationPortCreate(kIOMainPortDefault);
@@ -346,7 +347,7 @@ void watch(std::function<void()> changed)
                                              &went) == KERN_SUCCESS)
             drain(went);
         CFRunLoopRun();
-    }).detach();
+    });
 }
 
 } // namespace usb

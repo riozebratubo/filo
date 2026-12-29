@@ -21,6 +21,8 @@ $src = @((Join-Path $PSScriptRoot '..\mtp-test\main.cpp'), (Join-Path $PSScriptR
          (Join-Path $PSScriptRoot 'sim.cpp'))
 foreach ($w in 'src\mtp.cpp', 'src\posix\mtp_usb.cpp', 'src\listing.cpp', 'src\win\listing_win.cpp', 'src\win\os_win.cpp',
                'src\win\sizes_win.cpp', 'src\win\disks.cpp') { $src += (Join-Path $Filo $w) }
+# (How the engine starts its threads, src\work.h: not in a tree from before it.)
+if (Test-Path (Join-Path $Filo 'src\work.cpp')) { $src += (Join-Path $Filo 'src\work.cpp') }
 $exe = Join-Path $Out 'mtp_usb_test.exe'
 $common = @('/nologo', '/DWIN32', '/D_WINDOWS', '/DNDEBUG', '/DNOMINMAX', '/DWIN32_LEAN_AND_MEAN', '/D_CRT_SECURE_NO_WARNINGS',
             '/D_HAS_EXCEPTIONS=0', '-MT', '/O2', '/utf-8', '-Wno-format', "-I$Filo", "-I$Dil", "/Fo$Out\")

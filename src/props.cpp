@@ -1,6 +1,7 @@
 // The properties editor -- see props.h.
 
 #include "src/props.h"
+#include "src/work.h"
 
 #include "src/bridge.h"
 #include "src/jobs.h"
@@ -203,7 +204,7 @@ void open(int pane, const std::vector<fx::PathStr>& paths)
     const uint32_t asked = ++g_asked;
     if (paths.size() > 200)
         bridge::note(pane, "Reading the properties of " + std::to_string(paths.size()) + " items...", 4000);
-    std::thread([pane, paths, asked] {
+    work::run("props: open", [pane, paths, asked] {
         auto r = std::make_shared<Read>();
         for (const fx::PathStr& p : paths) {
             os::Info d;
@@ -243,7 +244,7 @@ void open(int pane, const std::vector<fx::PathStr>& paths)
                              6000);
             show(pane, *r);
         });
-    }).detach();
+    });
 }
 
 std::string now_text()

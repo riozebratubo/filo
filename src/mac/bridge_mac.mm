@@ -10,6 +10,7 @@
 // on a socket of its own, and one started after it writes the folder it was
 // asked for there and ends. "--instance=<name>" is a Filo of its own.
 #include "src/bridge_os.h"
+#include "src/work.h"
 
 #include "src/mac/mac.h"
 #include "src/devclip.h"
@@ -261,7 +262,7 @@ bool be_the_instance(const std::function<std::string()>& path)
         close_on_exec(g_wake[1]);
         // (The lock is held for as long as this Filo runs: its handle is never closed.)
         g_listen_fd = s;
-        std::thread(&serve).detach();
+        work::run("bridge_mac: be_the_instance", [] { serve(); });
         return true;
     }
     return true;

@@ -1,6 +1,7 @@
 // Phones and cameras through MTP -- see mtp.h.
 
 #include "src/mtp.h"
+#include "src/work.h"
 #include "src/mtp_transport.h"
 
 #include <algorithm>
@@ -1885,7 +1886,7 @@ void scan_now()
             d->pnp = id;
             g_devs.push_back(d);
         }
-        std::thread(device_loop, d).detach();
+        work::run("mtp: scan_now", [d] { device_loop(d); });
     }
 }
 

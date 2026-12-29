@@ -1,6 +1,7 @@
 // Where the windows go -- see session.h.
 
 #include "src/session.h"
+#include "src/work.h"
 
 #include "src/config.h"
 #include "src/listing.h"
@@ -274,13 +275,17 @@ void write(const Snap& s)
         dil::log_info("filo", "session not saved: session.json could not be written (error %lu)", err);
 }
 
+void (*g_on_changed)() = nullptr;
+
 void save_soon()
 {
     g_save.cancel();
     g_save = dil::after(700, [] {
+        if (g_on_changed)
+            g_on_changed();
         // What there is now, copied here; made into text and written off the frame thread.
         auto s = std::make_shared<Snap>(snap());
-        std::thread([s] { write(*s); }).detach();
+        work::run("session: save_soon", [s] { write(*s); }, work::Kept);
     });
 }
 
@@ -876,6 +881,8 @@ void set_slot_folder(int slot, const fx::PathStr& folder)
     g_slot_folders[(size_t)slot] = folder;
     save_soon();
 }
+
+void on_changed(void (*fn)()) { g_on_changed = fn; }
 
 } // namespace session
 } // namespace fx

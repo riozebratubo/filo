@@ -7,6 +7,7 @@
 // An item on a phone or a camera (src/mtp.h) is the phone engine's to make
 // and to rename: its path is no path of the disk's.
 #include "src/ops.h"
+#include "src/work.h"
 
 #include "src/bridge.h"
 #include "src/listing.h"
@@ -121,7 +122,7 @@ PathStr free_name(const PathStr& dir, const PathStr& stem, const PathStr& ext)
 void new_item(const PathStr& dir, const PathStr& name, bool folder, MadeDone done)
 {
     if (mtp::is_mtp(dir)) {
-        std::thread([dir, name, folder, done] {
+        work::run("ops_posix: new_item", [dir, name, folder, done] {
             PathStr made, error;
             bool    ok = false;
             if (device_names(dir).count(device_key(name)))
@@ -134,10 +135,10 @@ void new_item(const PathStr& dir, const PathStr& name, bool folder, MadeDone don
             // The path the device gave it (the engine's own), not the one asked for.
             if (done)
                 dil::post([done, ok, made] { done(ok, made); });
-        }).detach();
+        });
         return;
     }
-    std::thread([dir, name, folder, done] {
+    work::run("ops_posix: new_item", [dir, name, folder, done] {
         const PathStr path = in_dir(dir, name);
         bool          ok   = false;
         // A name something has now is refused: a redo's item is that one, or none.
@@ -152,7 +153,7 @@ void new_item(const PathStr& dir, const PathStr& name, bool folder, MadeDone don
         }
         if (done)
             dil::post([done, ok, path] { done(ok, path); });
-    }).detach();
+    });
 }
 
 // New items one at a time: the next one's free name is looked for once the
@@ -162,7 +163,7 @@ static std::mutex g_new_m;
 void new_free_item(const PathStr& dir, const PathStr& stem, const PathStr& ext, bool folder,
                    std::function<void(bool ok, const PathStr& name)> done)
 {
-    std::thread([dir, stem, ext, folder, done] {
+    work::run("ops_posix: new_item", [dir, stem, ext, folder, done] {
         std::lock_guard<std::mutex> g(g_new_m);
         // A device's folder: the first name it does not have, made by the engine.
         if (mtp::is_mtp(dir)) {
@@ -206,23 +207,23 @@ void new_free_item(const PathStr& dir, const PathStr& stem, const PathStr& ext, 
         }
         if (done)
             dil::post([done, ok, name] { done(ok, name); });
-    }).detach();
+    });
 }
 
 void rename(const PathStr& path, const PathStr& new_name, Done done)
 {
     if (mtp::is_mtp(path)) {
-        std::thread([path, new_name, done] {
+        work::run("ops_posix: rename", [path, new_name, done] {
             PathStr    made, error;
             const bool ok = mtp::rename(path, new_name, made, error);
             if (!ok)
                 say_device_error("Could not rename to " + new_name, error);
             if (done)
                 dil::post([done, ok] { done(ok); });
-        }).detach();
+        });
         return;
     }
-    std::thread([path, new_name, done] {
+    work::run("ops_posix: rename", [path, new_name, done] {
         const PathStr to = folder_of(path) + new_name;
         bool          ok = false;
         if (to == path)
@@ -244,12 +245,12 @@ void rename(const PathStr& path, const PathStr& new_name, Done done)
         }
         if (done)
             dil::post([done, ok] { done(ok); });
-    }).detach();
+    });
 }
 
 void rename_many(std::vector<std::pair<PathStr, PathStr>> pairs, ManyDone done)
 {
-    std::thread([pairs, done]() mutable {
+    work::run("ops_posix: rename_many", [pairs, done]() mutable {
         using Pair = std::pair<PathStr, PathStr>;
         // A device's items are renamed by the engine (in their folder: a
         // rename never moves them); no watch of the disk's is on them.
@@ -402,7 +403,7 @@ void rename_many(std::vector<std::pair<PathStr, PathStr>> pairs, ManyDone done)
             say("Some items could not be renamed: their new names are already there");
         if (done)
             dil::post([done, renamed, all] { done(renamed, all); });
-    }).detach();
+    });
 }
 
 } // namespace ops
