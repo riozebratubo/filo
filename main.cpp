@@ -4,7 +4,10 @@
 // own window, never shown); src/bridge.h the C++ under both.
 //
 //     filo.exe                 a window on the start folder
-//     filo.exe D:\dev          a window on that folder (a file: on its folder)
+//     filo.exe D:\dev          a window on that folder (a file: on its folder,
+//                              the file selected)
+//     filo.exe D:\a D:\b\x D:\b\y   several: a window a folder, the files of one
+//                              folder selected together
 
 #ifndef _WIN32
 #include <unistd.h>

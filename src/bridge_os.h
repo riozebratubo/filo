@@ -24,8 +24,9 @@ namespace sys {
 void name_instance(const PathStr& name);
 
 // False when another Filo (of this instance's name) is up or coming up: it was
-// handed `path()` -- the folder this one was started on, UTF-8, asked only
-// then -- to open a window on, and this one is to end. True: this one is the
+// handed `path()` -- the folders this one was started on, as one text (UTF-8,
+// bridge.cpp requests_text()), asked only then -- to open windows on, and this
+// one is to end. True: this one is the
 // Filo from here on, until stop_listening().
 bool be_the_instance(const std::function<std::string()>& path);
 
@@ -33,7 +34,8 @@ bool be_the_instance(const std::function<std::string()>& path);
 // the system's own notice: what takes long is posted by the one called.
 struct Events
 {
-    // Another Filo was started: a window on `path` (UTF-8; "" for none named).
+    // Another Filo was started: the text its be_the_instance() handed over
+    // ("" for no folder named).
     void (*open)(const std::string& path) = nullptr;
     // Something was put on the clipboard.
     void (*clipboard)() = nullptr;

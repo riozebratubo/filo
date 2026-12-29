@@ -29,9 +29,16 @@ bool start();
 // system asked the program to go): what quit() ends is ended here.
 void ended();
 
+// What a window shows when Filo starts with none to reopen and none asked for.
 std::string start_path();
 // Says Fx.openRequested(path): the host window makes the window.
 void request_window(const std::string& path);
+// Windows on `paths` (absolute): one a folder, the files of one folder selected
+// together in its window. The first goes into the window `into`, unless -1.
+void open_paths(const std::vector<std::string>& paths, int into);
+// The question about many windows asked for at once (Fx.windowsAsked of them)
+// answered: they are opened, or let go of.
+void answer_windows(bool open);
 // The same, asked from the window of `pane`: the new one is placed from it.
 void request_window_from(int pane, const std::string& path);
 
@@ -50,7 +57,9 @@ int  place_column(int pane, int column);   // 1 Modified, 2 Type, 3 Size
 void layout_changed(int pane, int tree_width, int modified, int type, int size);
 // The pane's folder into the tree's Pinned section, or out of it.
 void toggle_pin(int pane);
-// The folders of the last session's windows, when they are to be reopened.
+// The windows Filo starts with: the last session's, when they are to be
+// reopened, and those asked for on the command line (unless they are so many
+// that they are asked about first: Fx.windowsAsked).
 std::vector<std::string> session_windows();
 // An open window, as a saved session keeps it.
 struct OpenPlace

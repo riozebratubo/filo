@@ -217,7 +217,7 @@ struct BatchRow
 
 // Filo's own actions and their keys: what the windows' Shortcuts read (a bound
 // `sequences`), and what the Keys page asks.
-global KeyMap
+global KeyMap native "fx::keys::{snake}"
 {
     readonly property int serial: 0     // moved on every change: the Shortcuts read their keys again
 
@@ -232,23 +232,21 @@ global KeyMap
         (void)serial;
         return fx::keys::edits_text(action);
     }
-    function text(key: int, modifiers: int) -> string reads() native { return fx::keys::key_text(key, modifiers); }
+    function text(key: int, modifiers: int) -> string reads() native "fx::keys::key_text"
     // A key's text as this system writes it, to be read (a Mac's signs: src/keys.h shown()).
-    function shown(key: string) -> string reads() native { return fx::keys::shown(key); }
-    function clash(action: string, slot: int, key: int, modifiers: int) -> string reads() native {
-        return fx::keys::clash_text(action, slot, key, modifiers);
-    }
+    function shown(key: string) -> string reads()
+    function clash(action: string, slot: int, key: int, modifiers: int) -> string reads() native "fx::keys::clash_text"
     // A key that moves through the list (Enter, the arrows...): no action can have it.
     // Also one that types a character without Ctrl or Alt: never an action's.
-    function fixed(key: int, modifiers: int) -> bool reads() native { return fx::keys::refused(key, modifiers); }
-    function set(action: string, slot: int, key: int, modifiers: int) native { fx::keys::set(action, slot, key, modifiers); }
-    function clear(action: string, slot: int) native { fx::keys::clear(action, slot); }
-    function reset(action: string) native { fx::keys::reset(action); }
-    function resetAll() native { fx::keys::reset_all(); }
+    function fixed(key: int, modifiers: int) -> bool reads() native "fx::keys::refused"
+    function set(action: string, slot: int, key: int, modifiers: int)
+    function clear(action: string, slot: int)
+    function reset(action: string)
+    function resetAll()
 }
 
 // Batch rename (src/batch.h): the window's preview and what it asks.
-global Batch
+global Batch native "fx::batch::{snake}"
 {
     readonly property int    openSerial: 0   // moved when it is opened on new items
     readonly property int    count: 0
@@ -266,16 +264,16 @@ global Batch
                  regex: bool, caseMode: int) native {
         fx::batch::set(pattern, ext, start, step, digits, find, replace, regex, caseMode);
     }
-    function apply() -> bool native { return fx::batch::apply(); }
+    function apply() -> bool
     // Those found "already there" asked again (one taken away in another window meanwhile).
-    function recheck() native { fx::batch::recheck(); }
+    function recheck()
     // The next row that cannot be renamed so, after `after` (wrapping round); -1 for none.
-    function nextClash(after: int) -> int native { return fx::batch::next_clash(after); }
+    function nextClash(after: int) -> int
 }
 
 // The properties editor (src/props.h): what the selected items have now.
 // An attribute is 0 off, 1 on, 2 the items differ; a date "" when they differ.
-global Props
+global Props native "fx::props::{snake}"
 {
     readonly property int    openSerial: 0
     readonly property string title: ""
@@ -302,18 +300,14 @@ global Props
     readonly property int    modeMixed: 0
     readonly property string owner: ""
     readonly property string group: ""
-    function bitState(on: int, mixed: int, bit: int) -> int reads() native { return fx::props::bit_state(on, mixed, bit); }
+    function bitState(on: int, mixed: int, bit: int) -> int reads()
     // Said right before apply(): the bits to switch on and off, the owner and group as written.
-    function access(modeOn: int, modeOff: int, owner: string, group: string) native {
-        fx::props::access(modeOn, modeOff, owner, group);
-    }
+    function access(modeOn: int, modeOff: int, owner: string, group: string)
 
-    function now() -> string native { return fx::props::now_text(); }
-    function validDate(text: string) -> bool reads() native { return fx::props::valid_date(text); }
-    function datePart(text: string, i: int) -> int native { return fx::props::date_part(text, i); }
-    function dateText(year: int, month: int, day: int, hour: int, minute: int, second: int) -> string native {
-        return fx::props::date_text(year, month, day, hour, minute, second);
-    }
+    function now() -> string native "fx::props::now_text"
+    function validDate(text: string) -> bool reads()
+    function datePart(text: string, i: int) -> int
+    function dateText(year: int, month: int, day: int, hour: int, minute: int, second: int) -> string
     function apply(setCreated: bool, created: string, setModified: bool, modified: string, setAccessed: bool, accessed: string,
                    readOnly: int, hidden: int, system: int, archive: int, notIndexed: int, compressed: int, encrypted: int,
                    pinned: int, recursive: bool, createdFrom: int, modifiedFrom: int, accessedFrom: int) native {
@@ -325,7 +319,7 @@ global Props
 // The Hashes window (src/hashes.h): one file, its four hashes once Compute
 // is pressed (each "" until then), in lower-case hex. Its texts are made
 // natively, so the window only shows them.
-global Hash
+global Hash native "fx::hashes::{snake}"
 {
     readonly property int    openSerial: 0
     readonly property string name: ""
@@ -342,11 +336,11 @@ global Hash
     readonly property string verdict: ""     // what the hash in Verify is ("Matches the SHA-256")
     readonly property int    verdictState: 0 // 0 nothing to say, 1 matches, 2 does not (or no hash)
 
-    function compute() native { fx::hashes::compute(); }
-    function cancel() native { fx::hashes::cancel(); }
-    function copy(text: string) native { fx::hashes::copy(text); }
-    function copyAll() native { fx::hashes::copy_all(); }
-    function verify(text: string) native { fx::hashes::verify(text); }
+    function compute()
+    function cancel()
+    function copy(text: string)
+    function copyAll()
+    function verify(text: string)
 }
 
 // "Other application..." (Caps.openWith; ui/tools.dil AppsWindow): every
@@ -358,12 +352,12 @@ global Apps
     readonly property string kind: ""        // "PNG image (image/png)"; "" when the item has no kind
     readonly property list<string> names: [] // the programs the filter leaves
 
-    function filter(text: string) native { fx::bridge::open_with_filter(text); }
-    function pick(index: int, always: bool) -> bool native { return fx::bridge::open_with_pick(index, always); }
+    function filter(text: string) native "fx::bridge::open_with_filter"
+    function pick(index: int, always: bool) -> bool native "fx::bridge::open_with_pick"
 }
 
 // File operations: the progress window, the conflict window and undo / redo.
-global Ops
+global Ops native "fx::jobs::{snake}"
 {
     readonly property bool wanted: false     // the progress window has something to show
     readonly property bool running: false    // some job is not finished
@@ -414,24 +408,24 @@ global Ops
     readonly property bool   failElevate: false  // it can be tried as the administrator
     readonly property bool   failSkip: false     // there are others to go on with
     // 0 again, 1 again as the administrator, 2 skip, 3 skip all that fail, -1 cancel.
-    function failAnswer(choice: int) native { fx::jobs::fail_answer(choice); }
+    function failAnswer(choice: int)
 
     // 0 replace, 1 skip, 2 keep both, 3 replace if newer, -1 cancel the job.
-    function answer(choice: int, all: bool) native { fx::jobs::answer(choice, all); }
-    function cancel(id: int) native { fx::jobs::cancel(id); }
-    function pause(id: int, paused: bool) native { fx::jobs::pause(id, paused); }
-    function startNow(id: int) native { fx::jobs::start_now(id); }
-    function move(id: int, by: int) native { fx::jobs::move(id, by); }
-    function dismiss(id: int) native { fx::jobs::dismiss(id); }
+    function answer(choice: int, all: bool)
+    function cancel(id: int)
+    function pause(id: int, paused: bool)
+    function startNow(id: int)
+    function move(id: int, by: int)
+    function dismiss(id: int)
     // A cut-off job's row (state 9): carried on.
-    function resume(id: int) native { fx::jobs::resume_cut(id); }
-    function dismissAll() native { fx::jobs::dismiss_all(); }
-    function cancelAll() native { fx::jobs::cancel_all(); }
-    function show() native { fx::jobs::show(); }
-    function copyError(id: int) native { fx::jobs::copy_error(id); }
+    function resume(id: int) native "fx::jobs::resume_cut"
+    function dismissAll()
+    function cancelAll()
+    function show()
+    function copyError(id: int)
 
-    function undo(pane: int) native { fx::bridge::undo(pane); }
-    function redo(pane: int) native { fx::bridge::redo(pane); }
+    function undo(pane: int) native "fx::bridge::undo"
+    function redo(pane: int) native "fx::bridge::redo"
 }
 
 // A drive, for the Storage section.
@@ -514,7 +508,7 @@ struct SessionRow
 }
 
 // Saved sessions (src/sessions.h): ☰ > Sessions and the Manage window.
-global Sess
+global Sess native "fx::sessions::{snake}"
 {
     readonly property list<string> labels: []   // the menu's entries: "Name (loaded)  —  2026-12-01 14:05"
     readonly property int          count: 0
@@ -523,23 +517,23 @@ global Sess
     readonly property bool         autoSave: false
     readonly property int          openSerial: 0   // moved when the Manage window is wanted
 
-    function save(name: string) native { fx::sessions::save(name); }
-    function nextName() -> string native { return fx::sessions::next_name(); }
-    function add(index: int) native { fx::sessions::add(index); }
-    function load(index: int) native { fx::sessions::load_session(index); }
-    function needsAsk(index: int) -> bool native { return fx::sessions::needs_ask(index); }
-    function saveLoaded() native { fx::sessions::save_loaded(); }
-    function unsavedAsk() -> bool native { return fx::sessions::unsaved_ask(); }
-    function exitAll() native { fx::sessions::exit_all(); }
-    function setAutoSave(on: bool) native { fx::sessions::set_auto_save(on); }
-    function rename(index: int, name: string) native { fx::sessions::rename(index, name); }
-    function move(index: int, by: int) native { fx::sessions::move(index, by); }
-    function remove(index: int) native { fx::sessions::remove(index); }
-    function manage() native { fx::sessions::manage(); }
+    function save(name: string)
+    function nextName() -> string
+    function add(index: int)
+    function load(index: int) native "fx::sessions::load_session"
+    function needsAsk(index: int) -> bool
+    function saveLoaded()
+    function unsavedAsk() -> bool
+    function exitAll()
+    function setAutoSave(on: bool)
+    function rename(index: int, name: string)
+    function move(index: int, by: int)
+    function remove(index: int)
+    function manage()
 }
 
 // The user's commands: what the windows read of them, and what the settings page asks.
-global Cmd
+global Cmd native "fx::commands::{snake}"
 {
     readonly property list<string> taken: []       // Filo's own hotkeys a command has taken over
     readonly property list<string> menuNames: []   // the commands shown in the context menu...
@@ -573,24 +567,22 @@ global Cmd
                   inBin: bool) -> int native {
         return fx::commands::save(index, name, program, start, parameters, extensions, key, modifiers, each, menu, toolbar, over, applies, inBin);
     }
-    function remove(index: int) native { fx::commands::remove(index); }
-    function duplicate(index: int) native { fx::commands::duplicate(index); }
+    function remove(index: int)
+    function duplicate(index: int)
     // A picker (0 the program, 1 a folder) opened on `current`.
-    function browse(asker: int, what: int, current: string) native { fx::commands::browse(asker, what, current); }
+    function browse(asker: int, what: int, current: string)
     function keyText(key: int, modifiers: int) -> string reads() native { return fx::keys::shown(fx::commands::hotkey_text(key, modifiers)); }
     // A key that types a character, without Ctrl or Alt: never a hotkey.
-    function plainKey(key: int, modifiers: int) -> bool reads() native { return fx::commands::is_plain_key(key, modifiers); }
-    function isOwnKey(key: int, modifiers: int) -> bool reads() native { return fx::commands::is_own_key(key, modifiers); }
-    function keyClash(index: int, key: int, modifiers: int, over: bool) -> string reads() native {
-        return fx::commands::hotkey_clash(index, key, modifiers, over);
-    }
+    function plainKey(key: int, modifiers: int) -> bool reads() native "fx::commands::is_plain_key"
+    function isOwnKey(key: int, modifiers: int) -> bool reads()
+    function keyClash(index: int, key: int, modifiers: int, over: bool) -> string reads() native "fx::commands::hotkey_clash"
     // The command a key is the hotkey of, -1 for none.
-    function forKey(key: int, modifiers: int) -> int native { return fx::commands::by_key(key, modifiers); }
-    function runPending(pane: int) native { fx::commands::run_pending(pane); }
-    function dropPending(pane: int) native { fx::commands::drop_pending(pane); }
+    function forKey(key: int, modifiers: int) -> int native "fx::commands::by_key"
+    function runPending(pane: int)
+    function dropPending(pane: int)
     // Texts that name the placeholders (a .dil string would take their braces for values).
-    function help() -> string reads() native { return fx::commands::help_text(); }
-    function itemsWord() -> string reads() native { return fx::commands::items_word(); }
+    function help() -> string reads() native "fx::commands::help_text"
+    function itemsWord() -> string reads()
 }
 
 // What a window's top bar shows (src/barorder.h, fx::bar::plan).
@@ -605,29 +597,25 @@ struct BarPlan
 }
 
 // The top bar's arrangement and its edit mode (src/barorder.h).
-global Bar
+global Bar native "fx::bar::{snake}"
 {
-    function defaults(cmdIds: list<string>) -> list<string> reads() native { return fx::bar::defaults(cmdIds); }
-    function merge(order: string, known: string, cmdIds: list<string>) -> list<string> reads() native {
-        return fx::bar::merge(order, known, cmdIds);
-    }
-    function save(keys: list<string>, cmdIds: list<string>) native { fx::bar::save(keys, cmdIds); }
-    function resetSaved() native { fx::bar::reset_saved(); }
-    function moved(keys: list<string>, from: int, to: int) -> list<string> reads() native { return fx::bar::moved(keys, from, to); }
-    function removed(keys: list<string>, at: int) -> list<string> reads() native { return fx::bar::removed(keys, at); }
-    function inserted(keys: list<string>, at: int, key: string) -> list<string> reads() native {
-        return fx::bar::inserted(keys, at, key);
-    }
-    function deleted(keys: list<string>, cmdIds: list<string>) -> list<string> reads() native { return fx::bar::deleted(keys, cmdIds); }
-    function deletable(key: string) -> bool reads() native { return fx::bar::deletable(key); }
-    function divs(keys: list<string>) -> int reads() native { return fx::bar::divs(keys); }
-    function cmdIndex(key: string, cmdIds: list<string>) -> int reads() native { return fx::bar::cmd_index(key, cmdIds); }
+    function defaults(cmdIds: list<string>) -> list<string> reads()
+    function merge(order: string, known: string, cmdIds: list<string>) -> list<string> reads()
+    function save(keys: list<string>, cmdIds: list<string>)
+    function resetSaved()
+    function moved(keys: list<string>, from: int, to: int) -> list<string> reads()
+    function removed(keys: list<string>, at: int) -> list<string> reads()
+    function inserted(keys: list<string>, at: int, key: string) -> list<string> reads()
+    function deleted(keys: list<string>, cmdIds: list<string>) -> list<string> reads()
+    function deletable(key: string) -> bool reads()
+    function divs(keys: list<string>) -> int reads()
+    function cmdIndex(key: string, cmdIds: list<string>) -> int reads()
     function plan(keys: list<string>, cmdIds: list<string>, cmdBin: list<bool>, ww: real, inBin: bool, binTop: bool,
                   onDevice: bool, editing: bool, searchW: real, searchOnTop: bool) -> BarPlan reads() native {
         return fx::bar::plan(keys, cmdIds, cmdBin, ww, inBin, binTop, onDevice, editing, searchW, searchOnTop);
     }
-    function apply(pane: int, keys: list<string>, cmdIds: list<string>) native { fx::bar::apply(pane, keys, cmdIds); }
-    function setDragged(pane: int, at: int) native { fx::bar::set_dragged(pane, at); }
+    function apply(pane: int, keys: list<string>, cmdIds: list<string>)
+    function setDragged(pane: int, at: int)
 }
 
 // What a context menu shows as it opens (src/menuorder.h, fx::menus::plan): its
@@ -659,26 +647,24 @@ struct MenuRow
 
 // The context menus' arrangement: what a window's menus show, and what the
 // Menus page edits (src/menuorder.h). `which`: 0 the items menu, 1 the folder menu.
-global Mnu
+global Mnu native "fx::menus"
 {
-    function order(which: int, saved: string, cmdIds: list<string>) -> list<string> reads() native {
-        return fx::menus::order(which, saved, cmdIds);
-    }
-    function entries(keys: list<string>) -> list<string> reads() native { return fx::menus::entries(keys); }
-    function seps(keys: list<string>) -> int reads() native { return fx::menus::seps(keys); }
+    function order(which: int, saved: string, cmdIds: list<string>) -> list<string> reads()
+    function entries(keys: list<string>) -> list<string> reads()
+    function seps(keys: list<string>) -> int reads()
     function plan(which: int, keys: list<string>, ctx: int, view: int, zipBase: string, zipStem: string,
                   undoText: string, redoText: string, cmdIds: list<string>, cmdNames: list<string>,
                   cmdIndex: list<int>, cmdBin: list<bool>) -> MenuPlan reads() native {
         return fx::menus::plan(which, keys, ctx, view, zipBase, zipStem, undoText, redoText, cmdIds, cmdNames, cmdIndex, cmdBin);
     }
-    function apply(pane: int, which: int, keys: list<string>) native { fx::menus::apply(pane, which, keys); }
+    function apply(pane: int, which: int, keys: list<string>)
 
     // The Menus page.
-    function show(which: int) native { fx::menus::show(which); }
-    function move(which: int, from: int, to: int) native { fx::menus::move(which, from, to); }
-    function remove(which: int, at: int) native { fx::menus::remove(which, at); }
-    function insert(which: int, at: int, key: string) -> int native { return fx::menus::insert(which, at, key); }
-    function reset(which: int) native { fx::menus::reset(which); }
+    function show(which: int)
+    function move(which: int, from: int, to: int)
+    function remove(which: int, at: int)
+    function insert(which: int, at: int, key: string) -> int
+    function reset(which: int)
     // Read as the Add menu opens; `serial` moved each time, so it is asked again.
     function addable(which: int, kind: int, serial: int) -> list<string> reads() native {
         (void)serial;
@@ -702,7 +688,7 @@ struct AboutRow
 global About
 {
     // The live facts (memory, windows open) read again.
-    function refresh() native { fx::about::refresh(); }
+    function refresh() native "fx::about::refresh"
 }
 
 // A row of the settings window's Permissions page (src/perms.h).
@@ -715,15 +701,15 @@ struct PermRow
     askable: bool          // asking could change it
 }
 
-global Perm
+global Perm native "fx::perms::{snake}"
 {
     readonly property bool asking: false     // the system is being asked: its answer is waited for
     readonly property bool missing: false    // something askable is not given
     readonly property int  openSerial: 0     // the page is wanted in front
 
-    function refresh() native { fx::perms::refresh(); }
-    function ask(key: string) native { fx::perms::ask(key); }
-    function askAll() native { fx::perms::ask_all(); }
+    function refresh()
+    function ask(key: string)
+    function askAll()
 }
 
 // What the system Filo runs on has (src/os.h Caps, set once at start by
@@ -768,7 +754,7 @@ global Words
 
 // The settings the windows read, kept by src/bridge.cpp push_settings(), and
 // what the settings window asks.
-global Cfg
+global Cfg native "fx::cfg::{snake}"
 {
     readonly property int  rowHeight: 28
     readonly property real fontSize: 16         // one decimal (16.5)
@@ -818,88 +804,94 @@ global Cfg
 
     // The settings window is wanted.
     signal settingsRequested()
-    function open() native { ui::Cfg::settingsRequested(); }
+    function open() native "ui::Cfg::settingsRequested"
 
     function setBool(key: string, on: bool) native { fx::cfg::set_bool(key, on, "ui"); }
     function toggle(key: string) native { fx::cfg::set_bool(key, !fx::cfg::b(key.c_str()), "menu or key: toggle"); }
     function setInt(key: string, value: int) native { fx::cfg::set_int(key, value, "ui"); }
     function setText(key: string, text: string) native { fx::cfg::set_text(key, text, "ui"); }
     // The same, saying what changed it (settings-changes.log).
-    function setBoolFrom(key: string, on: bool, why: string) native { fx::cfg::set_bool(key, on, why); }
-    function setIntFrom(key: string, value: int, why: string) native { fx::cfg::set_int(key, value, why); }
-    function setTextFrom(key: string, text: string, why: string) native { fx::cfg::set_text(key, text, why); }
+    function setBoolFrom(key: string, on: bool, why: string) native "fx::cfg::set_bool"
+    function setIntFrom(key: string, value: int, why: string) native "fx::cfg::set_int"
+    function setTextFrom(key: string, text: string, why: string) native "fx::cfg::set_text"
     // A text setting's Browse (SettingRow.browse: 1 a folder, 2 a font): what is picked is written into it.
-    function browse(key: string, what: int, current: string) native { fx::commands::browse_setting(key, what, current); }
+    function browse(key: string, what: int, current: string) native "fx::commands::browse_setting"
     // A one-decimal setting's tenths shown ("16.5") and typed text read back.
-    function tenthsText(v: int) -> string reads() native { return fx::cfg::tenths_text(v); }
-    function parseTenths(text: string) -> int reads() native { return fx::cfg::parse_tenths(text); }
-    function resetAll() native { fx::cfg::reset_all(); }
-    function categories() -> list<string> reads() native { return fx::cfg::categories(); }
-    function showCategory(name: string) native { fx::cfg::show_category(name); }
-    function search(text: string) native { fx::cfg::search(text); }
+    function tenthsText(v: int) -> string reads()
+    function parseTenths(text: string) -> int reads()
+    function resetAll()
+    function categories() -> list<string> reads()
+    function showCategory(name: string)
+    function search(text: string)
     function folder() -> string reads() native { return fx::narrow(fx::cfg::folder()); }
 }
 
-global Fx
+global Fx native "fx::bridge::{snake}"
 {
     // Files are on the clipboard: Paste has something to do.
     readonly property bool canPaste: false
+    // Windows asked for at once (the command line's folders), more than Filo
+    // opens unasked: how many wait for the answer (0: none asked about), and a
+    // number moved each time it is asked (ui/progress.dil ManyWindow).
+    readonly property int windowsAsked: 0
+    readonly property int windowsAskSerial: 0
+    function answerWindows(open: bool)
     // Items cut, waiting to be pasted (their rows dimmed): Escape cancels it.
     readonly property bool hasCut: false
 
-    function newItem(pane: int, folder: bool) native { fx::bridge::new_item(pane, folder); }
-    function rename(pane: int, row: int, name: string) native { fx::bridge::rename(pane, row, name); }
-    function remove(pane: int, rows: list<int>, permanent: bool) native { fx::bridge::remove(pane, rows, permanent); }
-    function copy(pane: int, rows: list<int>, cut: bool) native { fx::bridge::copy(pane, rows, cut); }
-    function paste(pane: int) native { fx::bridge::paste(pane); }
-    function cancelCut() native { fx::bridge::cancel_cut(); }
+    function newItem(pane: int, folder: bool)
+    function rename(pane: int, row: int, name: string)
+    function remove(pane: int, rows: list<int>, permanent: bool)
+    function copy(pane: int, rows: list<int>, cut: bool)
+    function paste(pane: int)
+    function cancelCut()
     // The Recycle Bin: the rows put back where they were deleted from; inside a
     // deleted folder, the whole of it; every entry deleted for good.
-    function restore(pane: int, rows: list<int>) native { fx::bridge::restore(pane, rows); }
-    function restoreWhole(pane: int) native { fx::bridge::restore_whole(pane); }
-    function emptyBin(pane: int) native { fx::bridge::empty_bin(pane); }
+    function restore(pane: int, rows: list<int>)
+    function restoreWhole(pane: int)
+    function emptyBin(pane: int)
 
     // The folder's columns: a width, a field shown or not, a column moved.
     function setColumnWidth(pane: int, column: int, width: real) native {
         fx::bridge::set_column_width(pane, column, (int)lround(width));
     }
-    function toggleField(pane: int, field: int) native { fx::bridge::toggle_field(pane, field); }
+    function toggleField(pane: int, field: int)
 
     // Marks (src/marks.h). `how`: 0 toggle (all marked: unmarked, else all
     // marked), 1 mark, 2 unmark.
-    function markRows(pane: int, rows: list<int>, how: int) native { fx::bridge::mark_rows(pane, rows, how); }
+    function markRows(pane: int, rows: list<int>, how: int)
     // 2 every row of `rows` is marked, 1 some, 0 none (the items menu's Mark / Unmark).
-    function markState(pane: int, rows: list<int>) -> int native { return fx::bridge::mark_state(pane, rows); }
+    function markState(pane: int, rows: list<int>) -> int
     // The next marked row after `from` (`by` 1) or before it (-1): selected and
     // put in view; the status bar says when there is none.
-    function markStep(pane: int, from: int, by: int) native { fx::bridge::mark_step(pane, from, by); }
-    function selectMarked(pane: int) native { fx::bridge::select_marked(pane); }
-    function unmarkAll(pane: int) native { fx::bridge::unmark_all(pane); }
+    function markStep(pane: int, from: int, by: int)
+    function selectMarked(pane: int)
+    function unmarkAll(pane: int)
     // The Hash column on or off (in the algorithm the settings name), and its algorithm (field 7..10).
-    function toggleHash(pane: int) native { fx::bridge::toggle_hash(pane); }
-    function setHashField(pane: int, field: int) native { fx::bridge::set_hash_field(pane, field); }
+    function toggleHash(pane: int)
+    function setHashField(pane: int, field: int)
     // The rows' files' hashes in the Hash column's algorithm onto the clipboard
     // (worked out first when not known): one per line, or with their names.
-    function copyHashes(pane: int, rows: list<int>, names: bool) native { fx::bridge::copy_hashes(pane, rows, names); }
-    function cancelHashCopy(pane: int) native { fx::bridge::cancel_hash_copy(pane); }
+    function copyHashes(pane: int, rows: list<int>, names: bool)
+    function cancelHashCopy(pane: int)
     // Worked out for the column, over its size limit too; `open`: its box then
     // opens on that row (a slow click on one not known).
     function computeHashes(pane: int, rows: list<int>) native { fx::bridge::compute_hashes(pane, rows, false); }
     function computeHashOpen(pane: int, row: int) native { fx::bridge::compute_hashes(pane, {row}, true); }
     // What the row's hash cell shows is a hash (not "", "...", "-").
-    function rowHasHash(pane: int, row: int) -> bool native { return fx::bridge::row_has_hash(pane, row); }
-    function moveColumn(pane: int, column: int, by: int) native { fx::bridge::move_column(pane, column, by); }
-    function resetLayout(pane: int) native { fx::bridge::reset_layout(pane); }
-    function layoutAsDefault(pane: int) native { fx::bridge::layout_as_default(pane); }
+    function rowHasHash(pane: int, row: int) -> bool
+    function moveColumn(pane: int, column: int, by: int)
+    function resetLayout(pane: int)
+    function layoutAsDefault(pane: int)
 
-    function setFilter(pane: int, text: string) native { fx::bridge::set_filter(pane, text); }
-    function setDeep(pane: int, deep: bool) native { fx::bridge::set_deep(pane, deep); }
-    function setPartial(pane: int, partial: bool) native { fx::bridge::set_partial(pane, partial); }
-    function setRank(pane: int, rank: bool) native { fx::bridge::set_rank(pane, rank); }
+    function setFilter(pane: int, text: string)
+    function setDeep(pane: int, deep: bool)
+    function setPartial(pane: int, partial: bool)
+    function setRank(pane: int, rank: bool)
 
-    function treeToggle(pane: int, row: int) native { fx::tree::toggle(pane, row); }
+    function treeToggle(pane: int, row: int) native "fx::tree::toggle"
     // A tree row with folders under it that is not open yet (what a drag resting on it opens).
-    function treeCanOpen(pane: int, row: int) -> bool native { return fx::tree::can_open(pane, row); }
+    function treeCanOpen(pane: int, row: int) -> bool native "fx::tree::can_open"
     function treeOpen(pane: int, row: int) native {
         const std::string path = fx::tree::path_of(pane, row);
         if (!path.empty())
@@ -916,193 +908,193 @@ global Fx
 
     // A name as a menu item is to show it: its '&' doubled (a menu item takes
     // one for its access key's mark: "Tom & Jerry" showed "Tom  Jerry").
-    function menuText(s: string) -> string reads() native { return fx::menu_safe(s); }
+    function menuText(s: string) -> string reads() native "fx::menu_safe"
 
-    function startPath() -> string native { return fx::bridge::start_path(); }
-    function requestWindow(path: string) native { fx::bridge::request_window(path); }
-    function requestWindowFrom(pane: int, path: string) native { fx::bridge::request_window_from(pane, path); }
-    function sessionWindows() -> list<string> native { return fx::bridge::session_windows(); }
+    function startPath() -> string
+    function requestWindow(path: string)
+    function requestWindowFrom(pane: int, path: string)
+    function sessionWindows() -> list<string>
 
-    function placeX(pane: int) -> int reads() native { return fx::bridge::place_x(pane); }
-    function placeY(pane: int) -> int reads() native { return fx::bridge::place_y(pane); }
-    function placeWidth(pane: int) -> int reads() native { return fx::bridge::place_width(pane); }
-    function placeHeight(pane: int) -> int reads() native { return fx::bridge::place_height(pane); }
-    function placed(pane: int) -> bool reads() native { return fx::bridge::placed(pane); }
-    function placeMaximized(pane: int) -> bool reads() native { return fx::bridge::place_maximized(pane); }
-    function placeMinimized(pane: int) -> bool reads() native { return fx::bridge::place_minimized(pane); }
-    function placeTree(pane: int) -> bool reads() native { return fx::bridge::place_tree(pane); }
+    function placeX(pane: int) -> int reads()
+    function placeY(pane: int) -> int reads()
+    function placeWidth(pane: int) -> int reads()
+    function placeHeight(pane: int) -> int reads()
+    function placed(pane: int) -> bool reads()
+    function placeMaximized(pane: int) -> bool reads()
+    function placeMinimized(pane: int) -> bool reads()
+    function placeTree(pane: int) -> bool reads()
     function moved(pane: int, x: real, y: real, width: real, height: real, visibility: int, tree: bool) native {
         fx::bridge::moved(pane, (int)lround(x), (int)lround(y), (int)lround(width), (int)lround(height), visibility, tree);
     }
 
-    function newPane(path: string) -> int native { return fx::bridge::new_pane(path); }
-    function closePane(pane: int) native { fx::bridge::close_pane(pane); }
-    function destroyPane(pane: int) native { fx::bridge::destroy_pane(pane); }
+    function newPane(path: string) -> int
+    function closePane(pane: int)
+    function destroyPane(pane: int)
 
-    function placeTreeWidth(pane: int) -> int reads() native { return fx::bridge::place_tree_width(pane); }
-    function placeColumn(pane: int, column: int) -> int reads() native { return fx::bridge::place_column(pane, column); }
+    function placeTreeWidth(pane: int) -> int reads()
+    function placeColumn(pane: int, column: int) -> int reads()
     function layoutChanged(pane: int, tree: real, modified: real, type: real, size: real) native {
         fx::bridge::layout_changed(pane, (int)lround(tree), (int)lround(modified), (int)lround(type), (int)lround(size));
     }
-    function togglePin(pane: int) native { fx::bridge::toggle_pin(pane); }
+    function togglePin(pane: int)
 
     // The view of the pane's folder, and the selection of the List and Icons views.
-    function setView(pane: int, mode: int) native { fx::bridge::set_view(pane, mode); }
-    function setThumbSize(pane: int, size: int) native { fx::bridge::set_thumb_size(pane, size); }
-    function noteView(pane: int, scrollY: real, first: int, last: int, unit: real, cols: int) native { fx::bridge::note_view(pane, scrollY, first, last, unit, cols); }
-    function pick(pane: int, row: int, ctrl: bool, shift: bool) native { fx::bridge::pick(pane, row, ctrl, shift); }
-    function pickStep(pane: int, by: int, shift: bool) native { fx::bridge::pick_step(pane, by, shift); }
+    function setView(pane: int, mode: int)
+    function setThumbSize(pane: int, size: int)
+    function noteView(pane: int, scrollY: real, first: int, last: int, unit: real, cols: int)
+    function pick(pane: int, row: int, ctrl: bool, shift: bool)
+    function pickStep(pane: int, by: int, shift: bool)
     // The row the keys are at, the selection left as it is (List and Icons).
-    function setCursor(pane: int, row: int) native { fx::bridge::set_cursor(pane, row); }
-    function pickAll(pane: int) native { fx::bridge::pick_all(pane); }
-    function pickNone(pane: int) native { fx::bridge::pick_none(pane); }
-    function isPicked(pane: int, row: int) -> bool native { return fx::bridge::is_picked(pane, row); }
-    function picked(pane: int) -> list<int> native { return fx::bridge::picked(pane); }
+    function setCursor(pane: int, row: int)
+    function pickAll(pane: int)
+    function pickNone(pane: int)
+    function isPicked(pane: int, row: int) -> bool
+    function picked(pane: int) -> list<int>
     // The details table's selected rows, top to bottom (read from its selected runs).
-    function tableRows(pane: int) -> list<int> native { return fx::bridge::table_rows(pane); }
+    function tableRows(pane: int) -> list<int>
     // A band dragged over the list: the rows, or the icons' cells, it covers are the selection.
-    function selectSpan(pane: int, first: int, last: int) native { fx::bridge::select_span(pane, first, last); }
-    function pickBlock(pane: int, line0: int, line1: int, col0: int, col1: int, cols: int) native { fx::bridge::pick_block(pane, line0, line1, col0, col1, cols); }
+    function selectSpan(pane: int, first: int, last: int)
+    function pickBlock(pane: int, line0: int, line1: int, col0: int, col1: int, cols: int)
     // The delete question: what it is asked about is kept, and that is what an answer deletes.
-    function holdRemove(pane: int, rows: list<int>) native { fx::bridge::hold_remove(pane, rows); }
+    function holdRemove(pane: int, rows: list<int>)
     // A delete there can only be for good: the volume has no bin.
-    function noBin(pane: int) -> bool native { return fx::bridge::no_bin(pane); }
-    function noBinAt(path: string) -> bool native { return fx::bridge::no_bin_at(path); }
-    function removeHeld(pane: int, permanent: bool) native { fx::bridge::remove_held(pane, permanent); }
+    function noBin(pane: int) -> bool
+    function noBinAt(path: string) -> bool
+    function removeHeld(pane: int, permanent: bool)
     // The selection's size of the folder's total; the other arguments only say when to read it again.
     function selectionSize(pane: int, tick: int, count: int, cursor: int, total: string) -> string reads() native {
         (void)tick; (void)count; (void)cursor; (void)total;
         return fx::bridge::selection_size(pane);
     }
-    function ctrlDown() -> bool native { return fx::bridge::ctrl_down(); }
-    function nameOfRow(pane: int, row: int) -> string native { return fx::bridge::name_of_row(pane, row); }
-    function shownNameOfRow(pane: int, row: int) -> string native { return fx::bridge::shown_name_of_row(pane, row); }
+    function ctrlDown() -> bool
+    function nameOfRow(pane: int, row: int) -> string
+    function shownNameOfRow(pane: int, row: int) -> string
     // A row's path, and the row a path is on now (-1: no longer shown): what a
     // menu or a dialog opened on a row acts on, since rows move while it is open.
-    function pathOfRow(pane: int, row: int) -> string native { return fx::bridge::path_of_row(pane, row); }
-    function rowOfPath(pane: int, path: string, hint: int) -> int native { return fx::bridge::row_of_path(pane, path, hint); }
-    function renameAt(pane: int, path: string, row: int, name: string) native { fx::bridge::rename_at(pane, path, row, name); }
+    function pathOfRow(pane: int, row: int) -> string
+    function rowOfPath(pane: int, path: string, hint: int) -> int
+    function renameAt(pane: int, path: string, row: int, name: string)
     // How many browser windows are open; and the last one closing with "finish
     // the jobs in the background".
-    function openWindows() -> int native { return fx::bridge::open_windows(); }
-    function keepForJobs() native { fx::bridge::keep_for_jobs(); }
+    function openWindows() -> int
+    function keepForJobs()
 
     // Drag and drop (src/dnd.h): what a drag over the window is over (1 the
     // list's row, -1 for none; 2 the tree's row; 0 neither), and rows dragged out.
-    function dragOn(pane: int, zone: int, row: int) native { fx::bridge::drag_on(pane, zone, row); }
-    function startDrag(pane: int, rows: list<int>) -> bool native { return fx::bridge::start_drag(pane, rows); }
+    function dragOn(pane: int, zone: int, row: int)
+    function startDrag(pane: int, rows: list<int>) -> bool
     // Where the drops come through the window's own DropArea (Caps.dilDrops): a
     // drag came over the window, is at (x, y) px of it, left; and was let go --
     // `paths` what another program dragged, none for rows of Filo's own.
-    function dragEnter(pane: int) native { fx::bridge::drag_enter(pane); }
+    function dragEnter(pane: int)
     function dragAt(pane: int, x: real, y: real) native { fx::bridge::drag_at(pane, (float)x, (float)y); }
-    function dragLeft(pane: int) native { fx::bridge::drag_left(pane); }
-    function dropHere(pane: int, paths: list<string>) native { fx::bridge::drop_here(pane, paths); }
-    function dropText(pane: int, text: string) native { fx::bridge::drop_text(pane, text); }
+    function dragLeft(pane: int)
+    function dropHere(pane: int, paths: list<string>)
+    function dropText(pane: int, text: string)
     // "Open with" (Caps.openWith): the programs for an item, by name; and the
     // rows opened with the one at `index` of the names last asked for.
-    function openWithNames(path: string, folder: bool) -> list<string> native { return fx::bridge::open_with_names(path, folder); }
-    function openWith(pane: int, index: int, rows: list<int>) native { fx::bridge::open_with(pane, index, rows); }
-    function openWithOther(pane: int, rows: list<int>, path: string, folder: bool) native { fx::bridge::open_with_other(pane, rows, path, folder); }
+    function openWithNames(path: string, folder: bool) -> list<string>
+    function openWith(pane: int, index: int, rows: list<int>)
+    function openWithOther(pane: int, rows: list<int>, path: string, folder: bool)
 
     // Runs one of the user's commands on the rows selected. False when it does not take them.
-    function runCommand(pane: int, command: int, rows: list<int>) -> bool native { return fx::bridge::run_command(pane, command, rows); }
+    function runCommand(pane: int, command: int, rows: list<int>) -> bool
 
     // The context menu.
-    function rowIsFolder(pane: int, row: int) -> bool native { return fx::bridge::row_is_folder(pane, row); }
-    function openInNewWindow(pane: int, row: int) native { fx::bridge::open_in_new_window(pane, row); }
-    function copyPaths(pane: int, rows: list<int>) native { fx::bridge::copy_paths(pane, rows); }
-    function properties(pane: int, rows: list<int>) native { fx::bridge::properties(pane, rows); }
-    function hashes(pane: int, rows: list<int>) native { fx::bridge::open_hashes(pane, rows); }
-    function pinRow(pane: int, row: int) native { fx::bridge::pin_row(pane, row); }
-    function shellMenu(pane: int, rows: list<int>) native { fx::bridge::shell_menu(pane, rows); }
-    function shellMenuAt(pane: int, rows: list<int>, x: real, y: real) native { fx::bridge::shell_menu_at(pane, rows, x, y); }
-    function shiftDown() -> bool native { return fx::bridge::shift_down(); }
-    function clipWake() native { fx::bridge::clip_wake(); }
+    function rowIsFolder(pane: int, row: int) -> bool
+    function openInNewWindow(pane: int, row: int)
+    function copyPaths(pane: int, rows: list<int>)
+    function properties(pane: int, rows: list<int>)
+    function hashes(pane: int, rows: list<int>) native "fx::bridge::open_hashes"
+    function pinRow(pane: int, row: int)
+    function shellMenu(pane: int, rows: list<int>)
+    function shellMenuAt(pane: int, rows: list<int>, x: real, y: real)
+    function shiftDown() -> bool
+    function clipWake()
 
     // Zips: the rows into a .zip beside them; a .zip extracted (0 here, 1 into
     // a folder named after it, 2 somewhere picked).
-    function rowIsZip(pane: int, row: int) -> bool native { return fx::bridge::row_is_zip(pane, row); }
-    function compress(pane: int, rows: list<int>) native { fx::bridge::compress(pane, rows); }
-    function zipName(pane: int, rows: list<int>) -> string native { return fx::bridge::zip_name(pane, rows); }
-    function extract(pane: int, row: int, how: int) native { fx::bridge::extract(pane, row, how); }
+    function rowIsZip(pane: int, row: int) -> bool
+    function compress(pane: int, rows: list<int>)
+    function zipName(pane: int, rows: list<int>) -> string
+    function extract(pane: int, row: int, how: int)
 
     // The palette: what is typed, and a row picked ("" when a folder was gone
     // to; "a:<action>" or "c:<command>" for the window to do).
-    function paletteQuery(pane: int, text: string) native { fx::palette::set_query(pane, text); }
-    function palettePick(pane: int, index: int) -> string native { return fx::palette::pick(pane, index); }
-    function paletteEnter(pane: int, index: int) -> string native { return fx::palette::enter(pane, index); }
+    function paletteQuery(pane: int, text: string) native "fx::palette::set_query"
+    function palettePick(pane: int, index: int) -> string native "fx::palette::pick"
+    function paletteEnter(pane: int, index: int) -> string native "fx::palette::enter"
     // "c:3" -> 3: the command a palette line stands for; -1 when it names none
     // (atoi read anything that was not a number as 0: the first command ran).
-    function commandOf(picked: string) -> int native { return fx::bridge::command_of(picked); }
+    function commandOf(picked: string) -> int
 
     // Pins moved in the tree; a tree row's place among the pins (-1: not a pin).
-    function movePin(pane: int, row: int, by: int) native { fx::bridge::move_pin(pane, row, by); }
-    function movePinOver(pane: int, row: int, overRow: int) native { fx::bridge::move_pin_over(pane, row, overRow); }
-    function pinLine(pane: int, row: int, overRow: int) -> int native { return fx::bridge::pin_line(pane, row, overRow); }
-    function pinOfRow(pane: int, row: int) -> int native { return fx::bridge::pin_of_row(pane, row); }
-    function pinCount() -> int native { return fx::bridge::pin_count(); }
+    function movePin(pane: int, row: int, by: int)
+    function movePinOver(pane: int, row: int, overRow: int)
+    function pinLine(pane: int, row: int, overRow: int) -> int
+    function pinOfRow(pane: int, row: int) -> int
+    function pinCount() -> int
 
     // Batch rename and the properties editor, on the rows (or a tree row's folder).
-    function batchRename(pane: int, rows: list<int>) native { fx::bridge::batch_rename(pane, rows); }
-    function editProps(pane: int, rows: list<int>) native { fx::bridge::edit_props(pane, rows); }
-    function editPropsPath(pane: int, path: string) native { fx::bridge::edit_props_path(pane, path); }
+    function batchRename(pane: int, rows: list<int>)
+    function editProps(pane: int, rows: list<int>)
+    function editPropsPath(pane: int, path: string)
     function editPropsHere(pane: int) native { fx::bridge::edit_props(pane, {}); }
 
     // The tree's context menu: a row's path, and the entries on it.
-    function treePath(pane: int, row: int) -> string native { return fx::tree::path_of(pane, row); }
-    function pathIsPlain(path: string) -> bool native { return fx::bridge::path_is_plain(path); }
-    function sizeStorage(pane: int) native { fx::bridge::size_storage(pane); }
-    function pathIsPinned(path: string) -> bool reads() native { return fx::bridge::path_is_pinned(path); }
-    function openPath(pane: int, path: string) native { fx::bridge::open_path(pane, path); }
+    function treePath(pane: int, row: int) -> string native "fx::tree::path_of"
+    function pathIsPlain(path: string) -> bool
+    function sizeStorage(pane: int)
+    function pathIsPinned(path: string) -> bool reads()
+    function openPath(pane: int, path: string)
     // The Overview's tiles: the drive of tile `i` opened; the tile of a drive's root (-1 for none).
-    function openDrive(pane: int, i: int) native { fx::bridge::open_drive(pane, i); }
-    function driveIndex(root: string) -> int native { return fx::bridge::drive_index(root); }
+    function openDrive(pane: int, i: int)
+    function driveIndex(root: string) -> int
     // ...and the root of tile `i` ("" for none): the Menu key's menu on it.
-    function driveRoot(i: int) -> string native { return fx::bridge::drive_root(i); }
+    function driveRoot(i: int) -> string
     // Typed on the tiles: the tile whose name or letter starts with `prefix`, after `from`; -1 for none.
-    function driveJump(prefix: string, from: int) -> int native { return fx::bridge::drive_jump(prefix, from); }
+    function driveJump(prefix: string, from: int) -> int
     // A tree row's or tile's menu: the shell's Properties / menu, Filo's properties editor.
-    function pathShellKnown(path: string) -> bool reads() native { return fx::bridge::path_shell_known(path); }
-    function pathPropsEditable(path: string) -> bool reads() native { return fx::bridge::path_props_editable(path); }
-    function thisPcPath() -> string native { return fx::bridge::this_pc_path(); }
-    function openPathInNewWindow(pane: int, path: string) native { fx::bridge::open_path_in_new_window(pane, path); }
-    function clipPath(path: string, cut: bool) native { fx::bridge::clip_path(path, cut); }
-    function pasteInto(pane: int, folder: string) native { fx::bridge::paste_into(pane, folder); }
-    function pathCanMake(path: string) -> bool reads() native { return fx::bridge::path_can_make(path); }
+    function pathShellKnown(path: string) -> bool reads()
+    function pathPropsEditable(path: string) -> bool reads()
+    function thisPcPath() -> string
+    function openPathInNewWindow(pane: int, path: string)
+    function clipPath(path: string, cut: bool)
+    function pasteInto(pane: int, folder: string)
+    function pathCanMake(path: string) -> bool reads()
     // Rename, cut, delete or zip asked where the rows are drives, shares or places: said why not.
-    function cantChange(pane: int) native { fx::bridge::cant_change(pane); }
+    function cantChange(pane: int)
     // A line in the window's status bar for a few seconds.
     function sayNote(pane: int, text: string) native { fx::bridge::note(pane, text, 4000); }
-    function copyPathText(pane: int, path: string) native { fx::bridge::copy_path_text(pane, path); }
-    function renamePath(pane: int, path: string, name: string) native { fx::bridge::rename_path(pane, path, name); }
-    function removePath(pane: int, path: string, permanent: bool) native { fx::bridge::remove_path(pane, path, permanent); }
-    function pinPath(path: string) native { fx::bridge::pin_path(path); }
-    function propertiesPath(path: string) native { fx::bridge::properties_path(path); }
-    function shellMenuPath(pane: int, path: string) native { fx::bridge::shell_menu_path(pane, path); }
+    function copyPathText(pane: int, path: string)
+    function renamePath(pane: int, path: string, name: string)
+    function removePath(pane: int, path: string, permanent: bool)
+    function pinPath(path: string)
+    function propertiesPath(path: string)
+    function shellMenuPath(pane: int, path: string)
     function leafOf(path: string) -> string native {
         const size_t cut = path.find_last_of('\\');
         return cut == std::string::npos ? path : path.substr(cut + 1);
     }
 
-    function go(pane: int, path: string) native { fx::bridge::go(pane, path); }
-    function goCrumb(pane: int, crumb: int) native { fx::bridge::go_crumb(pane, crumb); }
-    function crumbFit(names: list<string>, textSize: real, boxW: real, scale: real) -> list<real> reads() native { return fx::bridge::crumb_fit(names, textSize, boxW, scale); }
-    function back(pane: int) native { fx::bridge::back(pane); }
-    function forward(pane: int) native { fx::bridge::forward(pane); }
-    function up(pane: int) native { fx::bridge::up(pane); }
-    function refresh(pane: int) native { fx::bridge::refresh(pane); }
-    function sortBy(pane: int, key: int) native { fx::bridge::sort_by(pane, key); }
+    function go(pane: int, path: string)
+    function goCrumb(pane: int, crumb: int)
+    function crumbFit(names: list<string>, textSize: real, boxW: real, scale: real) -> list<real> reads()
+    function back(pane: int)
+    function forward(pane: int)
+    function up(pane: int)
+    function refresh(pane: int)
+    function sortBy(pane: int, key: int)
     // The sort menus and actions: by a field (0 name ... 6 attributes), and the other way round.
-    function sortByField(pane: int, field: int) native { fx::bridge::sort_by_field(pane, field); }
-    function sortReverse(pane: int) native { fx::bridge::sort_reverse(pane); }
+    function sortByField(pane: int, field: int)
+    function sortReverse(pane: int)
 
     // Enter or a double click on a row: a folder is gone into, a file opened.
-    function activate(pane: int, row: int) native { fx::bridge::activate(pane, row); }
+    function activate(pane: int, row: int)
     // The same with the rows selected: several of them are all opened (asked
     // first past the settings' count; openHeld is the yes).
-    function activateRows(pane: int, row: int, rows: list<int>) native { fx::bridge::activate_rows(pane, row, rows); }
-    function openHeld(pane: int) native { fx::bridge::open_held(pane); }
-    function undoAnswer(pane: int, yes: bool) native { fx::bridge::undo_answer(pane, yes); }
-    function deviceAnswer(pane: int, yes: bool) native { fx::bridge::device_answer(pane, yes); }
+    function activateRows(pane: int, row: int, rows: list<int>)
+    function openHeld(pane: int)
+    function undoAnswer(pane: int, yes: bool)
+    function deviceAnswer(pane: int, yes: bool)
 }

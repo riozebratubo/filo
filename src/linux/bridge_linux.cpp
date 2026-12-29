@@ -147,11 +147,12 @@ void serve()
         const int c = ::accept4(g_listen_fd, nullptr, nullptr, SOCK_CLOEXEC);
         if (c < 0)
             continue;
-        // One message a connection: the folder, to the other end's close.
+        // One message a connection: the folders, to the other end's close. (As
+        // long as a command line gets: cut short, its last name was another's.)
         std::string text;
         char        buf[4096];
         pollfd      one = { c, POLLIN, 0 };
-        while (text.size() < 65536 && ::poll(&one, 1, 2000) > 0) {
+        while (text.size() < (8u << 20) && ::poll(&one, 1, 2000) > 0) {
             const ssize_t n = ::read(c, buf, sizeof buf);
             if (n <= 0)
                 break;

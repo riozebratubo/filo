@@ -5744,6 +5744,7 @@ void navigate(Pane& p, const fx::PathStr& asked, bool remember)
     // The folder left's hashing stops: its files were still read through the
     // new one's (slow) read, and their answers looked up by name here.
     stop_hashes(p);
+    p.want_many.clear();   // (names of the folder left)
     p.want_name.clear();
     p.want_path.clear();
     // A timed want never shown (a filter hid it) left these set: the next
@@ -6632,41 +6633,155 @@ void bin_changed()
     });
 }
 
-// Another Filo was started: this one opens its window.
-void open_asked(const std::string& path)
+// Between two windows' folders, where one text carries several to the Filo that
+// runs: a control character, which is in no Windows name and in none anyone types.
+const char kNextMark = '\x1e';
+
+// The windows held until the question about them is answered (ask_windows()).
+std::vector<std::string> g_windows_held;
+
+// Whether `n` windows asked for at once are more than Filo opens unasked
+// ("ops.openAskCount"; 0: never asked).
+bool too_many_windows(size_t n)
 {
-    dil::post([path] { request_window(path); });
+    const int most = cfg::i("ops.openAskCount");
+    return most > 0 && n > (size_t)most;
+}
+
+// Asked before they open, in a window of its own: at a start there is no other.
+// More asked for while the question is up are added to it.
+void ask_windows(const std::vector<std::string>& requests)
+{
+    static int serial = 0;
+    g_windows_held.insert(g_windows_held.end(), requests.begin(), requests.end());
+    ui::Fx::set_windowsAsked((int)g_windows_held.size());
+    ui::Fx::set_windowsAskSerial(++serial);
+}
+
+void request_windows(const std::vector<std::string>& requests)
+{
+    if (too_many_windows(requests.size()))
+        ask_windows(requests);
+    else
+        for (const std::string& r : requests)
+            request_window(r);
+}
+
+// Another Filo was started: this one opens its windows.
+void open_asked(const std::string& asked)
+{
+    // (Several, when it was started on several folders: requests_text().)
+    dil::post([asked] {
+        std::vector<std::string> requests;
+        for (size_t at = 0;;) {
+            const size_t end = asked.find(kNextMark, at);
+            requests.push_back(asked.substr(at, end == std::string::npos ? end : end - at));
+            if (end == std::string::npos)
+                break;
+            at = end + 1;
+        }
+        request_windows(requests);
+    });
 }
 
 // The folder Filo was started in (leave_start_folder()): what a relative path
 // on the command line is taken from.
 fx::PathStr g_start_dir;
 
-// The folder named on the command line, absolute; empty for none.
-// What stands between a folder and the file to select in it, where one text
-// carries both (argument_path() to new_pane()): '|', which is in no Windows
-// name. Where a name may hold it ("/data/a|b" opened "/data/a" and looked for
-// "b"), the unit separator instead, which no name anyone types has.
+// What stands between a folder and each file to select in it, where one text
+// carries them all (window_requests() to take_names()): '|', which is in no
+// Windows name. Where a name may hold it ("/data/a|b" opened "/data/a" and looked
+// for "b"), the unit separator instead, which no name anyone types has.
 const fx::Char kPickMark = fx::kDrivePaths ? FX_T('|') : FX_T('\x1f');
 
-fx::PathStr argument_path()
+// The windows that show `paths`: one a folder, in the order they are named,
+// each "folder" or "folder|name|name" -- a file is its folder with it selected,
+// and the files of one folder are selected together. What is not there is left out.
+std::vector<fx::PathStr> window_requests(const std::vector<std::string>& paths)
 {
-    for (const std::string& a : dil::platform::arguments()) {
+    struct Want
+    {
+        fx::PathStr folder;
+        fx::PathStr names;   // "|name|name"
+    };
+    std::vector<Want> wants;
+    const auto        want = [&](const fx::PathStr& folder) -> Want& {
+        for (Want& w : wants)
+            if (os::same_text(w.folder.c_str(), (int)w.folder.size(), folder.c_str(), (int)folder.size()))
+                return w;
+        wants.push_back({ folder, fx::PathStr() });
+        return wants.back();
+    };
+    for (const std::string& a : paths) {
         if (a.empty() || a.compare(0, 2, "--") == 0)
             continue;
         // (A relative one -- "filo .", "filo sub" -- from where Filo was started.)
         fx::PathStr p = clean_path(widen(a), g_start_dir, false);
-        if (shellfolder::is_shell(p) || is_server(p))
-            return p;   // a place the shell shows: "::{20D04FE0-...}", "shell:..."; a server's shares
+        if (shellfolder::is_shell(p) || is_server(p)) {
+            want(p);   // a place the shell shows: "::{20D04FE0-...}", "shell:..."; a server's shares
+            continue;
+        }
         const uint32_t attrs = os::attrs(long_path(p));
         if (attrs == os::kAttrNone)
             continue;
         if (attrs & os::kAttrDir)
-            return p;
-        // A file: its folder, with it selected (new_pane() reads "folder|name").
-        return parent_of(p) + kPickMark + leaf_name(p);
+            want(p);
+        else
+            want(parent_of(p)).names += kPickMark + leaf_name(p);
     }
-    return fx::PathStr();
+    std::vector<fx::PathStr> out;
+    for (const Want& w : wants)
+        out.push_back(w.folder + w.names);
+    return out;
+}
+
+// The windows asked for on the command line; empty for none.
+std::vector<fx::PathStr> argument_requests() { return window_requests(dil::platform::arguments()); }
+
+// ...as the one text handed to the Filo that runs (open_asked() reads it).
+std::string requests_text()
+{
+    std::string out;
+    for (const fx::PathStr& r : argument_requests()) {
+        if (!out.empty())
+            out += kNextMark;
+        out += narrow(r);
+    }
+    return out;
+}
+
+// "folder|name|name" taken apart: the folder is left in `asked`.
+std::vector<fx::PathStr> take_names(fx::PathStr& asked)
+{
+    std::vector<fx::PathStr> names;
+    size_t                   bar = asked.find(kPickMark);
+    const size_t             end = bar;
+    while (bar != fx::PathStr::npos) {
+        const size_t next = asked.find(kPickMark, bar + 1);
+        names.push_back(asked.substr(bar + 1, next == fx::PathStr::npos ? next : next - bar - 1));
+        bar = next;
+    }
+    if (end != fx::PathStr::npos)
+        asked.erase(end);
+    return names;
+}
+
+// `names` selected in the folder `p` was just sent to, once it is read.
+void want_names(Pane& p, const std::vector<fx::PathStr>& names)
+{
+    if (names.size() == 1) {
+        p.want_name   = names[0];
+        p.want_path   = join(p.path, names[0].data(), (int)names[0].size());
+        p.want_rename = false;
+        p.want_at     = false;
+        p.want_timed  = true;
+        p.want_due    = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    } else if (!names.empty()) {
+        // Those the folder shows when its read ends: they were there already,
+        // so one that is hidden is not waited for (due at once).
+        p.want_many     = names;
+        p.want_many_due = std::chrono::steady_clock::time_point();
+    }
 }
 
 // Filo ends. It stops being the Filo a new one hands its window to at once,
@@ -6901,7 +7016,7 @@ const ui::FileRow& RowModel::row(int i) const
 bool start()
 {
     tmark("start: entered");
-    g_start_dir = sys::leave_start_folder();   // (before argument_path(), which reads what it kept)
+    g_start_dir = sys::leave_start_folder();   // (before requests_text(), which reads what it kept)
     listing_init();
     set_type_names(&type_name_wide);
     hashes::on_done(&hash_done);
@@ -6915,7 +7030,7 @@ bool start()
             g_named_instance = true;
         }
     // Another Filo is up (or coming up): it opens the window, and this one ends.
-    if (!sys::be_the_instance([] { return narrow(argument_path()); }))
+    if (!sys::be_the_instance(&requests_text))
         return false;
     // What the system says from here on: a second Filo's path, the clipboard,
     // volumes and devices coming and going, the bin, a drive asked to go.
@@ -7005,7 +7120,7 @@ bool start()
     // No job left in the list: a Filo kept only for its jobs (the last window
     // closed with "finish in the background") ends.
     jobs::on_idle([] {
-        if (g_background && open_windows() == 0)
+        if (g_background && open_windows() == 0 && g_windows_held.empty())
             quit();
     });
 
@@ -7057,15 +7172,48 @@ bool start()
     return true;
 }
 
-std::string start_path()
-{
-    const fx::PathStr arg = argument_path();
-    if (!arg.empty())
-        return narrow(arg);
-    return narrow(default_folder());
-}
+std::string start_path() { return narrow(default_folder()); }
 
 void request_window(const std::string& path) { ui::Fx::openRequested(path.empty() ? narrow(default_folder()) : path); }
+
+void open_paths(const std::vector<std::string>& paths, int into)
+{
+    std::vector<fx::PathStr> requests = window_requests(paths);
+    if (too_many_windows(requests.size())) {
+        std::vector<std::string> held;
+        for (const fx::PathStr& r : requests)
+            held.push_back(narrow(r));
+        ask_windows(held);
+        return;
+    }
+    for (fx::PathStr& r : requests) {
+        Pane* p = find(into);
+        into    = -1;   // (the first alone)
+        if (!p || p->closed) {
+            request_window(narrow(r));
+            continue;
+        }
+        const std::vector<fx::PathStr> names = take_names(r);
+        navigate(*p, fx::kDrivePaths ? r : real_case(r), true);
+        want_names(*p, names);
+    }
+}
+
+void answer_windows(bool open)
+{
+    std::vector<std::string> held;
+    held.swap(g_windows_held);
+    if (held.empty())
+        return;
+    if (open)
+        for (const std::string& r : held)
+            request_window(r);
+    ui::Fx::set_windowsAsked(0);
+    // Cancelled, and Filo was started for them alone: it ends, the last
+    // session's windows kept as they were (unless jobs still run).
+    if (open_windows() == 0 && !(g_background && jobs::any()))
+        quit();
+}
 
 void request_window_from(int pane, const std::string& path)
 {
@@ -7197,21 +7345,25 @@ std::vector<std::string> session_windows()
 {
     std::vector<std::string> out;
     // When Filo starts: the windows closed last (given no folder), or the
-    // loaded session's -- given a folder, only with auto-save on, the folder
-    // then one more window (main.dil opens start_path() when this is empty).
-    const fx::PathStr  arg = argument_path();
-    const int          how = sessions::start_choice();
-    if (how == 1 && arg.empty()) {
+    // loaded session's -- given folders, only with auto-save on, theirs then
+    // more windows (main.dil opens start_path() when this is empty).
+    const std::vector<fx::PathStr> args = argument_requests();
+    const int                      how  = sessions::start_choice();
+    if (how == 1 && args.empty()) {
         for (const fx::PathStr& f : session::last_windows())
             out.push_back(narrow(f));
         // (The one used last comes forward once they are up: new_pane().)
         g_start_front = session::last_front();
     }
-    if (how == 2 && (arg.empty() || cfg::b("sessions.autoSave"))) {
+    if (how == 2 && (args.empty() || cfg::b("sessions.autoSave")))
         out = sessions::start_windows();
-        if (!out.empty() && !arg.empty())
-            out.push_back(narrow(arg));
-    }
+    std::vector<std::string> asked;
+    for (const fx::PathStr& a : args)
+        asked.push_back(narrow(a));
+    if (too_many_windows(asked.size()))
+        ask_windows(asked);
+    else
+        out.insert(out.end(), asked.begin(), asked.end());
     return out;
 }
 
@@ -7366,14 +7518,9 @@ int new_pane(const std::string& path)
     // The tree's folders as this window place left them.
     if (cfg::b("tree.keepOpen"))
         tree::restore(ref.id, ref.geo.tree_open);
-    // "folder|name" (argument_path(): a file named on the command line): the
-    // folder, with the file selected in it. '|' is in no Windows name.
-    fx::PathStr        file;
-    const size_t       bar   = asked.find(kPickMark);
-    if (bar != fx::PathStr::npos) {
-        file = asked.substr(bar + 1);
-        asked.erase(bar);
-    }
+    // "folder|name|name" (window_requests(): files named on the command line):
+    // the folder, with the files selected in it.
+    const std::vector<fx::PathStr> names = take_names(asked);
     fx::PathStr start = given                ? clean_path(given_path, fx::PathStr(), false)
                        : asked == kBySlot     ? usable_start(session::slot_folder(ref.slot))
                                               : clean_path(asked, fx::PathStr(), false);
@@ -7385,14 +7532,7 @@ int new_pane(const std::string& path)
     else if (!fx::kDrivePaths && !given && asked != kBySlot)
         start = real_case(start);
     navigate(ref, start, false);
-    if (!file.empty()) {
-        ref.want_name   = file;
-        ref.want_path   = join(start, file.data(), (int)file.size());
-        ref.want_rename = false;
-        ref.want_at     = false;
-        ref.want_timed  = true;
-        ref.want_due    = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    }
+    want_names(ref, names);
     return ref.id;
 }
 

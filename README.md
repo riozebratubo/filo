@@ -90,6 +90,18 @@ Filo opens **new windows, not tabs**, and has **no split pane and no preview pan
 
 ---
 
+## From the command line
+
+```
+filo.exe D:\photos                       a window on that folder
+filo.exe D:\photos\a.jpg                 its folder, with the file selected
+filo.exe D:\music D:\photos\a.jpg D:\photos\b.jpg
+```
+
+Given several, Filo opens one window per folder, and files from the same folder are selected together in its window. Paths that do not exist are skipped. For more than 10 folders it asks first (Settings, File operations, "Ask before opening more than"). If Filo is already running, it opens the windows.
+
+---
+
 ## Keys (defaults)
 
 | Action | Keys |

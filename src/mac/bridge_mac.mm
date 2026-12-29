@@ -145,11 +145,12 @@ void serve()
         if (c < 0)
             continue;
         close_on_exec(c);
-        // One message a connection: the folder, to the other end's close.
+        // One message a connection: the folders, to the other end's close. (As
+        // long as a command line gets: cut short, its last name was another's.)
         std::string text;
         char        buf[4096];
         pollfd      one = { c, POLLIN, 0 };
-        while (text.size() < 65536 && ::poll(&one, 1, 2000) > 0) {
+        while (text.size() < (8u << 20) && ::poll(&one, 1, 2000) > 0) {
             const ssize_t n = ::read(c, buf, sizeof buf);
             if (n <= 0)
                 break;
@@ -287,21 +288,24 @@ void listen(const Events& e)
         // too: Filo's own start has opened that already.)
         if (from_command_line(path))
             return;
-        // Filo started for it: the folder goes into the window the start
-        // made, where that is the only one -- not into a second beside it.
-        const std::vector<int> panes = open_panes();
-        if (since_process_ms() < 5000 && panes.size() == 1) {
-            go(panes[0], path);
+        // Several opened at once come one after the other: taken together, so
+        // the files of one folder share its window.
+        static std::vector<std::string> handed;
+        handed.push_back(path);
+        if (handed.size() > 1)
             return;
-        }
-        void (*open)(const std::string&) = nullptr;
-        {
-            std::lock_guard<std::mutex> g(g_events_m);
-            if (g_listening)
-                open = g_events.open;
-        }
-        if (open)
-            open(path);
+        dil::post([] {
+            std::vector<std::string> paths;
+            paths.swap(handed);
+            // Filo started for them: the first folder goes into the window the
+            // start made, where that is the only one -- not into a second
+            // beside it. (Once: the next ones would each take its place.)
+            static bool            taken = false;
+            const std::vector<int> panes = open_panes();
+            const bool             into  = !taken && since_process_ms() < 5000 && panes.size() == 1;
+            taken                        = true;
+            open_paths(paths, into ? panes[0] : -1);
+        });
     });
     // What the trash holds changed (Filo's own doing, or another program's).
     bin::on_changed([] {

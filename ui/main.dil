@@ -53,10 +53,18 @@ FiloHost : Item {
             for folder in last {
                 host.open(folder)
             }
-        } else {
+        } else if Fx.windowsAsked == 0 {
             host.open(Fx.startPath())
         }
+        // (A session's windows came up over the question.)
+        if Fx.windowsAsked > 0 { manyWin.ask() }
     }
+
+    // Many windows asked for at once: asked about first.
+    readonly property int windowsAskSerial: Fx.windowsAskSerial
+    onWindowsAskSerialChanged: { if Fx.windowsAsked > 0 { manyWin.ask() } }
+    readonly property int windowsAsked: Fx.windowsAsked
+    onWindowsAskedChanged: { if host.windowsAsked == 0 { manyWin.hide() } }
 
     Connections {
         target: Fx
@@ -174,6 +182,7 @@ FiloHost : Item {
     ProgressWindow { id: progress }
     ConflictWindow { id: conflict }
     FailWindow { id: failWin }
+    ManyWindow { id: manyWin }
     BatchWindow { id: batchWin }
     PropsWindow { id: propsWin }
     HashesWindow { id: hashWin }

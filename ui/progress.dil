@@ -481,6 +481,63 @@ ConflictWindow : Window {
     }
 }
 
+// Filo started on many folders at once: whether to open a window for each
+// (src/bridge.cpp ask_windows()). Cancel has the keys: Enter, Escape and the
+// window closed all open none.
+ManyWindow : Window {
+    id: mw
+
+    title: dTr("Open many windows?")
+    width: 480
+    height: 200
+    readonly property real grow: Math.max(1, (Cfg.fontSize + 1) / 17)
+    minimumWidth: Math.round(480 * mw.grow)
+    minimumHeight: Math.round(200 * mw.grow)
+    independent: true
+    onClosing: (close) => { Fx.answerWindows(false) }
+    Shortcut { sequence: "Escape"; onActivated: { Fx.answerWindows(false) } }
+
+    function ask() {
+        mw.show()
+        mw.raise()
+        manyCancel.forceActiveFocus()
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.window
+    }
+
+    VerticalLayout {
+        anchors.fill: parent
+        padding: 16
+        spacing: 10
+
+        Text {
+            width: fill
+            text: dTr("Open %1 windows?").arg(Fx.windowsAsked)
+            wrapMode: Text.Wrap
+            font.pixelSize: Cfg.fontSize + 1
+            font.bold: true
+            color: Theme.textPrimary
+        }
+        Text {
+            width: fill
+            text: dTr("Filo was asked to open %1 folders, and each one opens in a window of its own.").arg(Fx.windowsAsked)
+            wrapMode: Text.WordWrap
+            font.pixelSize: Cfg.fontSize
+            color: Theme.textSecondary
+        }
+        Item { width: 1; stretch: 1 }
+        Flow {
+            width: fill
+            spacing: 8
+            Button { id: manyCancel; text: dTr("Cancel"); highlighted: true; onClicked: { Fx.answerWindows(false) } }
+            Button { text: dTr("Open %1 windows").arg(Fx.windowsAsked); onClicked: { Fx.answerWindows(true) } }
+        }
+    }
+}
+
 // A change on the disk that did not work (no access, a file in use): asked
 // what to do about it, where Filo's own engine does it all (src/posix/ask_posix.h).
 FailWindow : Window {
