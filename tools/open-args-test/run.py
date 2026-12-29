@@ -5,7 +5,7 @@
 Portable copies under instance names of their own, side by side, each ended by
 its own handle: another Filo that runs is not touched, no real mouse or keys.
 The windows' titles, and that none is on another or off the screen, are checked here; what is selected is seen in the pictures
-(<scratch folder>/<case>-<title>.png). About 40 seconds.
+(<scratch folder>/<case>-<title>.png). About 50 seconds.
 """
 import ctypes
 import ctypes.wintypes as wt
@@ -67,6 +67,17 @@ ASKED = {
     "ask-more": ([p("alpha")], [many[:3], many[3:6]], [ASK, "alpha"], ["tab", "enter"], ["alpha"] + MANY[:6], {"ops.openAskCount": 2}),
     "ask-ten": (many[:10], [], MANY[:10], [], MANY[:10], {}),
     "ask-never": (many, [], MANY, [], MANY, {"ops.openAskCount": 0}),
+}
+# --min and --all-min. name: (first start, a second start's or None, windows shown, windows minimised, the active one or None, settings)
+MIN = {
+    "min-one": ([p("alpha"), "--min", p("beta"), p("gamma sp")], None, ["alpha", "gamma sp"], ["beta"], "gamma sp", {}),
+    "min-last": ([p("alpha"), "--min", p("beta")], None, ["alpha"], ["beta"], "alpha", {}),
+    "min-file": (["--min", p("alpha", "f3.txt")], None, [], ["alpha"], None, {}),
+    "min-both": (["--min", p("alpha"), p("alpha", "f3.txt")], None, ["alpha"], [], None, {}),
+    "min-missing": (["--min", p("missing"), p("alpha")], None, ["alpha"], [], None, {}),
+    "min-all": ([p("alpha"), "--all-min", p("beta"), p("gamma sp")], None, [], ["alpha", "beta", "gamma sp"], None, {}),
+    "min-running": ([p("alpha")], ["--min", p("beta"), "--min", "gamma sp"], ["alpha"], ["beta", "gamma sp"], None, {}),
+    "min-nopath": (["--all-min"], None, ["alpha"], [], None, {"start.from": 3, "start.custom": p("alpha")}),
 }
 KEYS = {"enter": 0x0D, "esc": 0x1B, "tab": 0x09}
 
@@ -173,8 +184,64 @@ def run(name):
         proc.wait()
 
 
+def minimised(pid):
+    """The minimised windows (drive.py's windows_of() leaves them out: they have no inside)."""
+    found = []
+
+    def cb(h, _):
+        owner = wt.DWORD()
+        d.user32.GetWindowThreadProcessId(h, ctypes.byref(owner))
+        if owner.value == pid and d.user32.IsWindowVisible(h) and d.user32.IsIconic(h) and d.title(h):
+            found.append(h)
+        return True
+
+    d.user32.EnumWindows(d.EnumProc(cb), 0)
+    return found
+
+
+class GUITHREADINFO(ctypes.Structure):
+    _fields_ = [("size", wt.DWORD), ("flags", wt.DWORD), ("active", wt.HWND), ("focus", wt.HWND), ("capture", wt.HWND),
+                ("menu", wt.HWND), ("move", wt.HWND), ("caret", wt.HWND), ("rect", wt.RECT)]
+
+
+def active_of(pid):
+    """The title of the window active within Filo: Windows may not let one started from here come to the front."""
+    for h in d.windows_of(pid) + minimised(pid):
+        g = GUITHREADINFO(ctypes.sizeof(GUITHREADINFO))
+        tid = d.user32.GetWindowThreadProcessId(wt.HWND(h), None)
+        if d.user32.GetGUIThreadInfo(tid, ctypes.byref(g)) and g.active:
+            return d.title(g.active)
+    return ""
+
+
+def run_min(name):
+    first, second, shown, small, active, settings = MIN[name]
+    cmd = start(name, settings)
+    proc = subprocess.Popen(cmd + first, cwd=T)
+    try:
+        time.sleep(4)
+        if second:
+            subprocess.run(cmd + second, cwd=T, timeout=20)
+            time.sleep(3)
+        down = minimised(proc.pid)
+        got = [titles(proc.pid), sorted(d.title(h) for h in down)]
+        front = active_of(proc.pid)
+        ok = got == [sorted(shown), sorted(small)] and (active is None or front == active)
+        # Put back, not activated: each has a place of its own, and its rows.
+        for h in down:
+            d.user32.ShowWindow(wt.HWND(h), 4)
+        time.sleep(1)
+        for i, h in enumerate(down):
+            d.shot(h, os.path.join(ROOT, "%s-%d.png" % (name, i)))
+        wrong = places(proc.pid)
+        return name, ok and not wrong, wrong or got + ["active: " + front]
+    finally:
+        proc.kill()
+        proc.wait()
+
+
 with ThreadPoolExecutor(4) as pool:
-    results = list(pool.map(run, CASES)) + list(pool.map(run_asked, ASKED))
+    results = list(pool.map(run_min, MIN)) + list(pool.map(run, CASES)) + list(pool.map(run_asked, ASKED))
 for name, ok, got in results:
     print("%-4s %-11s %s" % ("ok" if ok else "FAIL", name, got))
 sys.exit(0 if all(r[1] for r in results) else 1)

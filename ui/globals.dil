@@ -781,6 +781,8 @@ global Cfg native "fx::cfg::{snake}"
     readonly property bool recycle: true
     readonly property bool confirmDelete: true     // ask before the Recycle Bin
     readonly property bool confirmForever: true    // ask before a delete for good
+    readonly property bool cursorBorder: true      // a border around the item the keys are on
+    readonly property real cursorBorderOpacity: 0.5   // ...and how strong it is, 0 to 1
     readonly property bool clickRename: true       // a slow second click on a name renames
     readonly property bool showExtensions: true    // names are shown with their extensions (rename selects up to it)
     readonly property bool foldersFirst: true      // folders above files, whatever the sort (the sort menus' tick)

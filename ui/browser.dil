@@ -567,6 +567,8 @@ BrowserWindow : Window {
     // (x, y): where the button went down, in the list's box. The List and
     // Icons views lie listInset inside it (the grid's margins).
     readonly property real listInset: win.st.view == 0 ? 0 : 2
+    // The border where the keys are, in every view: the accent, as strong as the setting says.
+    readonly property color cursorBorderColor: Dil.alpha(Theme.accent, Cfg.cursorBorderOpacity)
     function dragOut(x: real, y: real) {
         let r = win.rowAt(x - win.listInset, y - win.listInset)
         if r < 0 {
@@ -2960,6 +2962,25 @@ BrowserWindow : Window {
                             }
                         }
 
+                        // The details view's border where the keys are, as the cells of
+                        // the List and Icons views have: one around the whole row, over
+                        // its cells (each cell's own would have lines between the columns).
+                        Item {
+                            anchors.fill: parent
+                            clip: true
+                            visible: Cfg.cursorBorder && table.visible && table.activeFocus
+                                     && table.currentRow >= 0 && table.currentRow < table.rows
+                            Rectangle {
+                                x: 0 - table.contentX
+                                y: table.currentRow * win.rowHeight - table.contentY
+                                width: win.columnWidth(0) + win.st.colsTotal
+                                height: win.rowHeight
+                                color: "transparent"
+                                border.width: 1
+                                border.color: win.cursorBorderColor
+                            }
+                        }
+
                         // The List and Icons views: the same rows as cells. List: a small
                         // icon and the name, in columns. Icons: a thumbnail over the name.
                         GridView {
@@ -3059,8 +3080,8 @@ BrowserWindow : Window {
                                 color: model.picked ? Theme.primaryContainer
                                      : cellArea.containsMouse || index == win.st.dropRow ? Theme.subtleFillSecondary : "transparent"
                                 // Where the keys are (Ctrl+arrows move it apart from the selection).
-                                border.width: index == win.st.cursor && grid.activeFocus ? 1 : 0
-                                border.color: Theme.accent
+                                border.width: Cfg.cursorBorder && index == win.st.cursor && grid.activeFocus ? 1 : 0
+                                border.color: win.cursorBorderColor
                                 // Hidden, system or cut: its pictures and texts dimmed, each
                                 // by itself, as the details view dims them. (The whole cell
                                 // was: a selected one's fill and the cursor's border went

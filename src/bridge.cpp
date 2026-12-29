@@ -321,7 +321,7 @@ struct Pane
     // (go()) is gone to only when the window has not gone elsewhere meanwhile.
     uint32_t                         nav_gen = 0;
     bool                             minimized = false;   // its window is (moved())
-    bool                             start_minimized = false;   // its window opens minimised (a session's)
+    bool                             start_minimized = false;   // its window opens minimised (a session's, or "--min")
     // What the subfolder search found, by path under the folder (found_key),
     // and its `under` folders by name: made when a change on disk first needs
     // them, kept up as results come and go (found_index_ok).
@@ -6259,6 +6259,8 @@ void push_settings()
     fastops::set_speed_limit((uint64_t)std::max(0, cfg::i("ops.speedLimit")) << 20);
     ui::Cfg::set_confirmDelete(cfg::b("ops.confirmDelete"));
     ui::Cfg::set_confirmForever(cfg::b("ops.confirmDeleteForever"));
+    ui::Cfg::set_cursorBorder(cfg::b("list.cursorBorder"));
+    ui::Cfg::set_cursorBorderOpacity((float)cfg::f("list.cursorBorderOpacity"));
     ui::Cfg::set_clickRename(cfg::b("list.clickRename"));
     ui::Cfg::set_showExtensions(cfg::b("list.showExtensions"));
     ui::Cfg::set_foldersFirst(cfg::b("list.foldersFirst"));
@@ -6694,17 +6696,37 @@ fx::PathStr g_start_dir;
 // for "b"), the unit separator instead, which no name anyone types has.
 const fx::Char kPickMark = fx::kDrivePaths ? FX_T('|') : FX_T('\x1f');
 
+// Before a folder, how its window opens ('?' is in no path): minimised, or
+// made the active one once the others are up (window_requests() to new_pane()).
+const fx::Char kMinimizedMark[] = FX_T("?minimized:");
+const fx::Char kFrontMark[]     = FX_T("?in-front:");
+
+// Whether `asked` starts with `mark`, which is then taken off it.
+bool take_mark(fx::PathStr& asked, const fx::Char* mark)
+{
+    const size_t n = fx::tlen(mark);
+    if (asked.compare(0, n, mark) != 0)
+        return false;
+    asked.erase(0, n);
+    return true;
+}
+
 // The windows that show `paths`: one a folder, in the order they are named,
 // each "folder" or "folder|name|name" -- a file is its folder with it selected,
 // and the files of one folder are selected together. What is not there is left out.
+// "--min" has the path after it open minimised, "--all-min" every one; a folder
+// named both with and without "--min" opens as usual.
 std::vector<fx::PathStr> window_requests(const std::vector<std::string>& paths)
 {
     struct Want
     {
         fx::PathStr folder;
         fx::PathStr names;   // "|name|name"
+        bool        minimized = true;   // every path that asks for it says so
     };
     std::vector<Want> wants;
+    const bool        all_min  = std::find(paths.begin(), paths.end(), "--all-min") != paths.end();
+    bool              next_min = false;
     const auto        want = [&](const fx::PathStr& folder) -> Want& {
         for (Want& w : wants)
             if (os::same_text(w.folder.c_str(), (int)w.folder.size(), folder.c_str(), (int)folder.size()))
@@ -6713,25 +6735,40 @@ std::vector<fx::PathStr> window_requests(const std::vector<std::string>& paths)
         return wants.back();
     };
     for (const std::string& a : paths) {
+        if (a == "--min")
+            next_min = true;
         if (a.empty() || a.compare(0, 2, "--") == 0)
             continue;
+        const bool min = std::exchange(next_min, false) || all_min;
         // (A relative one -- "filo .", "filo sub" -- from where Filo was started.)
         fx::PathStr p = clean_path(widen(a), g_start_dir, false);
         if (shellfolder::is_shell(p) || is_server(p)) {
-            want(p);   // a place the shell shows: "::{20D04FE0-...}", "shell:..."; a server's shares
+            want(p).minimized &= min;   // a place the shell shows: "::{20D04FE0-...}", "shell:..."; a server's shares
             continue;
         }
         const uint32_t attrs = os::attrs(long_path(p));
         if (attrs == os::kAttrNone)
             continue;
-        if (attrs & os::kAttrDir)
-            want(p);
-        else
-            want(parent_of(p)).names += kPickMark + leaf_name(p);
+        const bool dir = (attrs & os::kAttrDir) != 0;
+        Want&      w   = want(dir ? p : parent_of(p));
+        w.minimized &= min;
+        if (!dir)
+            w.names += kPickMark + leaf_name(p);
     }
+    // Some minimised and some not: a window shown minimised takes the activation
+    // too, so the last of the others is made the active one after them.
+    size_t front = wants.size();
+    bool   any   = false;
+    for (size_t i = 0; i < wants.size(); ++i)
+        if (wants[i].minimized)
+            any = true;
+        else
+            front = i;
     std::vector<fx::PathStr> out;
-    for (const Want& w : wants)
-        out.push_back(w.folder + w.names);
+    for (size_t i = 0; i < wants.size(); ++i) {
+        const Want& w = wants[i];
+        out.push_back((w.minimized ? kMinimizedMark : any && i == front ? kFrontMark : FX_T("")) + w.folder + w.names);
+    }
     return out;
 }
 
@@ -7490,6 +7527,11 @@ int new_pane(const std::string& path)
         }
         asked.clear();
     } else if (g_start_front >= 0 && !asked.empty() && g_start_front-- == 0)
+        given_front = true;
+    // ...or a folder named on the command line, with "--min" or beside one.
+    if (take_mark(asked, kMinimizedMark))
+        ref.start_minimized = true;
+    else if (take_mark(asked, kFrontMark))
         given_front = true;
     // The session's window used last: the active one once its windows are up
     // (each new window takes the activation as it is shown; this comes after).

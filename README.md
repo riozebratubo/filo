@@ -96,9 +96,13 @@ Filo opens **new windows, not tabs**, and has **no split pane and no preview pan
 filo.exe D:\photos                       a window on that folder
 filo.exe D:\photos\a.jpg                 its folder, with the file selected
 filo.exe D:\music D:\photos\a.jpg D:\photos\b.jpg
+filo.exe D:\music --min D:\photos        D:\photos opens minimized
+filo.exe --all-min D:\music D:\photos    both open minimized
 ```
 
 Given several, Filo opens one window per folder, and files from the same folder are selected together in its window. Paths that do not exist are skipped. For more than 10 folders it asks first (Settings, File operations, "Ask before opening more than"). If Filo is already running, it opens the windows.
+
+`--min` is about the one path after it, and can be given several times; `--all-min` is about every path, wherever it stands. A folder named both with and without `--min` opens normally. With no path given they change nothing.
 
 ---
 

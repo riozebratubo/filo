@@ -81,7 +81,7 @@ int front_slot(bool closing = false);
 void request_placed(const fx::PathStr& path, const session::Geo& g, bool minimized = false, bool front = false);
 // The same, not asked yet: the path new_pane() takes for it (the start's windows).
 std::string placed_request(const fx::PathStr& path, const session::Geo& g, bool minimized = false, bool front = false);
-// Its window opens minimised (a session's window that was).
+// Its window opens minimised (a session's window that was, or "--min" on the command line).
 bool place_minimized(int pane);
 // The open windows' panes; one of them asked to close (Fx.closeRequested).
 std::vector<int> open_panes();

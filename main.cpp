@@ -8,6 +8,8 @@
 //                              the file selected)
 //     filo.exe D:\a D:\b\x D:\b\y   several: a window a folder, the files of one
 //                              folder selected together
+//     filo.exe D:\a --min D:\b    the path after --min opens minimised
+//     filo.exe --all-min D:\a D:\b   all of them do
 
 #ifndef _WIN32
 #include <unistd.h>
