@@ -6,6 +6,7 @@
 #include "src/marks.h"
 
 #include "src/config.h"
+#include "src/ownfile.h"
 
 #include "dil/runtime/dil_after.h"
 #include "dil/runtime/dil_log.h"
@@ -116,6 +117,7 @@ void put_locked(const fx::PathStr& key, SetPtr s)
 void changed() { g_gen.fetch_add(1, std::memory_order_acq_rel); }
 
 fx::PathStr file() { return cfg::folder() + FX_SEP FX_T("marks.txt"); }
+own::File   g_file;   // (what of it was read: src/ownfile.h)
 
 // ---- saving ----------------------------------------------------------------------
 
@@ -146,6 +148,8 @@ void write_now()
         }
     }
     make_folders(cfg::folder());
+    if (!g_file.may_write(file()))
+        return;   // (said in the log; the next save asks again)
     unsigned long err = 0;
     // (Not forced to the disk: a kill loses nothing, a power cut the last moment's marks.)
     if (!save_file(file(), narrow(text), &err, false))
@@ -166,10 +170,10 @@ void save_soon()
 
 void read_file(std::vector<std::pair<fx::PathStr, std::vector<fx::PathStr>>>& out)
 {
+    // (One there that could not be read, or is not a marks file, is put aside
+    // before the first save writes over it: src/ownfile.h.)
     std::string bytes;
-    if (!os::read_file(long_path(file()), bytes, 256ll << 20, os::kReadSequential))
-        return;
-    if (bytes.empty())
+    if (!g_file.read(file(), bytes, 256ll << 20, os::kReadSequential))
         return;
     const fx::PathStr  text = widen(bytes);
     size_t             at   = 0;
@@ -186,8 +190,10 @@ void read_file(std::vector<std::pair<fx::PathStr, std::vector<fx::PathStr>>>& ou
         at                  = end + 1;
         if (first) {
             first = false;
-            if (len < 10 || fx::PathStr(line, 10) != FX_T("filo-marks"))
-                return;   // not ours
+            if (len < 10 || fx::PathStr(line, 10) != FX_T("filo-marks")) {
+                g_file.not_ours();
+                return;
+            }
             continue;
         }
         if (len == 0)
@@ -207,6 +213,7 @@ struct Cache
 {
     uint64_t            gen = 0;
     const Listing*      l   = nullptr;
+    uint64_t            serial = 0;      // l's own: another listing at the same address is another
     fx::PathStr         dir;
     size_t              unders = 0;      // how many of l.under were looked up
     bool                below  = false;  // some folder at or under `dir` has marks
@@ -221,13 +228,15 @@ const Cache& cache_for(const Listing& l)
 {
     Cache&         c = t_cache;
     const uint64_t g = g_gen.load(std::memory_order_acquire);
-    const bool     same = c.gen == g && c.l == &l && c.dir == l.dir;
+    // (Fewer folders under it than were looked up: not the list that was.)
+    const bool     same = c.gen == g && c.l == &l && c.serial == l.serial && c.dir == l.dir && c.unders <= l.under.size();
     if (same && c.unders == l.under.size())
         return c;
     std::lock_guard<std::mutex> lock(g_lock);
     if (!same) {
         c.gen    = g;
         c.l      = &l;
+        c.serial = l.serial;
         c.dir    = l.dir;
         c.unders = 0;
         c.under.clear();

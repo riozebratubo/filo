@@ -48,6 +48,43 @@ dil_add_test(search_golden_test
     DEFINES  NOMINMAX WIN32_LEAN_AND_MEAN
     LIBS     shell32 ole32 mpr advapi32 user32 psapi)
 
+# What every test of names links: the folding tables and the system's half
+# under them (src/listing.cpp and what it asks for).
+set(FILO_NAMES
+    stubs.cpp
+    "${FILO}/src/listing.cpp" "${FILO}/src/win/listing_win.cpp" "${FILO}/src/win/os_win.cpp"
+    "${FILO}/src/win/sizes_win.cpp" "${FILO}/src/win/disks.cpp")
+set(FILO_NAMES_LIBS shell32 ole32 mpr advapi32 user32 psapi)
+
+# A command's parameters written out and quoted, and parted into arguments
+# again: what goes in comes back as it was (src/cmdline.cpp).
+dil_add_test(cmdline_test
+    SOURCES  cmdline_test.cpp "${FILO}/src/cmdline.cpp" ${FILO_NAMES}
+    INCLUDES "${FILO}"
+    DEFINES  NOMINMAX WIN32_LEAN_AND_MEAN
+    LIBS     ${FILO_NAMES_LIBS})
+
+# Batch rename's tokens, counter, cases and refused names (src/batchname.cpp).
+dil_add_test(batchname_test
+    SOURCES  batchname_test.cpp "${FILO}/src/batchname.cpp" ${FILO_NAMES}
+    INCLUDES "${FILO}"
+    DEFINES  NOMINMAX WIN32_LEAN_AND_MEAN
+    LIBS     ${FILO_NAMES_LIBS})
+
+# A zip entry's name made safe to extract (src/zipnames.cpp).
+dil_add_test(zipnames_test
+    SOURCES  zipnames_test.cpp "${FILO}/src/zipnames.cpp" ${FILO_NAMES}
+    INCLUDES "${FILO}"
+    DEFINES  NOMINMAX WIN32_LEAN_AND_MEAN
+    LIBS     ${FILO_NAMES_LIBS})
+
+# The undo journal's dealing of steps (src/journal_steps.h).
+dil_add_test(journal_steps_test
+    SOURCES  journal_steps_test.cpp ${FILO_NAMES}
+    INCLUDES "${FILO}"
+    DEFINES  NOMINMAX WIN32_LEAN_AND_MEAN
+    LIBS     ${FILO_NAMES_LIBS})
+
 # Work off the frame thread: started, counted, the kept kind waited for at the
 # end, none started after it (src/work.cpp).
 dil_add_test(work_test

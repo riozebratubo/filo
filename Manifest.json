@@ -4,7 +4,7 @@
   "platforms": ["windows", "linux", "macos"],
   "name": "Filo",
   "id": "filo",
-  "description": "Filo",
+  "description": "Filo file explorer",
   "icon": "res/icon.png",
   "min_size": [480, 320],
   "default_size": [1100, 720]

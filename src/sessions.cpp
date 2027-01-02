@@ -5,6 +5,7 @@
 #include "src/bridge.h"
 #include "src/config.h"
 #include "src/listing.h"
+#include "src/ownfile.h"
 
 #include "dil/json/dil_json.h"
 #include "dil/runtime/dil_after.h"
@@ -69,6 +70,7 @@ dil::VecModel<ui::SessionRow> g_rows;
 int                           g_open_serial = 0;
 
 fx::PathStr file() { return cfg::folder() + FX_SEP FX_T("sessions.json"); }
+own::File   g_file;   // (what of it was read: src/ownfile.h)
 
 bool enabled() { return cfg::b("sessions.enabled"); }
 bool auto_on() { return enabled() && cfg::b("sessions.autoSave"); }
@@ -171,6 +173,8 @@ void write()
     root.set("sessions", sessions);
     const std::string text = root.dump(2) + "\n";
     make_folders(cfg::folder());   // (the long form: SHCreateDirectoryEx stops at MAX_PATH)
+    if (!g_file.may_write(file()))
+        return;   // (said in the log; the next save asks again)
     unsigned long err = 0;
     if (!save_file(file(), text, &err))
         dil::log_info("filo", "sessions not saved: sessions.json could not be written (error %lu)", err);
@@ -315,9 +319,11 @@ void load()
     g_list.clear();
     // (Delete shared too: another Filo's save renames its file over this one.)
     std::string text;
-    if (os::read_file(long_path(file()), text, 16 << 20)) {
+    if (g_file.read(file(), text, 16 << 20)) {
         dil::json::Value root;
-        if (!text.empty() && dil::json::parse(text, root)) {
+        if (!dil::json::parse(text, root) || !(root.is_array() || root.is_object()))
+            g_file.not_ours();   // (put aside before it is written over)
+        else {
             // (The first sessions.json was the list alone.)
             const dil::json::Value& list = root.is_array() ? root : root["sessions"];
             if (root.is_object())

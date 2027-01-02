@@ -7,11 +7,13 @@
 #include "src/menuorder.h"
 
 #include "src/bridge.h"
+#include "src/cmdline.h"
 #include "src/commands_os.h"
 #include "src/config.h"
 #include "src/icons.h"
 #include "src/keys.h"
 #include "src/listing.h"
+#include "src/ownfile.h"
 #include "src/shellfolder.h"
 
 #include "dil/json/dil_json.h"
@@ -150,6 +152,7 @@ std::string clash_text(int index, int key, int mods, bool over)
 }
 
 fx::PathStr file() { return cfg::folder() + FX_SEP FX_T("commands.json"); }
+own::File   g_file;   // (what of it was read: src/ownfile.h)
 
 void write()
 {
@@ -178,6 +181,8 @@ void write()
     root.set("commands", list);
     const std::string text = root.dump(2) + "\n";
     make_folders(cfg::folder());   // (the long form: SHCreateDirectoryEx stops at MAX_PATH)
+    if (!g_file.may_write(file()))
+        return;   // (said in the log)
     unsigned long err = 0;
     if (!save_file(file(), text, &err))
         dil::log_warning("filo", "commands.json not written: error %lu", err);
@@ -297,110 +302,13 @@ bool valid(int index) { return index >= 0 && index < (int)g_commands.size(); }
 
 // ---- running ---------------------------------------------------------------------
 
-fx::PathStr quoted(const fx::PathStr& path)
-{
-    // Quoted for a space, and for what a .bat's command line would take apart
-    // ("R&D.txt", "a,b", "100%"); a last backslash is doubled, or it would
-    // escape the closing quote.
-    if (!path.empty() && path.find_first_of(FX_T(" \t&()[]{}^=;!'+,`~%<>|")) == fx::PathStr::npos)
-        return path;
-    fx::PathStr out = FX_T("\"") + path;
-    if (!path.empty() && path.back() == fx::kSep)
-        out += fx::kSep;
-    return out + FX_T("\"");
-}
+// (The parameters written out and quoted: src/cmdline.h.)
+using cmdline::expand;
 
 fx::PathStr leaf(const fx::PathStr& path)
 {
     const size_t cut = path.find_last_of(fx::kSep);
     return cut == fx::PathStr::npos || cut + 1 >= path.size() ? path : path.substr(cut + 1);
-}
-
-// `text` with its placeholders written out. `items`: the paths of this start.
-fx::PathStr expand(fx::PathStr text, const std::vector<fx::PathStr>& items, const fx::PathStr& folder)
-{
-    const fx::PathStr item = items.empty() ? folder : items[0];
-    const fx::PathStr  name = leaf(item);
-    const size_t       dot  = name.find_last_of(FX_T('.'));
-    const bool         has  = dot != fx::PathStr::npos && dot > 0;
-    fx::PathStr        all, all_raw;
-    for (const fx::PathStr& p : items) {
-        if (!all.empty()) {
-            all += FX_T(' ');
-            all_raw += FX_T(' ');
-        }
-        all += quoted(p);
-        all_raw += p;
-    }
-    // Each placeholder's value as it is put in bare (quoted when it needs it),
-    // and as it is inside quotes the user wrote ("{item}", "{folder}\out.txt"):
-    // as it is, a last backslash doubled only when the user's closing quote
-    // comes right after it (it would escape that quote). {items} in quotes of
-    // its own ("{items}") is a list -- it takes its own quotes and the user's go.
-    const fx::PathStr stem = has ? name.substr(0, dot) : name;
-    struct Sub
-    {
-        const fx::Char* key;
-        fx::PathStr    value;    // as put in bare
-        fx::PathStr    inside;   // as put in between the user's quotes
-        bool           list;     // {items}: the user's quotes are dropped
-    };
-    const fx::PathStr ext = has ? name.substr(dot + 1) : fx::PathStr();
-    const Sub subs[] = {
-        { FX_T("{items}"), all, all_raw, true },
-        { FX_T("{item}"), quoted(item), item, false },
-        { FX_T("{folder}"), quoted(folder), folder, false },
-        { FX_T("{name}"), quoted(name), name, false },
-        { FX_T("{stem}"), quoted(stem), stem, false },
-        // (Quoted bare too: a name may hold & | ^ < > or a space after its
-        // last dot -- "photo.jpg&calc" through a .bat ran calc.)
-        // (No extension: nothing, as before -- not an empty "" argument.)
-        { FX_T("{ext}"), ext.empty() ? ext : quoted(ext), ext, false },
-    };
-    // One pass over the text as it was written: what a placeholder stood for
-    // is never read again (a file named "{folder}.txt" stays that name). The
-    // user's quotes are followed: a placeholder anywhere inside a quoted
-    // argument is put in without quotes of its own (they were only seen when
-    // the placeholder was the whole argument, and "{folder}\out.txt" came out
-    // as ""C:\My Docs"\out.txt").
-    fx::PathStr  out;
-    bool         in_q = false;
-    for (size_t at = 0; at < text.size();) {
-        if (text[at] == FX_T('"')) {
-            in_q = !in_q;
-            out += text[at++];
-            continue;
-        }
-        bool put = false;
-        if (text[at] == FX_T('{'))
-            for (const Sub& s : subs) {
-                const size_t len = fx::tlen(s.key);
-                if (text.compare(at, len, s.key) == 0) {
-                    const bool next_q = at + len < text.size() && text[at + len] == FX_T('"');
-                    const bool whole  = in_q && at > 0 && text[at - 1] == FX_T('"') && next_q;
-                    if (whole && s.list) {
-                        out.pop_back();   // the user's opening quote
-                        out += s.value;
-                        at += len + 1;    // ...and the closing one
-                        in_q = false;
-                    } else if (in_q) {
-                        fx::PathStr v = s.inside;
-                        if (next_q && !v.empty() && v.back() == fx::kSep)
-                            v += fx::kSep;
-                        out += v;
-                        at += len;
-                    } else {
-                        out += s.value;
-                        at += len;
-                    }
-                    put = true;
-                    break;
-                }
-            }
-        if (!put)
-            out += text[at++];
-    }
-    return out;
 }
 
 // Whether the command takes this selection: its kind, and its extensions.
@@ -529,9 +437,11 @@ void load()
     // (Delete shared too, as settings.json is read: another Filo's save puts
     // its file in place by a rename, which an open without it refuses.)
     std::string text;
-    if (os::read_file(long_path(file()), text, 1 << 20)) {
+    if (g_file.read(file(), text, 1 << 20)) {
         dil::json::Value root;
-        if (!text.empty() && dil::json::parse(text, root))
+        if (!dil::json::parse(text, root) || !root.is_object())
+            g_file.not_ours();   // (put aside before it is written over)
+        else
             for (const dil::json::Value& v : root["commands"]) {
                 Command c;
                 c.id         = v["id"].to_string();

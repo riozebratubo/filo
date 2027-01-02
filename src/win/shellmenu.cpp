@@ -252,7 +252,7 @@ void context_menu_at(std::vector<std::wstring> paths, std::wstring dir, bool ext
                      std::function<void()> done, std::function<void()> none)
 {
     const POINT at{ x, y };
-    work::run("shellmenu: pump_once", [paths, dir, extended, at, done, none] { run(paths, dir, extended, at, done, none); });
+    work::run("shellmenu: context_menu_at", [paths, dir, extended, at, done, none] { run(paths, dir, extended, at, done, none); });
 }
 
 void properties(const std::vector<std::wstring>& paths, std::function<void(size_t)> missing)

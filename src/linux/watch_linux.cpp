@@ -480,8 +480,8 @@ public:
                 limit = std::max<size_t>(1024, (size_t)strtoull(text, nullptr, 10) / 2);
         }
         wake = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-        work::run("watch_linux: begin", [this] { run(); });
-        work::run("watch_linux: begin", [this] { walk(); });
+        work::run("watch_linux: run", [this] { run(); });
+        work::run("watch_linux: walk", [this] { walk(); });
         return true;
     }
 

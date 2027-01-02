@@ -6,6 +6,7 @@
 #include "src/config.h"
 #include "src/keys_os.h"
 #include "src/listing.h"
+#include "src/ownfile.h"
 
 #include "dil/json/dil_json.h"
 #include "dil/runtime/dil_after.h"
@@ -134,6 +135,7 @@ dil::VecModel<ui::KeyRow>                                            g_rows;
 dil::TimerHandle                                                     g_save;
 
 fx::PathStr file() { return cfg::folder() + FX_SEP FX_T("keys.json"); }
+own::File   g_file;   // (what of it was read: src/ownfile.h)
 
 int index_of(const std::string& id)
 {
@@ -220,6 +222,8 @@ void write()
     }
     const std::string  text = root.dump(2);
     make_folders(cfg::folder());   // (a first run: nothing else wrote there yet; the long form)
+    if (!g_file.may_write(file()))
+        return;   // (said in the log)
     unsigned long err = 0;
     if (!save_file(file(), text, &err))
         dil::log_warning("filo", "keys.json not written: error %lu", err);
@@ -345,9 +349,11 @@ void load()
     g_own.clear();
     // (Delete shared too: another Filo's save renames its file over this one.)
     std::string text;
-    if (os::read_file(long_path(file()), text, 1 << 20)) {
+    if (g_file.read(file(), text, 1 << 20)) {
         dil::json::Value root;
-        if (!text.empty() && dil::json::parse(text, root) && root.is_object())
+        if (!dil::json::parse(text, root) || !root.is_object())
+            g_file.not_ours();   // (put aside before it is written over)
+        else
             for (int i = 0; i < kCount; ++i) {
                 const dil::json::Value& v = root[kDefs[i].id];
                 if (!v.is_array())

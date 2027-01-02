@@ -8,7 +8,7 @@ Filo began on Windows, and Windows is where it is released and where everything 
 
 ## Download
 
-Windows: get it here: https://github.com/riozebratubo/filo/releases/download/1.0.2/filo.exe.
+Windows: get the latest release here: https://github.com/riozebratubo/filo/releases/latest/download/filo.exe.
 
 Linux and macOS: there is no release yet. [Build it](#building-filo): it is one command.
 
@@ -47,7 +47,7 @@ Linux and macOS: there is no release yet. [Build it](#building-filo): it is one 
 
 ### File operations you can trust
 
-- **Undo and redo everything.** Copy, move, rename, new, delete (restored from the Recycle Bin, or the Trash), batch rename and property edits. There's one journal for all windows, with no limit on undo steps.
+- **Undo and redo everything.** Copy, move, rename, new, delete (restored from the Recycle Bin, or the Trash), batch rename and property edits. There's one journal for all windows, and it keeps the last 200 steps (fewer when they are huge: a million items in all).
 - **A queue that knows your disks.** Jobs on the same physical disk (or the same server) take turns instead of thrashing it. Jobs on different disks run side by side. A waiting job can be cancelled, moved up or down, or started now.
 - **One progress window for everything,** with pause and cancel. You can close the last window and let the jobs finish in the background.
 - **A real conflict dialog:** replace, skip, keep both, or replace if newer, for one name or all of them. It shows sizes and dates, and folders are merged.
@@ -59,6 +59,9 @@ Linux and macOS: there is no release yet. [Build it](#building-filo): it is one 
 - **Your own commands.** Run any program on the selection with a hotkey, from the context menu or from the toolbar. Placeholders: `{items}` `{item}` `{folder}` `{name}` `{stem}` `{ext}`. A command can run once for all items or once per item, and can be limited to files, folders or extensions.
 - **Edit files properties** (`Alt+Enter`): created, modified and accessed dates; Read-only, Hidden, System, Archive and Not indexed (three-state across a selection); NTFS compression and EFS encryption; cloud files pinned or unpinned. On Linux and macOS: the dates, the permission bits, the owner and the group. It works on many items at once, optionally including everything inside the selected folders, and the edit is one undo step.
 - **Zip built in.** Compress to `.zip`, extract here, extract to a folder, extract to.
+- **Marks.** `Space` marks the selected items with a dot that stays: it is kept with the folder, across restarts, until you take it off. `Alt+Space` goes to the next marked item; marked items can be selected together, sorted first, or shown in a Mark column.
+- **Hashes.** A Hash column (CRC-32, MD5, SHA-1 or SHA-256) worked out in the background for the files in view, Copy hash for the selection, and a Hashes window with all four for one file.
+- **Sessions.** Save the windows you have open, each with its folder and place, under a name, and load them again later; one session can follow your windows by itself and come back at the next start. Off until you switch it on (Settings, Sessions).
 
 ### Stellar phones and cameras handling
 
@@ -100,9 +103,11 @@ filo.exe D:\music --min D:\photos        D:\photos opens minimized
 filo.exe --all-min D:\music D:\photos    both open minimized
 ```
 
-Given several, Filo opens one window per folder, and files from the same folder are selected together in its window. Paths that do not exist are skipped. For more than 10 folders it asks first (Settings, File operations, "Ask before opening more than"). If Filo is already running, it opens the windows.
+Given several, Filo opens one window per folder, and files from the same folder are selected together in its window. Paths that do not exist are skipped, and said in the window's status bar. For more than 10 folders it asks first (Settings, File operations, "Ask before opening more than"). If Filo is already running, it opens the windows.
 
 `--min` is about the one path after it, and can be given several times; `--all-min` is about every path, wherever it stands. A folder named both with and without `--min` opens normally. With no path given they change nothing.
+
+`--instance=<name>` starts a Filo of its own beside the one that runs, with windows of its own: a Filo started with the same name hands its folders to that one.
 
 ---
 
@@ -121,6 +126,7 @@ Given several, Filo opens one window per folder, and files from the same folder 
 | Cut / copy / paste / copy path | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` / `Ctrl+Shift+C` |
 | Delete / delete for good | `Delete` / `Shift+Delete` |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Y`, `Ctrl+Shift+Z` |
+| Mark or unmark / next marked / previous marked | `Space` / `Alt+Space` / `Alt+Shift+Space` |
 | Views: details / list / icons | `Ctrl+Shift+1` / `2` / `3` |
 | Bigger / smaller thumbnails | `Ctrl+=` / `Ctrl+-` |
 | Show or hide hidden items | `Ctrl+H` |

@@ -1,6 +1,7 @@
 // Batch rename -- see batch.h.
 
 #include "src/batch.h"
+#include "src/batchname.h"
 #include "src/work.h"
 
 #include "src/bridge.h"
@@ -24,13 +25,6 @@ namespace fx {
 namespace batch {
 
 namespace {
-
-struct Item
-{
-    fx::PathStr  path, dir, stem, ext;   // ext without its dot
-    int64_t      modified = 0;   // FILETIME ticks, UTC
-    bool         folder = false;
-};
 
 int                       g_pane = 0;
 std::vector<Item>         g_items;
@@ -194,103 +188,6 @@ bool exists(const fx::PathStr& key, const fx::PathStr& path, fx::PathStr* short_
     return there;
 }
 
-fx::PathStr two(int n, int width)
-{
-    fx::Char buf[16];
-    FX_SPRINTF(buf, 16, FX_T("%0*d"), width, n);
-    return buf;
-}
-
-// Whether a pattern has a date token ([YMD], [hms]): only then is an item's
-// local time worked out (utc_to_local: a lock and the zone's rules), for
-// each item at each letter typed -- twice, the name's and the extension's.
-bool has_date(const fx::PathStr& pattern)
-{
-    return pattern.find(FX_T("[YMD]")) != fx::PathStr::npos || pattern.find(FX_T("[hms]")) != fx::PathStr::npos;
-}
-
-// The pattern with its tokens filled in for item `i` (counter value `n`).
-// `st`: the item's local time, as it was on that date (summer or winter
-// time), as the list shows it -- read only when the pattern has a date token.
-fx::PathStr fill(const fx::PathStr& pattern, const Item& it, long long n, int digits, const os::DateTime& st)
-{
-    fx::PathStr out;
-    for (size_t i = 0; i < pattern.size();) {
-        if (pattern[i] == FX_T('[')) {
-            const size_t end = pattern.find(FX_T(']'), i);
-            if (end != fx::PathStr::npos) {
-                const fx::PathStr  t = pattern.substr(i + 1, end - i - 1);
-                bool               ok = true;
-                if (t == FX_T("N"))
-                    out += it.stem;
-                else if (t == FX_T("E"))
-                    out += it.ext;
-                else if (t == FX_T("C")) {
-                    fx::Char buf[32];
-                    FX_SPRINTF(buf, 32, FX_T("%0*lld"), digits < 1 ? 1 : digits, n);
-                    out += buf;
-                } else if (t == FX_T("YMD"))
-                    out += two(st.year, 4) + two(st.month, 2) + two(st.day, 2);
-                else if (t == FX_T("hms"))
-                    out += two(st.hour, 2) + two(st.minute, 2) + two(st.second, 2);
-                else if (t == FX_T("P"))
-                    out += leaf(it.dir);
-                else
-                    ok = false;
-                if (ok) {
-                    i = end + 1;
-                    continue;
-                }
-            }
-        }
-        out += pattern[i++];
-    }
-    return out;
-}
-
-fx::PathStr cased(const fx::PathStr& s, int mode)
-{
-    if (mode == 1)
-        return lower(s);
-    if (mode == 2)
-        return upper(s);
-    if (mode == 3 || mode == 4) {
-        // Each Word: the first letter of every word up; First letter: of the first word only.
-        fx::PathStr  out   = lower(s);
-        bool         start = true;
-        for (fx::Char& ch : out) {
-            // An apostrophe is inside a word ("don't", not "Don'T").
-            if (ch == FX_T('\'') || ch == 0x2019)
-                continue;
-            if (!os::is_alnum(ch)) {
-                start = true;
-                continue;
-            }
-            if (start) {
-                ch = os::upper_char(ch);
-                if (mode == 4)
-                    return out;
-            }
-            start = false;
-        }
-        return out;
-    }
-    return s;
-}
-
-// A whole new name in `mode`'s case. Each Word / First letter go over the
-// name only: its extension is not a word ("My Photo.jpg", not "My Photo.Jpg"),
-// and is put in small letters as the rest of those modes does.
-fx::PathStr cased_name(const fx::PathStr& full, int mode, bool folder)
-{
-    if (mode != 3 && mode != 4)
-        return cased(full, mode);
-    const size_t dot = folder ? fx::PathStr::npos : full.find_last_of(FX_T('.'));
-    if (dot == fx::PathStr::npos || dot == 0)
-        return cased(full, mode);
-    return cased(full.substr(0, dot), mode) + lower(full.substr(dot));
-}
-
 // (Names Windows keeps for devices: fx::device_name, src/listing.h -- one
 // test with zip extract and a plain rename.)
 
@@ -306,17 +203,7 @@ fx::PathStr replaced(const fx::PathStr& s, const fx::PathStr& find, const fx::Pa
             return s;
         return widen(dil::regex_replace(narrow(s), *re, with8, true));
     }
-    fx::PathStr out;
-    for (size_t at = 0;;) {
-        const size_t hit = s.find(find, at);
-        if (hit == fx::PathStr::npos) {
-            out += s.substr(at);
-            break;
-        }
-        out += s.substr(at, hit - at) + with;
-        at = hit + find.size();
-    }
-    return out;
+    return replaced_plain(s, find, with);
 }
 
 void set_again();
@@ -386,7 +273,7 @@ void open(int pane, const std::vector<fx::PathStr>& paths, const std::vector<int
             const uint64_t gen = g_gen;
             auto           at  = std::make_shared<CheckingAt>();
             const auto     since = std::make_shared<std::chrono::steady_clock::time_point>();
-            work::run("batch: cased_name", [dirs, gen, at, since] {
+            work::run("batch: open", [dirs, gen, at, since] {
                 auto got = std::make_shared<std::vector<Folder>>(dirs->size());
                 for (size_t i = 0; i < dirs->size(); ++i) {
                     Folder& f = (*got)[i];
@@ -495,28 +382,9 @@ void set(const std::string& pattern, const std::string& ext_pattern, int start, 
     int clashes = 0, changes = 0;
     std::unordered_map<fx::PathStr, size_t> first;    // a new path -> the first item that gets it
     first.reserve(rows.size());
-    auto control = [](const fx::PathStr& s) {
-        for (fx::Char ch : s)
-            if ((unsigned)ch < 32)   // (as a number: a byte of a letter past ASCII is none)
-                return true;   // a tab or a line break (pasted, or from an expression): never in a name
-        return false;
-    };
     for (size_t i = 0; i < rows.size(); ++i) {
         const fx::PathStr& name = names[i];
-        std::string why;
-        // (Where paths are one tree a name is refused only its separator, a
-        // control character and the two names of dots: Windows' own rules --
-        // no colon, no question mark, no "con" -- were asked of every system.)
-        const bool unusable = name.empty() ? true : fx::kDrivePaths
-                                  ? name.find_first_of(FX_T("\\/:*?\"<>|")) != fx::PathStr::npos || name.back() == FX_T('.') ||
-                                        name.back() == FX_T(' ')
-                                  : name.find(fx::kSep) != fx::PathStr::npos || name == FX_T(".") || name == FX_T("..");
-        if (name.empty() || unusable || control(name))
-            why = os::worded("not a name {system} takes");
-        else if (name.size() > 255)
-            why = fx::kDrivePaths ? "longer than the 255 characters a name can have" : "longer than the 255 bytes a name can have";
-        else if (fx::kDrivePaths && device_name(name))
-            why = "a name Windows keeps for a device";
+        std::string why = name_refused(name);   // (src/batchname.h)
         const auto before = first.emplace(keys[i], i);
         if (why.empty() && !before.second) {
             const size_t other = before.first->second;

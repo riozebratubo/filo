@@ -1,6 +1,7 @@
 // The undo journal: what Filo did, step by step, so Ctrl+Z can take it back
 // and Ctrl+Y do it again. One for every Filo
-// window, for this session, with no limit. A step is undone by the opposite
+// window, for this session: the last 200 steps, fewer when they are huge (a
+// million items in all). A step is undone by the opposite
 // operation, run as a job (src/jobs.h): copies go to the Recycle Bin, a move
 // goes back, what went to the Recycle Bin comes out of it, a rename is
 // renamed back. A delete for good has no step. A new operation empties the

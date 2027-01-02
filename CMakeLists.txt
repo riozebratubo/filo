@@ -34,14 +34,19 @@ set(FILO_SOURCES
     src/listing.cpp
     src/marks.cpp
     src/bridge.cpp
+    src/bridge_open.cpp
+    src/bridge_marks.cpp
+    src/bridge_zip.cpp
     src/barorder.cpp
     src/menuorder.cpp
     src/commands.cpp
+    src/cmdline.cpp
     src/config.cpp
     src/win/icons.cpp
     src/appicons.cpp
     src/session.cpp
     src/work.cpp
+    src/ownfile.cpp
     src/sessions.cpp
     src/win/shellfolder.cpp
     src/win/bin.cpp
@@ -57,9 +62,11 @@ set(FILO_SOURCES
     src/fastops.cpp
     src/journal.cpp
     src/zip.cpp
+    src/zipnames.cpp
     src/keys.cpp
     src/palette.cpp
     src/batch.cpp
+    src/batchname.cpp
     src/props.cpp
     src/perms.cpp
     src/hashes.cpp
@@ -169,9 +176,9 @@ dil_app(
 set_source_files_properties(src/perms.cpp src/about.cpp PROPERTIES
     COMPILE_DEFINITIONS "FILO_VERSION=\"${DIL_APP_VERSION}\"")
 
-# miniz (third_party/miniz, vendored 3.0.2): Filo's zips go through Win32
-# handles of its own, so none of miniz's stdio is linked; its zlib-style names
-# are left out so nothing else's zlib can clash with them.
+# miniz (third_party/miniz, vendored 3.0.2): Filo's zips go through files of
+# its own (os::File, src/os.h), so none of miniz's stdio is linked; its
+# zlib-style names are left out so nothing else's zlib can clash with them.
 target_compile_definitions(main PRIVATE MINIZ_NO_STDIO MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
 
 # zstd's decoder (third_party/zstd, for an AppImage's icon: src/appicons.cpp)

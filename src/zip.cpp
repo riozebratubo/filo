@@ -3,6 +3,7 @@
 #include "src/zip.h"
 
 #include "src/listing.h"
+#include "src/zipnames.h"
 
 #include "third_party/miniz/miniz.h"
 
@@ -316,67 +317,13 @@ std::vector<fx::PathStr> parts_of(const mz_zip_archive_file_stat& st)
 {
     // Bit 11: UTF-8; otherwise an old DOS code page -- this computer's, or 437 (the setting).
     fx::PathStr name = (st.m_bit_flag & (1u << 11)) ? widen(st.m_filename) : os::dos_text(st.m_filename, g_oem_names.load());
-    std::vector<fx::PathStr>  out;
-    fx::PathStr               part;
-    auto flush = [&] {
-        // ".." before the trailing dots go: trimmed first, it came out empty
-        // and was passed over -- "../../x" was extracted as "x" at the top,
-        // not refused. (Spaces round it are what Windows drops too.)
-        {
-            size_t a = 0, b = part.size();
-            while (a < b && part[a] == FX_T(' '))
-                ++a;
-            while (b > a && part[b - 1] == FX_T(' '))
-                --b;
-            if (part.compare(a, b - a, FX_T("..")) == 0) {
-                out.push_back(FX_T(".."));   // marks the entry as unsafe
-                part.clear();
-                return;
-            }
-        }
-        // (What Windows cannot keep in a name -- a dot or a space at its end,
-        // a device's name -- is changed only there: on one tree "a." and
-        // "con" are names like any other, and only "." is nothing to make.)
-        if (!fx::kDrivePaths) {
-            if (part != FX_T(".") && !part.empty())
-                out.push_back(part);
-            part.clear();
-            return;
-        }
-        while (!part.empty() && (part.back() == FX_T(' ') || part.back() == FX_T('.')))
-            part.pop_back();
-        if (part.empty()) {
-            // "." or only dots: nothing to make
-        } else
-            out.push_back(device_name(part) ? FX_T("_") + part : part);
-        part.clear();
-    };
     // An archive not made on a system where "\" is a letter of a name (Unix,
     // 3; macOS, 19) and written with it between the folders, as some Windows
     // programs do against the format's word: its parts all the same. Taken as
     // a letter where "\" is one, "dir\a.txt" came out one file of that name.
     const mz_uint made_on = st.m_version_made_by >> 8;
     const bool    back    = !fx::kDrivePaths && made_on != 3 && made_on != 19;
-    for (size_t i = 0; i < name.size(); ++i) {
-        fx::Char ch = name[i];
-        if (ch == FX_T('/') || ch == fx::kSep || (back && ch == FX_T('\\'))) {
-            flush();
-            continue;
-        }
-        if (fx::kDrivePaths && ch == FX_T(':') && i == 1 && out.empty()) {   // "C:" at the start
-            part.clear();
-            continue;
-        }
-        // (The rest only where a name cannot have them: "a:b" is a name on one tree.)
-        if ((unsigned)ch < 32 || (fx::kDrivePaths && fx::tchr(FX_T("<>:\"|?*"), ch)))
-            ch = FX_T('_');
-        part += ch;
-    }
-    flush();
-    for (const fx::PathStr& p : out)
-        if (p == FX_T(".."))
-            return {};
-    return out;
+    return safe_parts(name, back);
 }
 
 // The top folder every entry is under, or "" when there is not one.
@@ -978,7 +925,15 @@ bool extract(const fx::PathStr& zip_path, const fx::PathStr& dest, bool strip_to
                 if (written.count(pk))
                     return true;   // a file this extract wrote
                 const uint32_t at = os::attrs(long_path(p));
-                return at != os::kAttrNone && !(at & os::kAttrDir);   // a file there before
+                if (at == os::kAttrNone)
+                    return false;
+                // A link there before (one tree: a link is only ever a link):
+                // never made into -- its folder may be anywhere, and what the
+                // archive holds would be written there. (Where the mark also
+                // says a cloud folder, kDrivePaths, it is a folder as any.)
+                if (!fx::kDrivePaths && (at & os::kAttrLink))
+                    return true;
+                return !(at & os::kAttrDir);   // a file there before
             };
             fx::PathStr want = join(real, parts[i]);
             for (int m = 2; taken(want) && m < 10000; ++m)

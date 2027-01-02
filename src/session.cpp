@@ -5,6 +5,7 @@
 
 #include "src/config.h"
 #include "src/listing.h"
+#include "src/ownfile.h"
 
 #include "dil/json/dil_json.h"
 #include "dil/runtime/dil_after.h"
@@ -111,6 +112,7 @@ bool same_folder(const fx::PathStr& a, const fx::PathStr& b)
 }
 
 fx::PathStr file() { return cfg::folder() + FX_SEP FX_T("session.json"); }
+own::File   g_file;   // (what of it was read: src/ownfile.h)
 
 dil::json::Value to_json(const Geo& g)
 {
@@ -270,6 +272,8 @@ void write(const Snap& s)
     make_folders(s.dir);   // (the long form: SHCreateDirectoryEx stops at MAX_PATH)
     // (save_file: with session.json open in an editor the rename was refused,
     // without a word, and the last folder and the windows were never saved.)
+    if (!g_file.may_write(s.file))
+        return;   // (said in the log; the next save asks again)
     unsigned long err = 0;
     if (!save_file(s.file, text, &err))
         dil::log_info("filo", "session not saved: session.json could not be written (error %lu)", err);
@@ -373,11 +377,15 @@ void load()
     // (Delete shared too: another Filo's save renames its file over this one.)
     std::string text;
     // Thousands of folders' views, columns and sorts pass a megabyte: 64 MB is "not a session file".
-    if (!os::read_file(long_path(file()), text, 64 << 20))
+    // (One there that could not be read, or is not a session file, is put aside
+    // before the first save writes over it: src/ownfile.h.)
+    if (!g_file.read(file(), text, 64 << 20))
         return;
     dil::json::Value root;
-    if (text.empty() || !dil::json::parse(text, root) || !root.is_object())
+    if (!dil::json::parse(text, root) || !root.is_object()) {
+        g_file.not_ours();
         return;
+    }
     for (const dil::json::Value& v : root["places"])
         g_slots.push_back(from_json(v));
     for (const dil::json::Value& v : root["closed"])
@@ -855,8 +863,9 @@ void release(int slot, const Geo& g, const fx::PathStr& folder, int front)
     // The first close of what may be the end (none within five seconds before).
     if (g_closing.empty() || c.at - g_closing.back().at > 5000)
         g_end_front = front;
-    // end() takes only those closed within five seconds of the last: older
-    // ones are let go (every window closed in a run was kept until Filo ended).
+    // end() takes only those closed within five seconds of the last: those
+    // older than a minute are let go here (every window closed in a run was
+    // kept until Filo ended).
     g_closing.erase(std::remove_if(g_closing.begin(), g_closing.end(),
                                    [&](const Closed& o) { return c.at - o.at > 60000; }),
                     g_closing.end());

@@ -583,7 +583,7 @@ namespace ops {
 
 namespace {
 
-NSPasteboardType const kCut = @"com.dil.filo.cut";
+NSPasteboardType const kCut = @"io.github.riozebratubo.filo.cut";
 
 NSInteger        g_clip_seen = -1;   // the pasteboard's own count when last looked at
 dil::TimerHandle g_clip_watch;

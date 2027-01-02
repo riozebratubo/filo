@@ -67,7 +67,7 @@ void run(DWORD flags, std::function<int(IFileOperation*)> fill, Done done, std::
          std::wstring held_to = std::wstring())
 {
     const HWND owner = owner_window();
-    work::run("ops: item_of", [flags, fill, done, owner, held, held_to] {
+    work::run("ops: run", [flags, fill, done, owner, held, held_to] {
         watch::Hold   hold = held.empty() ? watch::Hold() : watch::hold_off({ held });
         bool          ok = false;
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);

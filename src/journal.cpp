@@ -1,6 +1,7 @@
 // The undo journal -- see journal.h.
 
 #include "src/journal.h"
+#include "src/journal_steps.h"
 
 #include "src/bridge.h"
 #include "src/jobs.h"
@@ -56,19 +57,13 @@ struct RedoOut
     bool                             on = false;
     Step                             step;
     uint64_t                         era = 0;
+    int                              pane = 0;   // the window that asked, and what it is told
+    std::string                      what;
     std::unordered_set<fx::PathStr>  did;   // pair_key() of each pair done
 };
 RedoOut g_redo_out;
 
-fx::PathStr upper(fx::PathStr s)
-{
-    os::name_key(s);
-    return s;
-}
-
-// A pair, as a redo's and the step's are matched: by its source (a copy's
-// may be made under another name the second time), a new item by itself.
-fx::PathStr pair_key(const Pair& p) { return upper(p.from.empty() ? p.to : p.from); }
+// (pair_key(), deal(), not_done(), oldest_to_drop(): src/journal_steps.h.)
 
 fx::PathStr leaf_of(const fx::PathStr& p)
 {
@@ -359,7 +354,11 @@ bool start_undo(int pane, int asked = 0)
         bridge::note(pane, "Nothing to undo for the " + what, 4000);
         return false;
     }
-    bridge::note(pane, "Undone: " + what, 4000);
+    // Said as it starts only while it still runs (a rename is over by now,
+    // and has said how it went): "Undone" is undone()'s to say, at its end.
+    // It was said here, before the job had run -- and then "Could not undo".
+    if (g_out.count(id))
+        bridge::note(pane, "Undoing the " + what + "...", 30000);
     return true;
 }
 
@@ -377,6 +376,8 @@ bool start_redo(int pane)
     g_redo_out.on   = true;
     g_redo_out.step = std::move(s);
     g_redo_out.era  = g_era;
+    g_redo_out.pane = pane;
+    g_redo_out.what = what;
     g_redo_out.did.clear();
     if (!run_redo(g_redo_out.step, pane)) {
         --g_running;
@@ -384,7 +385,9 @@ bool start_redo(int pane)
         bridge::note(pane, "Nothing to redo for the " + what, 4000);
         return false;
     }
-    bridge::note(pane, "Redone: " + what, 4000);
+    // (As an undo: "Redone" is said at its end, redo_ended().)
+    if (g_redo_out.on)
+        bridge::note(pane, "Redoing the " + what + "...", 30000);
     return true;
 }
 
@@ -414,6 +417,8 @@ void redo_ended(bool ok)
 {
     RedoOut out;
     std::swap(out, g_redo_out);
+    if (out.on)
+        bridge::note(out.pane, (ok ? "Redone: " : "Could not redo the ") + out.what, ok ? 4000 : 6000);
     if (!ok && out.on && out.era == g_era) {
         // (A zip made or one extracted is one thing: back whole when none of
         // it was made, not in parts -- a second archive of the rest.)
@@ -428,10 +433,7 @@ void redo_ended(bool ok)
             // a redo of 100,000 items, every path -- only to be emptied).
             std::vector<Pair> all = std::move(out.step.pairs);
             Step              left = std::move(out.step);
-            left.pairs.clear();
-            for (Pair& p : all)
-                if (!out.did.count(pair_key(p)))
-                    left.pairs.push_back(std::move(p));
+            left.pairs = not_done(std::move(all), out.did);
             if (!left.pairs.empty()) {
                 g_redo.push_back(std::move(left));
                 say();
@@ -475,13 +477,12 @@ void add(Step s, bool redo)
     // 100,000 paths and their places in the bin), and a Filo left running for
     // days only grew. The newest always stays.
     {
-        const size_t kMostSteps = 200, kMostPairs = 1000000;
-        size_t       pairs      = 0;
+        const size_t        kMostSteps = 200, kMostPairs = 1000000;
+        std::vector<size_t> counts;
+        counts.reserve(g_undo.size());
         for (const Step& k : g_undo)
-            pairs += k.pairs.size();
-        size_t drop = 0;
-        while (g_undo.size() - drop > 1 && (g_undo.size() - drop > kMostSteps || pairs > kMostPairs))
-            pairs -= g_undo[drop++].pairs.size();
+            counts.push_back(k.pairs.size());
+        const size_t drop = oldest_to_drop(counts, kMostSteps, kMostPairs);
         if (drop > 0) {
             g_undo.erase(g_undo.begin(), g_undo.begin() + (ptrdiff_t)drop);
             // Steps being undone go back where they stood: those places moved up too.
@@ -548,41 +549,26 @@ void undone(int id, bool ok, const std::vector<fx::PathStr>& done, const std::ve
         }
     };
     const int   pane = g_out_pane[id];
+    const std::string what = label(it->second);   // (before its pairs are dealt out, below)
     const auto  at   = g_out_at.find(id);
     const OutAt was  = at != g_out_at.end() ? at->second : OutAt{ g_undo.size(), g_era };
     // Worked in part: split by what the job says it did.
     if (!ok && (!done.empty() || !gone.empty())) {
-        auto up = [](fx::PathStr s) {
-            os::name_key(s);
-            return s;
-        };
-        std::unordered_set<fx::PathStr> did, lost;
-        for (const fx::PathStr& d : done)
-            did.insert(up(d));
-        for (const fx::PathStr& g : gone)
-            lost.insert(up(g));
         Step&      s      = it->second;
         const bool by_src = s.what == What::Recycle || s.what == What::Props;
         // The pairs moved out and dealt into the two (the step was copied
         // twice whole -- an undo of 100,000 items, every path twice -- and
         // both copies emptied); the step's own come back when neither is wanted.
-        std::vector<Pair> all = std::move(s.pairs);
+        const size_t all_n = s.pairs.size();   // (the step's count, before they are dealt out)
+        Dealt        dealt = deal(std::move(s.pairs), by_src, done, gone);
         s.pairs.clear();   // (a moved-from vector is only "valid": said empty, for the two copies)
-        Step              redone = s, left = s;   // (no pairs in them now)
-        size_t            dropped = 0;
-        for (Pair& p : all) {
-            const fx::PathStr k = up(by_src ? p.from : p.to);
-            if (did.count(k))
-                redone.pairs.push_back(std::move(p));
-            else if (lost.count(k))
-                ++dropped;
-            else
-                left.pairs.push_back(std::move(p));
-        }
+        Step         redone = s, left = s;   // (no pairs in them now)
+        redone.pairs         = std::move(dealt.redone);
+        left.pairs           = std::move(dealt.left);
+        const size_t dropped = dealt.dropped;
         if (redone.pairs.empty() && dropped == 0)
             s.pairs = std::move(left.pairs);   // (all of them: the step as it was, for below)
         if (!redone.pairs.empty() || dropped > 0) {
-            const size_t all_n = all.size();   // (the step's count, before they were dealt out)
             if (!redone.pairs.empty() && was.era == g_era) {
                 as_now(redone);
                 g_redo.push_back(std::move(redone));
@@ -593,6 +579,8 @@ void undone(int id, bool ok, const std::vector<fx::PathStr>& done, const std::ve
                     bridge::note(pane, dropped == 1 ? std::string("Undone, but 1 item was no longer there")
                                                     : "Undone, but " + std::to_string(dropped) + " items were no longer there",
                                  6000);
+                else
+                    bridge::note(pane, "Undone: " + what, 4000);
             } else {
                 left.id = g_next++;
                 bridge::note(pane, "Undone in part: " + std::to_string(all_n - left.pairs.size()) + " of " +
@@ -611,6 +599,7 @@ void undone(int id, bool ok, const std::vector<fx::PathStr>& done, const std::ve
         }
     }
     if (ok) {
+        bridge::note(pane, "Undone: " + what, 4000);
         // Redoable only while nothing new was done since it started.
         if (was.era == g_era) {
             as_now(it->second);

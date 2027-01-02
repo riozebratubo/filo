@@ -1153,17 +1153,28 @@ void set_text(const std::string& key_given, const std::string& v_given, const st
 
 void reset_all()
 {
-    // What is kept but never listed (the bar's order) is not a setting to reset.
+    // What is kept but never listed (the bar's order, the menus' and what was
+    // added to them once) is not a setting to reset. The switches among them
+    // too: only the texts were kept, so the menus' "added once" marks went
+    // back to off, and the next start put into a saved menu the entries its
+    // owner had taken out of it (menus::migrate()).
     Texts kept;
+    Ints  kept_ints;
     for (const Def& d : kDefs)
-        if (!*d.category)
-            kept[d.key] = g_texts[d.key];
+        if (!*d.category) {
+            if (d.kind == Text)
+                kept[d.key] = g_texts[d.key];
+            else
+                kept_ints[d.key] = g_ints[d.key];
+        }
     const Ints  was_i = g_ints;
     const Texts was_t = g_texts;
     journal("Reset every setting");
     defaults();
     for (const auto& k : kept)
         g_texts[k.first] = k.second;
+    for (const auto& k : kept_ints)
+        g_ints[k.first] = k.second;
     journal_diff(was_i, was_t, g_ints, g_texts, "reset");
     for (const Def& d : kDefs)
         g_dirty.insert(d.key);

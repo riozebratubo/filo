@@ -1,6 +1,7 @@
 // Between the windows and the folders -- see bridge.h.
 
 #include "src/bridge.h"
+#include "src/bridge_impl.h"
 #include "src/work.h"
 #include "src/bridge_os.h"
 #include "src/bin.h"
@@ -75,7 +76,14 @@
 namespace fx {
 namespace bridge {
 
-namespace {
+// What is only this file's and its parts' (src/bridge_impl.h): named, not
+// unnamed, so src/bridge_open.cpp, bridge_marks.cpp and bridge_zip.cpp can
+// call it; used here as if it were not in a namespace of its own.
+namespace impl {
+}
+using namespace impl;
+
+namespace impl {
 
 // A listing this long is sorted on a worker; a shorter one where it stands
 // (well under a millisecond a thousand entries).
@@ -92,363 +100,6 @@ void tmark(const char* what)
     if (g_trace_timing)
         dil::log_info("timing", "%9.1f  %s", since_process_ms(), what);
 }
-
-// How long a new window waits to be shown for its folder's first rows: it
-// showed an empty list for a frame first. A slow folder (a share, a phone)
-// shows at this, "Reading..." in it.
-const int kFirstShowHoldMs = 30;
-
-struct Pane;
-
-// The pane's rows, as the list reads them: made from the compact records when
-// a row comes into view, and kept only for the rows last asked for.
-class RowModel final : public dil::Model<ui::FileRow>
-{
-public:
-    Pane* pane = nullptr;
-
-    int                count() const override;
-    const ui::FileRow& row(int i) const override;
-
-    // Every row kept is stale: the listing or its order changed.
-    void forget() { ++stamp_; }
-    // Only rows `first`..`last` are stale (their selection changed): the
-    // others are kept -- a click made every row in view again (its icon,
-    // type and styled name), not only the two whose mark moved.
-    void forget(int first, int last)
-    {
-        if (last - first + 1 >= (int)kSlots) {
-            forget();
-            return;
-        }
-        for (int r = first; r <= last; ++r) {
-            Slot& s = slots_[(unsigned)r % kSlots];
-            if (s.row == r)
-                s.row = -1;
-        }
-    }
-
-private:
-    struct Slot
-    {
-        int         row   = -1;
-        uint32_t    stamp = 0;
-        ui::FileRow value;
-    };
-    // More than a window shows at once: a maximised List or small-icon view on
-    // a large screen shows several hundred cells (with 256, such a view made
-    // its rows again every time one was asked for).
-    enum { kSlots = 1024 };
-    mutable Slot slots_[kSlots];
-    uint32_t     stamp_ = 1;
-};
-
-struct Pane
-{
-    int                              id = 0;
-    fx::PathStr                      path;
-    // Where each crumb shown (st.crumbs) goes: made with them (say_place), so
-    // a click goes where its crumb says even when the path would now be cut
-    // into other crumbs (a device whose name or storages arrived meanwhile).
-    std::vector<fx::PathStr>         crumb_paths;
-    std::shared_ptr<Listing>         listing;      // what is shown; never null
-    std::vector<uint32_t>            sorted;       // every entry, in the order asked for
-    // The order `sorted` is in (sorted_known: it is in one). The rows are
-    // binary-searched only when that is p.sort (order_searchable): a read
-    // ends in the sort it began with, and a sort asked meanwhile comes after.
-    SortSpec                         sorted_by;
-    bool                             sorted_known = false;
-    std::vector<uint32_t>            order;        // the rows shown: `sorted`, or what of it the filter keeps
-    fx::PathStr                      filter;       // typed to find, folded; empty for none
-    bool                             partial = true;   // letters in order match too ("dcmn": documents)
-    bool                             deep    = false;  // the filter looks in the subfolders too
-    bool                             rank    = false;  // best match first, not the folder's order
-    // What `order` was last made from by the whole folder (compute_order):
-    // a text typed on from that one is looked for among those rows only
-    // (show(), can_narrow()). Not valid while the order is anything else.
-    bool                             order_valid   = false;
-    fx::PathStr                      order_needle;
-    bool                             order_partial = false;
-    uint32_t                         order_hide    = 0;
-    bool                             order_noext   = false;
-    std::shared_ptr<Listing>         found;        // what the walk of the subfolders found so far
-    std::vector<uint8_t>             found_kind;   // for each of its entries, 2 a full match, 1 a partial one
-    uint32_t                         walk_gen = 0;
-    std::shared_ptr<std::atomic<bool>> walk_cancel;
-    // What the walk behind `found` looked for, and whether it reached its end:
-    // a text typed on from it is found among what it found (narrow_found), the
-    // disk not walked again. A new walk starts a moment after the last letter
-    // (walk_timer), not at every one.
-    fx::PathStr                      walk_needle;
-    bool                             walk_partial = false;
-    uint32_t                         walk_hide    = 0;
-    bool                             walk_noext   = false;
-    bool                             walk_done    = false;
-    dil::TimerHandle                 walk_timer;
-    // F5 under a search of the subfolders walks it again from nothing: what
-    // was selected (by found_key), chosen again when that walk (walk_reselect_gen)
-    // ends -- the selection and the scroll spot were lost.
-    std::vector<fx::PathStr>         walk_reselect;
-    fx::PathStr                      walk_reselect_cur, walk_reselect_anc;
-    uint32_t                         walk_reselect_gen = 0;
-    // Searches of the subfolders that reached their end and were then left
-    // for another text (newest last): Backspace back to one of their texts
-    // shows it again without walking the disk (restore_walk). Never `found`
-    // itself, so never changed; let go when the disk changes under them.
-    struct KeptWalk
-    {
-        fx::PathStr              dir, needle;
-        bool                     partial = false;
-        uint32_t                 hide    = 0;
-        bool                     noext   = false;
-        std::shared_ptr<Listing> found;
-        std::vector<uint8_t>     kind;
-    };
-    std::vector<KeptWalk>            kept_walks;
-    // Enter with several rows selected, past the settings' count: what the
-    // window was asked about (path, folder?), opened when it says yes (open_held).
-    std::vector<std::pair<fx::PathStr, bool>> open_held;
-    // ...or, asked about the same way, the items "Open with" starts a program
-    // for one by one (openwith::one_each), and that program.
-    std::vector<fx::PathStr>                  open_with_held;
-    openwith::App                             open_with_app;
-    bool                             preview = false;   // listing is growing: the read is still running
-    std::vector<fx::PathStr>         back, forward;
-    SortSpec                         sort;
-    uint32_t                         read_gen = 0;      // which read is the current one
-    // A read again to compare (resync()) on its way: its number (0: none), and
-    // whether another was asked for meanwhile -- one at a time, the last ask
-    // run when it ends (a copy of thousands into the folder asked at every batch).
-    uint32_t                         resync_running = 0;
-    bool                             resync_more    = false;
-    uint32_t                         sort_gen = 0;
-    std::shared_ptr<std::atomic<bool>> cancel;
-    RowModel                         model;
-    ui::PaneState                    st;
-    // The entry to put the cursor on once the folder is read again (one just
-    // made or renamed), and whether its name is then to be typed.
-    bool                             closed = false;   // its window closed; kept until the window is gone
-    std::vector<std::pair<int, int>> cols;         // the columns after the name: field, width (dp)
-    int                              view      = 0;    // 0 details, 1 list, 2 icons
-    int                              thumb     = 96;   // the thumbnails' side, dp
-    bool                             thumbs_ok = true; // real thumbnails here (the setting, and the kind of drive)
-    std::vector<uint8_t>             picked;       // for each row shown, whether it is selected (List and Icons)
-    int                              cursor = -1;  // the row the keys are at there
-    int                              anchor = -1;  // where a Shift range starts
-    int                              slot = -1;    // its number among the open windows (src/session.h)
-    session::Geo                     geo;          // where its window is
-    int64_t                          total_bytes = 0;   // the status bar's folder total, as say_counts() added it up
-    fx::PathStr                      want_name;
-    // ...and its whole path, when known: in what a search of the subfolders
-    // found, a name alone may be the same name in another folder.
-    fx::PathStr                      want_path;
-    bool                             want_rename = false;
-    // Where the view is scrolled (dp, as the window says it, noteView) and the
-    // rows it shows; each folder left keeps its scroll, so going back up to it
-    // (Backspace, Up, Back) shows it as it was. `want_scroll` is put back once
-    // the folder is read, -1 for none.
-    double                           scroll_y   = 0.0;
-    int                              view_first = 0;
-    int                              view_last  = -1;
-    int                              view_span  = 60;     // how many rows (less one) the view showed when last told
-    double                           view_unit  = 28.0;   // a row's height (dp), a grid's cell height
-    int                              view_cols  = 1;      // rows on one line (a grid's columns)
-    // A folder as it was left: its scroll, and the item the keys were on and
-    // how far down the view it was (setting nav.return).
-    struct Spot
-    {
-        double       y = 0.0;
-        fx::PathStr  name;
-        double       offset = 0.0;
-        bool         item   = false;
-        // The row beside it (before it, so what is above stays put; after it
-        // when it was the first), and
-        // which side: what tells, coming back, whether the item moved by its
-        // own sort value -- then the view goes back to its neighbours.
-        fx::PathStr  next;
-        int          side = 0;   // +1 after, -1 before, 0 none
-        uint64_t     used = 0;   // when it was last left or come back to (scroll_tick)
-    };
-    std::unordered_map<fx::PathStr,  Spot> scrolls;   // folded path -> how it was left
-    uint64_t                         scroll_tick = 0;
-    double                           want_scroll = -1.0;
-    // A folder gone to: its rows start at the top. Set by navigate(), done
-    // (view_to_top) when its rows first replace the folder left's. The view
-    // kept the folder left's scroll, and the Flickable sprang back from past
-    // the new rows' end -- the list slid down into place.
-    bool                             to_top      = false;
-    bool                             want_at     = false;   // put want_name `want_offset` down the view
-    double                           want_offset = 0.0;
-    fx::PathStr                      want_next;          // the item's neighbour when it was left
-    int                              want_side = 0;
-    dil::TableView*                  table = nullptr;       // the window's details table (set_table)
-
-    // Watching the folder (src/watch.h): changes are applied to the listing as
-    // they come; those that come while it is read wait in `pending`.
-    watch::Handle                    watcher;
-    uint32_t                         watch_gen = 0;
-    // Since when everything under the folder is watched with nothing lost: a
-    // folder size kept since then is still right (every change under it let it
-    // go), so a walk takes it instead of walking again. max(): not so.
-    std::chrono::steady_clock::time_point watch_since = std::chrono::steady_clock::time_point::max();
-    std::vector<std::shared_ptr<watch::Batch>> pending;
-    std::chrono::steady_clock::time_point read_t0;      // FILO_TRACE_TIMING: when read() was asked
-    // The window's first showing, held until its first rows are there
-    // (dil::windows::hold_first_show): 0 once released.
-    int                              show_hold = 0;
-    bool                             sorting = false;   // a worker is sorting the listing
-    // While it sorts: the entries that came, or whose sort value changed,
-    // since it began (commit()) -- its order is right for all the others, so
-    // these are put into it when it ends (resort()). It was thrown away and
-    // the sort begun again whenever a change came meanwhile: in a folder that
-    // changes more often than its sort takes, the new order never showed.
-    std::vector<uint32_t>            sort_late;
-    // Moved whenever the listing is another whose entries have other numbers
-    // (a read, the read's clear, compact()) -- not for writable()'s copy,
-    // which keeps them: a sort begun before is of no use to it.
-    uint32_t                         listing_epoch = 0;
-    // The listing's entries by name (name_hash), made when a change first needs it.
-    std::unordered_multimap<uint64_t, uint32_t> by_name;
-    const Listing*                   indexed = nullptr;
-    // Entries gone (and names written again) since the listing was read: past
-    // a share of it, the listing is packed (compact()).
-    size_t                           garbage = 0;
-    // A watch that ended while its folder is still there is started again, a
-    // few times, each wait longer.
-    int                              watch_tries = 0;
-    dil::TimerHandle                 watch_retry;
-    // Moved on every navigate(): a path being checked off the frame thread
-    // (go()) is gone to only when the window has not gone elsewhere meanwhile.
-    uint32_t                         nav_gen = 0;
-    bool                             minimized = false;   // its window is (moved())
-    bool                             start_minimized = false;   // its window opens minimised (a session's, or "--min")
-    // What the subfolder search found, by path under the folder (found_key),
-    // and its `under` folders by name: made when a change on disk first needs
-    // them, kept up as results come and go (found_index_ok).
-    std::unordered_map<fx::PathStr, uint32_t> found_at;
-    std::unordered_map<fx::PathStr,  uint32_t> found_under;
-    bool                             found_index_ok = false;
-
-    // Folder sizes (src/sizes.h), added up for this folder's folders.
-    bool                             sizes_on = false;
-    uint32_t                         size_gen = 0;
-    std::shared_ptr<std::atomic<bool>> size_cancel;
-    struct SizeDone { fx::PathStr name; int64_t bytes; bool partial; };
-    std::vector<SizeDone>            size_ready;   // added up, not yet applied
-    dil::TimerHandle                 size_flush;
-    std::unordered_map<fx::PathStr, fx::PathStr> size_dirty;    // folded name -> name: changed under it
-    // Folders that just came (copied, moved or made here): added up as soon
-    // as the change is in the list (size_new_now), not after size_dirty's wait.
-    std::vector<fx::PathStr>         size_new;
-    // ...handed to one walk at most every kSizeNewMs: a copy pouring folders
-    // in brings a batch every 150-600 ms, and each started a walk of its own.
-    dil::TimerHandle                 size_new_timer;
-    std::chrono::steady_clock::time_point size_new_at;   // when the last such walk began
-    dil::TimerHandle                 size_timer;
-    struct SizeWalk { bool walking = false; int64_t last_ms = 0; std::chrono::steady_clock::time_point ended; };
-    std::unordered_map<fx::PathStr, SizeWalk> size_walks;       // folded name -> its last walk
-    // The walks running, each with the names of its roots, steered to the rows
-    // on screen first, then the rest in the order shown (steer_sizes).
-    struct Steered { std::shared_ptr<sizes::Walk> walk; std::shared_ptr<std::vector<fx::PathStr>> names; };
-    std::vector<Steered>             size_steers;
-    dil::TimerHandle                 steer_timer;
-
-    // The Hash column (src/hashes.h): the hashes are in the listing (Listing::
-    // hashes, in `hash_algo_shown`); the entries asked of the worker and not
-    // back yet show "..." (`hash_queued`, entry numbers); `hash_blocked`: the
-    // column is on but this kind of drive is not hashed (settings), "-".
-    uint32_t                         hash_gen = 0;
-    int                              hash_algo_shown = -1;
-    bool                             hash_blocked = false;
-    std::unordered_set<uint32_t>     hash_queued;
-    // Files asked for by hand (Compute hashes, a slow click on a "-"): hashed
-    // whatever their size and wherever they are in the list, until they are;
-    // by name. `hash_open`: the one whose box opens when its hash comes.
-    std::unordered_set<fx::PathStr>  hash_forced;
-    fx::PathStr                      hash_open;
-    // Names asked again after a read that came back unlike the listing (the
-    // file written meanwhile): once each, until the folder is left.
-    std::unordered_set<fx::PathStr> hash_retried;
-    struct HashDone { fx::PathStr path; int64_t size, mtime; std::string digest; };
-    std::vector<HashDone>            hash_ready;   // back from the worker, not yet applied
-    dil::TimerHandle                 hash_flush;
-    dil::TimerHandle                 hash_timer;
-    // The whole ask made again at the next hash_view (anything but a scroll
-    // sets it): sorted by hash, a scroll only puts the rows come into view
-    // first (hashes::want_front), the rest of the folder still asked.
-    bool                             hash_full = true;
-    // Copy hash reading files (hashes::many): cancelled by another Copy hash,
-    // the status bar's Cancel, or the window closed; its note kept up meanwhile.
-    std::shared_ptr<hashes::Many>    hash_copy;
-    dil::TimerHandle                 hash_copy_tick;
-
-    // A device's folder (src/mtp.h): the next read asks the device anew (F5),
-    // not what the engine keeps; and the device's changes, gathered a moment.
-    bool                             mtp_fresh = false;
-    dil::TimerHandle                 mtp_soon;
-    // resync_device() one at a time (as resync() is): the one running's token,
-    // whether another was asked for meanwhile, and whether that one is an F5.
-    uint32_t                         mtp_resync_running = 0;
-    bool                             mtp_resync_more    = false;
-    bool                             mtp_resync_fresh   = false;
-    // A phone asked for by the shell's path before it was open: gone to when it is.
-    fx::PathStr                      shell_device;
-    // A listing go() already made on its way here (a server's shares, asked to
-    // see whether it is there): the next read() takes it instead of asking the
-    // network again. Used once.
-    std::shared_ptr<Listing>         pre_listed;
-
-    // Drag and drop (src/dnd.h): the DIL window it is shown in, and where a
-    // drop over it would go now.
-    const void*                      window = nullptr;
-    fx::PathStr                      drop_to;
-    bool                             drop_pin = false;   // over the tree's Pinned heading
-
-    // The details table takes the rows told to the model (inserted, removed,
-    // started again) only at its next frame: until then its selection and its
-    // current row are in the rows as they were. What was told since it last
-    // took them is kept (row_log), so its selection can be read in the rows as
-    // they are now (table_selection); and what is to be selected once it has
-    // taken them is handed to it (arm_selection) -- then that is the selection.
-    struct RowOp { uint8_t kind; int first; int last; };   // 0 inserted, 1 removed, 2 started again
-    std::vector<RowOp>               row_log;
-    bool                             told = false;       // something was told since the table last took its notices...
-    uint32_t                         told_serial = 0;    // ...when its model_serial() was this
-    bool                             armed = false;
-    std::vector<std::pair<int, int>> armed_runs;
-    int                              armed_current = -1;
-
-    // Items just pasted, dropped or extracted here (jobs' `made`): selected
-    // once the list has them, or what of them it has when want_many_due passes.
-    std::vector<fx::PathStr>         want_many;          // their names (looked up by the name index: try_many)
-    std::chrono::steady_clock::time_point want_many_due;
-    // want_name set for an item Filo made: forgotten when the list has not
-    // shown it by then (a filter hides it), so it does not take the selection
-    // minutes later.
-    bool                             want_timed = false;
-    std::chrono::steady_clock::time_point want_due;
-    // What the delete question was asked about (hold_remove).
-    std::vector<fx::PathStr>         remove_held;
-
-    // The List view's column width is worked out again only when the rows
-    // shown changed since (every notice sets this), not at every count.
-    bool                             width_dirty = true;
-    // The listing's folders (entry numbers), for the status bar's total of
-    // their sizes: made again when the listing is another, grows or shrinks,
-    // or an entry turned from a file into a folder or back.
-    std::vector<uint32_t>            dir_index;
-    const Listing*                   dir_index_of = nullptr;
-    size_t                           dir_index_n  = 0;
-    bool                             dir_index_dirty = true;
-    // When the watch was last started: one that held a while is counted as
-    // having held, and its next failure starts the retries again.
-    std::chrono::steady_clock::time_point watch_started;
-    // The watch's batches that came while the subfolder search was walking:
-    // gone ones were applied at once, new ones wait for the walk's end (it
-    // may have passed their folder already) -- then all are applied again in
-    // order (apply_found is idempotent for what is there already).
-    std::vector<std::shared_ptr<watch::Batch>> found_late;
-};
 
 std::unordered_map<int, std::unique_ptr<Pane>> g_panes;
 int                                            g_next_pane = 1;
@@ -656,7 +307,6 @@ void clip_these(const std::vector<fx::PathStr>& paths, bool cut)
 
 // ---- the details table's selection, across the rows told to it -------------------
 
-using Runs = std::vector<std::pair<int, int>>;   // rows [first, last], in order
 
 // Whether the table has yet to take rows told to the model. Once it has, what
 // was kept for meanwhile is dropped.
@@ -2189,13 +1839,6 @@ void size_dirty_soon(Pane& p);
 void size_all(Pane& p, bool fresh);
 
 // What a batch of changes did to the listing's entries (their indexes).
-struct Changes
-{
-    std::vector<uint32_t> removed;   // gone
-    std::vector<uint32_t> added;     // new
-    std::vector<uint32_t> moved;     // changed in what the folder is sorted by
-    std::vector<uint32_t> changed;   // changed in what it is not
-};
 
 // The listing, to be written to: a worker sorting it has its own copy then.
 Listing& writable(Pane& p)
@@ -2223,7 +1866,6 @@ void ensure_index(Pane& p)
     p.indexed = p.listing.get();
 }
 
-const uint32_t kNone = 0xFFFFFFFFu;
 
 uint32_t lookup(const Pane& p, const fx::Char* name, int len)
 {
@@ -6635,192 +6277,6 @@ void bin_changed()
     });
 }
 
-// Between two windows' folders, where one text carries several to the Filo that
-// runs: a control character, which is in no Windows name and in none anyone types.
-const char kNextMark = '\x1e';
-
-// The windows held until the question about them is answered (ask_windows()).
-std::vector<std::string> g_windows_held;
-
-// Whether `n` windows asked for at once are more than Filo opens unasked
-// ("ops.openAskCount"; 0: never asked).
-bool too_many_windows(size_t n)
-{
-    const int most = cfg::i("ops.openAskCount");
-    return most > 0 && n > (size_t)most;
-}
-
-// Asked before they open, in a window of its own: at a start there is no other.
-// More asked for while the question is up are added to it.
-void ask_windows(const std::vector<std::string>& requests)
-{
-    static int serial = 0;
-    g_windows_held.insert(g_windows_held.end(), requests.begin(), requests.end());
-    ui::Fx::set_windowsAsked((int)g_windows_held.size());
-    ui::Fx::set_windowsAskSerial(++serial);
-}
-
-void request_windows(const std::vector<std::string>& requests)
-{
-    if (too_many_windows(requests.size()))
-        ask_windows(requests);
-    else
-        for (const std::string& r : requests)
-            request_window(r);
-}
-
-// Another Filo was started: this one opens its windows.
-void open_asked(const std::string& asked)
-{
-    // (Several, when it was started on several folders: requests_text().)
-    dil::post([asked] {
-        std::vector<std::string> requests;
-        for (size_t at = 0;;) {
-            const size_t end = asked.find(kNextMark, at);
-            requests.push_back(asked.substr(at, end == std::string::npos ? end : end - at));
-            if (end == std::string::npos)
-                break;
-            at = end + 1;
-        }
-        request_windows(requests);
-    });
-}
-
-// The folder Filo was started in (leave_start_folder()): what a relative path
-// on the command line is taken from.
-fx::PathStr g_start_dir;
-
-// What stands between a folder and each file to select in it, where one text
-// carries them all (window_requests() to take_names()): '|', which is in no
-// Windows name. Where a name may hold it ("/data/a|b" opened "/data/a" and looked
-// for "b"), the unit separator instead, which no name anyone types has.
-const fx::Char kPickMark = fx::kDrivePaths ? FX_T('|') : FX_T('\x1f');
-
-// Before a folder, how its window opens ('?' is in no path): minimised, or
-// made the active one once the others are up (window_requests() to new_pane()).
-const fx::Char kMinimizedMark[] = FX_T("?minimized:");
-const fx::Char kFrontMark[]     = FX_T("?in-front:");
-
-// Whether `asked` starts with `mark`, which is then taken off it.
-bool take_mark(fx::PathStr& asked, const fx::Char* mark)
-{
-    const size_t n = fx::tlen(mark);
-    if (asked.compare(0, n, mark) != 0)
-        return false;
-    asked.erase(0, n);
-    return true;
-}
-
-// The windows that show `paths`: one a folder, in the order they are named,
-// each "folder" or "folder|name|name" -- a file is its folder with it selected,
-// and the files of one folder are selected together. What is not there is left out.
-// "--min" has the path after it open minimised, "--all-min" every one; a folder
-// named both with and without "--min" opens as usual.
-std::vector<fx::PathStr> window_requests(const std::vector<std::string>& paths)
-{
-    struct Want
-    {
-        fx::PathStr folder;
-        fx::PathStr names;   // "|name|name"
-        bool        minimized = true;   // every path that asks for it says so
-    };
-    std::vector<Want> wants;
-    const bool        all_min  = std::find(paths.begin(), paths.end(), "--all-min") != paths.end();
-    bool              next_min = false;
-    const auto        want = [&](const fx::PathStr& folder) -> Want& {
-        for (Want& w : wants)
-            if (os::same_text(w.folder.c_str(), (int)w.folder.size(), folder.c_str(), (int)folder.size()))
-                return w;
-        wants.push_back({ folder, fx::PathStr() });
-        return wants.back();
-    };
-    for (const std::string& a : paths) {
-        if (a == "--min")
-            next_min = true;
-        if (a.empty() || a.compare(0, 2, "--") == 0)
-            continue;
-        const bool min = std::exchange(next_min, false) || all_min;
-        // (A relative one -- "filo .", "filo sub" -- from where Filo was started.)
-        fx::PathStr p = clean_path(widen(a), g_start_dir, false);
-        if (shellfolder::is_shell(p) || is_server(p)) {
-            want(p).minimized &= min;   // a place the shell shows: "::{20D04FE0-...}", "shell:..."; a server's shares
-            continue;
-        }
-        const uint32_t attrs = os::attrs(long_path(p));
-        if (attrs == os::kAttrNone)
-            continue;
-        const bool dir = (attrs & os::kAttrDir) != 0;
-        Want&      w   = want(dir ? p : parent_of(p));
-        w.minimized &= min;
-        if (!dir)
-            w.names += kPickMark + leaf_name(p);
-    }
-    // Some minimised and some not: a window shown minimised takes the activation
-    // too, so the last of the others is made the active one after them.
-    size_t front = wants.size();
-    bool   any   = false;
-    for (size_t i = 0; i < wants.size(); ++i)
-        if (wants[i].minimized)
-            any = true;
-        else
-            front = i;
-    std::vector<fx::PathStr> out;
-    for (size_t i = 0; i < wants.size(); ++i) {
-        const Want& w = wants[i];
-        out.push_back((w.minimized ? kMinimizedMark : any && i == front ? kFrontMark : FX_T("")) + w.folder + w.names);
-    }
-    return out;
-}
-
-// The windows asked for on the command line; empty for none.
-std::vector<fx::PathStr> argument_requests() { return window_requests(dil::platform::arguments()); }
-
-// ...as the one text handed to the Filo that runs (open_asked() reads it).
-std::string requests_text()
-{
-    std::string out;
-    for (const fx::PathStr& r : argument_requests()) {
-        if (!out.empty())
-            out += kNextMark;
-        out += narrow(r);
-    }
-    return out;
-}
-
-// "folder|name|name" taken apart: the folder is left in `asked`.
-std::vector<fx::PathStr> take_names(fx::PathStr& asked)
-{
-    std::vector<fx::PathStr> names;
-    size_t                   bar = asked.find(kPickMark);
-    const size_t             end = bar;
-    while (bar != fx::PathStr::npos) {
-        const size_t next = asked.find(kPickMark, bar + 1);
-        names.push_back(asked.substr(bar + 1, next == fx::PathStr::npos ? next : next - bar - 1));
-        bar = next;
-    }
-    if (end != fx::PathStr::npos)
-        asked.erase(end);
-    return names;
-}
-
-// `names` selected in the folder `p` was just sent to, once it is read.
-void want_names(Pane& p, const std::vector<fx::PathStr>& names)
-{
-    if (names.size() == 1) {
-        p.want_name   = names[0];
-        p.want_path   = join(p.path, names[0].data(), (int)names[0].size());
-        p.want_rename = false;
-        p.want_at     = false;
-        p.want_timed  = true;
-        p.want_due    = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    } else if (!names.empty()) {
-        // Those the folder shows when its read ends: they were there already,
-        // so one that is hidden is not waited for (due at once).
-        p.want_many     = names;
-        p.want_many_due = std::chrono::steady_clock::time_point();
-    }
-}
-
 // Filo ends. It stops being the Filo a new one hands its window to at once,
 // so a Filo started meanwhile opens its own. Jobs still running are told to
 // stop (the window asked first, when there were any).
@@ -6840,7 +6296,7 @@ void quit()
     dil::app_window::quit();
 }
 
-} // namespace
+} // namespace impl
 
 void ended()
 {
@@ -7136,7 +6592,7 @@ bool start()
                 if (ok)
                     keep_clip_copy(folder);
                 else
-                    work::run("bridge: start", [folder] { remove_folder_tree(folder); });
+                    work::run("bridge: remove_folder_tree", [folder] { remove_folder_tree(folder); });
                 std::lock_guard<std::mutex> g(w->m);
                 w->done = true;
                 w->ok   = ok;
@@ -7212,45 +6668,6 @@ bool start()
 std::string start_path() { return narrow(default_folder()); }
 
 void request_window(const std::string& path) { ui::Fx::openRequested(path.empty() ? narrow(default_folder()) : path); }
-
-void open_paths(const std::vector<std::string>& paths, int into)
-{
-    std::vector<fx::PathStr> requests = window_requests(paths);
-    if (too_many_windows(requests.size())) {
-        std::vector<std::string> held;
-        for (const fx::PathStr& r : requests)
-            held.push_back(narrow(r));
-        ask_windows(held);
-        return;
-    }
-    for (fx::PathStr& r : requests) {
-        Pane* p = find(into);
-        into    = -1;   // (the first alone)
-        if (!p || p->closed) {
-            request_window(narrow(r));
-            continue;
-        }
-        const std::vector<fx::PathStr> names = take_names(r);
-        navigate(*p, fx::kDrivePaths ? r : real_case(r), true);
-        want_names(*p, names);
-    }
-}
-
-void answer_windows(bool open)
-{
-    std::vector<std::string> held;
-    held.swap(g_windows_held);
-    if (held.empty())
-        return;
-    if (open)
-        for (const std::string& r : held)
-            request_window(r);
-    ui::Fx::set_windowsAsked(0);
-    // Cancelled, and Filo was started for them alone: it ends, the last
-    // session's windows kept as they were (unless jobs still run).
-    if (open_windows() == 0 && !(g_background && jobs::any()))
-        quit();
-}
 
 void request_window_from(int pane, const std::string& path)
 {
@@ -7384,8 +6801,10 @@ std::vector<std::string> session_windows()
     // When Filo starts: the windows closed last (given no folder), or the
     // loaded session's -- given folders, only with auto-save on, theirs then
     // more windows (main.dil opens start_path() when this is empty).
-    const std::vector<fx::PathStr> args = argument_requests();
+    std::vector<std::string>       missing;
+    const std::vector<fx::PathStr> args = argument_requests(&missing);
     const int                      how  = sessions::start_choice();
+    say_missing(missing);
     if (how == 1 && args.empty()) {
         for (const fx::PathStr& f : session::last_windows())
             out.push_back(narrow(f));
@@ -8451,290 +7870,7 @@ void sort_reverse(int pane)
     resort(*p);
 }
 
-// ---- marks (src/marks.h) ----------------------------------------------------------
-
-namespace {
-
-// Past this many names changed at once, a window draws all its rows again (and
-// sorts again by Mark) instead of finding each one's row.
-const size_t kMarksOneByOne = 4096;
-
-bool same_folder(const fx::PathStr& a, const fx::PathStr& b) { return path_within(a, b) && path_within(b, a); }
-
-// Every row of `p` drawn again -- the marks changed in many places, or the
-// marks file came in -- and sorted again when it is sorted by Mark.
-void marks_refresh(Pane& p)
-{
-    if (p.closed)
-        return;
-    p.st.markCount = p.st.canMark ? (int)marks::count(p.path) : 0;
-    if (p.sort.key == SortKey::Mark) {
-        resort(p);   // (redraws its rows too)
-        return;
-    }
-    if (p.order.empty())
-        return;
-    p.model.forget();
-    p.model.changed(0, (int)p.order.size() - 1);
-}
-
-// Names of folder `dir` marked or unmarked: each window showing it follows --
-// only those rows drawn again (found by the name index, a look-up each), or
-// moved where they now go when it is sorted by Mark.
-void marks_changed(const fx::PathStr& dir, const std::vector<fx::PathStr>& names)
-{
-    for (auto& it : g_panes) {
-        Pane& q = *it.second;
-        if (q.closed || !q.st.canMark)
-            continue;
-        if (deep_view(q)) {   // what a search of the subfolders found
-            if (path_within(dir, q.path))
-                marks_refresh(q);
-            continue;
-        }
-        if (!same_folder(q.path, dir))
-            continue;
-        q.st.markCount = (int)marks::count(q.path);
-        if (q.st.loading || q.preview || names.size() > kMarksOneByOne) {
-            marks_refresh(q);
-            continue;
-        }
-        ensure_index(q);
-        Changes ch;
-        std::vector<uint32_t>& to = q.sort.key == SortKey::Mark ? ch.moved : ch.changed;
-        for (const fx::PathStr& n : names) {
-            const uint32_t at = lookup(q, n.data(), (int)n.size());
-            if (at != kNone)
-                to.push_back(at);
-        }
-        commit(q, ch, false);   // (not on disk: no folder size let go, nothing hashed again)
-    }
-}
-
-// Whether row `r` of `p` is marked: `entry_marked` is each entry's (the
-// folder's own listing, made here) or empty -- what a search of the subfolders
-// found: then asked of marks::has.
-struct RowMarks
-{
-    const Pane&          p;
-    const Listing&       l;
-    std::vector<uint8_t> entry_marked;
-    bool                 any = true;   // false: nothing here is marked
-
-    explicit RowMarks(Pane& pane) : p(pane), l(shown(pane))
-    {
-        // The folder's own rows: its marked names looked up in the name index
-        // once (a look-up a mark), then a byte a row -- not a hash of every
-        // row's name.
-        if (l.in.empty() && &l == pane.listing.get()) {
-            const std::vector<fx::PathStr> names = marks::names(pane.path);
-            any                                   = !names.empty();
-            if (!any)
-                return;
-            ensure_index(pane);
-            entry_marked.assign(l.entries.size(), 0);
-            for (const fx::PathStr& n : names) {
-                const uint32_t at = lookup(pane, n.data(), (int)n.size());
-                if (at != kNone && at < entry_marked.size())
-                    entry_marked[at] = 1;
-            }
-        }
-    }
-    bool row(int r) const
-    {
-        if (!any)
-            return false;
-        const uint32_t at = p.order[(size_t)r];
-        return entry_marked.empty() ? marks::has(l, at) : at < entry_marked.size() && entry_marked[at] != 0;
-    }
-};
-
-void marks_loaded()
-{
-    for (auto& it : g_panes)
-        if (!it.second->closed && it.second->st.canMark)
-            marks_refresh(*it.second);
-}
-
-} // namespace
-
-void mark_rows(int pane, const std::vector<int>& rows, int how)
-{
-    Pane* p = find(pane);
-    if (!p || !p->st.canMark)
-        return;
-    const Listing& l    = shown(*p);
-    const int      n    = (int)p->order.size();
-    const bool     deep = !l.in.empty();
-    // The rows' names by the folder each is in: one for the folder's own rows,
-    // one a folder for what a search of the subfolders found.
-    struct Group
-    {
-        fx::PathStr               dir;
-        std::vector<fx::PathStr>  names;
-    };
-    std::vector<Group>                   groups;
-    std::unordered_map<uint32_t, size_t> group_of;   // l.in's folder -> its group
-    bool                                 all = true;
-    for (int r : rows) {
-        if (r < 0 || r >= n)
-            continue;
-        const uint32_t at = p->order[(size_t)r];
-        if (at < l.paths.size())
-            continue;   // (an item the shell names: not one of a disk's folder)
-        if (how == 0 && all)
-            all = marks::has(l, at);
-        size_t g = 0;
-        if (deep) {
-            const auto f = group_of.find(l.in[at]);
-            if (f == group_of.end()) {
-                g = groups.size();
-                group_of.emplace(l.in[at], g);
-                groups.push_back({ folder_of(*p, l, at), {} });
-            } else
-                g = f->second;
-        } else if (groups.empty())
-            groups.push_back({ l.dir.empty() ? p->path : l.dir, {} });
-        const Entry& e = l.entries[at];
-        groups[g].names.emplace_back(l.name(e), e.len);
-    }
-    if (groups.empty())
-        return;
-    const bool on   = how == 1 || (how == 0 && !all);
-    size_t     done = 0;
-    for (const Group& g : groups) {
-        const std::vector<fx::PathStr> did = marks::set(g.dir, g.names, on);
-        done += did.size();
-        if (!did.empty())
-            marks_changed(g.dir, did);
-    }
-    // Several at once: said, as nothing else shows what happened off screen.
-    if (done > 1)
-        note(pane, (on ? "Marked " : "Unmarked ") + bytes_grouped((int64_t)done) + " items", 2500);
-}
-
-int mark_state(int pane, const std::vector<int>& rows)
-{
-    Pane* p = find(pane);
-    if (!p || !p->st.canMark)
-        return 0;
-    const Listing& l      = shown(*p);
-    const int      n      = (int)p->order.size();
-    int            marked = 0, seen = 0;
-    for (int r : rows) {
-        if (r < 0 || r >= n)
-            continue;
-        ++seen;
-        marked += marks::has(l, p->order[(size_t)r]) ? 1 : 0;
-    }
-    return seen == 0 || marked == 0 ? 0 : marked == seen ? 2 : 1;
-}
-
-void mark_step(int pane, int from, int by)
-{
-    Pane* p = find(pane);
-    if (!p || !p->st.canMark)
-        return;
-    const int      n = (int)p->order.size();
-    const RowMarks m(*p);
-    int            r = -1;
-    if (m.any && n > 0) {
-        if (by > 0) {
-            for (int i = from < 0 ? 0 : from + 1; i < n; ++i)
-                if (m.row(i)) {
-                    r = i;
-                    break;
-                }
-        } else {
-            for (int i = from < 0 || from > n ? n - 1 : from - 1; i >= 0; --i)
-                if (m.row(i)) {
-                    r = i;
-                    break;
-                }
-        }
-    }
-    if (r < 0) {
-        // Stops at the last (no going round): said whether there are others the other way.
-        bool any = false;
-        for (int i = 0; m.any && i < n && !any; ++i)
-            any = m.row(i);
-        note(pane, !any ? "No marked items here" : by > 0 ? "No more marked items below" : "No more marked items above", 3000);
-        return;
-    }
-    // Selected and put in view, as an item just made is (browser.dil focusTick).
-    p->st.focusRow    = r;
-    p->st.focusRename = false;
-    p->st.focusScroll = -1.0;
-    p->st.focusKeep   = false;
-    ++p->st.focusSerial;
-}
-
-void select_marked(int pane)
-{
-    Pane* p = find(pane);
-    if (!p || !p->st.canMark)
-        return;
-    const int      n = (int)p->order.size();
-    const RowMarks m(*p);
-    Runs           runs;
-    int            count = 0;
-    for (int r = 0; m.any && r < n; ++r)
-        if (m.row(r)) {
-            ++count;
-            if (!runs.empty() && runs.back().second + 1 == r)
-                runs.back().second = r;
-            else
-                runs.push_back({ r, r });
-        }
-    if (runs.empty()) {
-        note(pane, "No marked items here", 3000);
-        return;
-    }
-    if (p->view == 0) {
-        arm_selection(*p, runs, -1);   // (the keys stay where they are)
-        return;
-    }
-    p->picked.assign((size_t)n, 0);
-    for (const std::pair<int, int>& run : runs)
-        for (int r = run.first; r <= run.second; ++r)
-            p->picked[(size_t)r] = 1;
-    (void)count;
-    say_picked(*p);
-    repaint(*p, 0, n - 1);
-}
-
-void unmark_all(int pane)
-{
-    Pane* p = find(pane);
-    if (!p || !p->st.canMark)
-        return;
-    size_t done = 0;
-    if (!deep_view(*p)) {
-        const std::vector<fx::PathStr> did = marks::clear(p->path);
-        done                                = did.size();
-        if (!did.empty())
-            marks_changed(p->path, did);
-    } else {
-        // What a search of the subfolders found: the marked ones it shows.
-        std::vector<int> rows;
-        const RowMarks   m(*p);
-        for (int r = 0; r < (int)p->order.size(); ++r)
-            if (m.row(r))
-                rows.push_back(r);
-        done = rows.size();
-        if (done > 1) {
-            mark_rows(pane, rows, 2);   // (says how many)
-            return;
-        }
-        if (done == 1)
-            mark_rows(pane, rows, 2);
-    }
-    note(pane, done == 0 ? std::string("No marked items here")
-                         : "Unmarked " + bytes_grouped((int64_t)done) + (done == 1 ? " item" : " items"),
-         2500);
-}
-
-namespace {
+namespace impl {
 
 bool is_link(const fx::PathStr& path)
 {
@@ -9073,7 +8209,7 @@ void open_file(Pane& p, const fx::PathStr& file, bool new_window)
     });
 }
 
-} // namespace
+} // namespace impl
 
 void activate(int pane, int row)
 {
@@ -9224,7 +8360,7 @@ void set_filter(int pane, const std::string& text)
 
 // ---- views, and the selection of the List and Icons views ---------------------------
 
-namespace {
+namespace impl {
 
 // The rows from `first` to `last` are to be read again (their `picked` changed).
 void repaint(Pane& p, int first, int last)
@@ -9276,7 +8412,7 @@ void say_picked_n(Pane& p, int count)
 
 void say_picked(Pane& p) { say_picked_n(p, -1); }
 
-} // namespace
+} // namespace impl
 
 void set_view(int pane, int mode)
 {
@@ -9510,10 +8646,10 @@ std::vector<int> picked(int pane)
     return out;
 }
 
-namespace {
+namespace impl {
 std::vector<fx::PathStr> paths_of(const Pane& p, const std::vector<int>& rows);
 void remove_these(int pane, const std::vector<fx::PathStr>& paths, bool permanent);
-} // namespace
+} // namespace impl
 
 std::vector<int> table_rows(int pane)
 {
@@ -9738,7 +8874,7 @@ void set_rank(int pane, bool rank)
 
 // ---- file operations -------------------------------------------------------------
 
-namespace {
+namespace impl {
 
 std::vector<fx::PathStr> paths_of(const Pane& p, const std::vector<int>& rows)
 {
@@ -10022,7 +9158,7 @@ bool device_folder(const fx::PathStr& path)
     return mtp::is_mtp(path) && mtp::split(path, w) && w.storage != 0;
 }
 
-} // namespace
+} // namespace impl
 
 void new_item(int pane, bool folder)
 {
@@ -11013,7 +10149,7 @@ void note(int pane, const std::string& text, int ms)
 
 void after_change() { reread_unwatched(); }
 
-namespace {
+namespace impl {
 
 // Disk folders only: a phone's are not kept by path that way, a place has none.
 std::vector<std::pair<fx::PathStr, fx::PathStr>> disk_pairs(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& in)
@@ -11026,7 +10162,7 @@ std::vector<std::pair<fx::PathStr, fx::PathStr>> disk_pairs(const std::vector<st
     return pairs;
 }
 
-} // namespace
+} // namespace impl
 
 void paths_moved(const std::vector<std::pair<fx::PathStr, fx::PathStr>>& in)
 {
@@ -11281,7 +10417,7 @@ std::string this_pc_path() { return narrow(fx::PathStr(shellfolder::kThisPC)); }
 // The status-bar note of a storage's size walk: in the window that asked
 // while it is still on that storage, else in the others on it; never in an
 // unrelated window (note() alone falls back to the one in front).
-namespace {
+namespace impl {
 void storage_note(int pane, const fx::PathStr& root, const std::string& text, int ms)
 {
     const Pane* p = find(pane);
@@ -11293,7 +10429,7 @@ void storage_note(int pane, const fx::PathStr& root, const std::string& text, in
         if (!it.second->closed && mtp::same_storage(it.second->path, root))
             note(it.second->id, text, ms);
 }
-} // namespace
+} // namespace impl
 
 void size_storage(int pane)
 {
@@ -11499,150 +10635,6 @@ void shell_menu_path(int pane, const std::string& path)
     // (Said when Windows has none, as the list's: a pin or a Recent row whose
     // folder is gone showed no menu, and nothing said why.)
     shell::context_menu({ w }, parent_of(w), shift_down(), [] { after_change(); }, no_menu(pane));
-}
-
-// ---- zip ----------------------------------------------------------------------------------
-
-bool row_is_zip(int pane, int row)
-{
-    Pane* p = find(pane);
-    if (!p || row < 0 || row >= (int)p->order.size() || row_is_folder(pane, row))
-        return false;
-    return zip::is_zip(paths_of(*p, { row })[0]);
-}
-
-// The name a zip of `rows` gets, without ".zip" (a free one is picked from
-// it): one item's own name (a file's without its extension), several the
-// folder's -- "Archive" where that is none (a drive's root). The row menu's
-// "Compress to" says this too (it said the window's title: "C:\" at a root
-// while "Archive.zip" was made, a place's shown name elsewhere).
-fx::PathStr zip_base(Pane& p, const std::vector<int>& rows, const std::vector<fx::PathStr>& paths)
-{
-    fx::PathStr base = paths.size() == 1 ? leaf_name(paths[0]) : leaf_name(p.path);
-    if (paths.size() == 1 && !rows.empty() && !row_is_folder(p.id, rows[0])) {
-        const size_t dot = base.find_last_of(FX_T('.'));
-        if (dot != fx::PathStr::npos && dot > 0)
-            base.erase(dot);
-    }
-    if (base.empty() || base.back() == FX_T(':') || base.back() == fx::kSep)
-        base = FX_T("Archive");
-    return base;
-}
-
-std::string zip_name(int pane, const std::vector<int>& rows)
-{
-    Pane* p = find(pane);
-    if (!p || rows.empty())
-        return std::string();
-    const std::vector<fx::PathStr> paths = paths_of(*p, rows);
-    return paths.empty() ? std::string() : narrow(zip_base(*p, rows, paths));
-}
-
-void compress(int pane, const std::vector<int>& rows)
-{
-    Pane* p = find(pane);
-    if (!p || rows.empty() || bin::in_bin(p->path))
-        return;
-    if (mtp::is_mtp(p->path)) {
-        note(pane, "Zips are made on disks only: copy the items off the device first", 5000);
-        return;
-    }
-    // (A server's shares: the zip's folder was "" -- a bare name, written
-    // wherever Filo's own current folder is.)
-    if (!can_make_in(p->path)) {
-        cant_change(pane);
-        return;
-    }
-    const std::vector<fx::PathStr> paths = paths_of(*p, rows);
-    if (paths.empty())
-        return;
-    const fx::PathStr base = zip_base(*p, rows, paths);
-    // One item beside it; several in the folder shown, whose name the zip has
-    // (a subfolder search's first item may be in a subfolder: it went there).
-    const fx::PathStr dir = paths.size() == 1 ? parent_of(paths[0]) : p->path;
-    if (dir.empty())
-        return;
-    // The zip's free name is looked for off the frame thread: each name tried
-    // is a trip to the disk ("x.zip", "x (2).zip"...), on a share a round trip
-    // each, and a share that stopped answering froze the window. Held from
-    // there until the job holds it (a second Compress meanwhile picks another).
-    work::run("bridge: compress", [pane, dir, base, paths] {
-        const fx::PathStr zip = jobs::take_free_path(dir, base + FX_T(".zip"), false);
-        dil::post([pane, zip, paths] {
-            jobs::hold_name(zip, false);   // the job holds it from submit() on
-            jobs::Request r;
-            r.kind = jobs::Kind::Compress;
-            r.pane = pane;
-            r.zip  = zip;
-            for (const fx::PathStr& s : paths) {
-                jobs::Item it;
-                it.src = s;
-                r.items.push_back(it);
-            }
-            r.done = [](bool) { reread_unwatched(); };
-            jobs::submit(std::move(r));
-        });
-    });
-}
-
-void extract_to(int pane, const fx::PathStr& zip_path, const fx::PathStr& dest, bool staged, bool strip)
-{
-    if (bin::in_bin(dest) || bin::in_bin(zip_path))
-        return;
-    jobs::Request r;
-    r.kind      = jobs::Kind::Extract;
-    r.pane      = pane;
-    r.zip       = zip_path;
-    r.dest      = dest;
-    r.staged    = staged;
-    r.strip_top = strip;
-    r.done      = [](bool) { reread_unwatched(); };
-    jobs::submit(std::move(r));
-}
-
-void extract(int pane, int row, int how)
-{
-    Pane* p = find(pane);
-    if (!p || !row_is_zip(pane, row))
-        return;
-    const fx::PathStr zip_path = paths_of(*p, { row })[0];
-    const fx::PathStr dir      = parent_of(zip_path);
-    if (how == 0) {
-        // Here: beside it; what clashes is asked.
-        extract_to(pane, zip_path, dir, true, false);
-    } else if (how == 1) {
-        // Into a new folder named after it; its one top folder is not made twice.
-        fx::PathStr stem = leaf_name(zip_path);
-        stem.erase(stem.size() - 4);
-        // A zip named just ".zip": no name left to make a folder of (it was
-        // "", and the folder asked for was the zip's own folder).
-        if (stem.empty() || stem.find_first_not_of(FX_T(" .")) == fx::PathStr::npos)
-            stem = FX_T("Extracted");
-        // The free folder name and whether it has one top folder, both off
-        // the frame thread (each name tried is a trip; on a share that stopped
-        // answering the window froze). Held from the pick: the zip is read
-        // first, and a second "Extract to" meanwhile picked the same folder
-        // (the second job then wrote into it).
-        work::run("bridge: extract", [pane, zip_path, dir, stem] {
-            const fx::PathStr  folder = jobs::take_free_path(dir, stem, true);
-            const bool         strip  = zip::single_top_folder(zip_path);
-            dil::post([pane, zip_path, folder, strip] {
-                jobs::hold_name(folder, false);   // the job holds it from submit() on
-                extract_to(pane, zip_path, folder, false, strip);
-            });
-        });
-    } else {
-        // Somewhere picked. The picker is the pane's own window's (found here,
-        // on the frame thread): it was whatever window was in front when the
-        // worker got there -- another program's, switched to in that moment,
-        // was disabled for as long as the picker stayed up.
-        void* const owner = pane_hwnd(pane);
-        work::run("bridge: extract", [pane, zip_path, dir, owner] {
-            const fx::PathStr picked = sys::pick_folder(owner, FX_T("Extract to"), dir);
-            if (!picked.empty())
-                dil::post([pane, zip_path, picked] { extract_to(pane, zip_path, picked, true, false); });
-        });
-    }
 }
 
 // ---- batch rename, the properties editor --------------------------------------------------

@@ -39,8 +39,19 @@ const uint32_t kSized  = 2;   // a folder whose size (everything under it) is in
 const uint32_t kSizing = 4;   // a folder whose size is being added up
 const uint32_t kPartial = 8;  // ...and some folder under it could not be read: its size is a floor
 
+// A number no other Listing made in this run has (Listing::serial).
+inline uint64_t next_listing_serial()
+{
+    static std::atomic<uint64_t> next{ 1 };
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+
 struct Listing
 {
+    // Which listing this is: its address says so only while it lives -- the
+    // next one made may be given the same memory (src/marks.cpp's cache took
+    // a new search's listing for the one before it). A copy has its source's.
+    uint64_t             serial = next_listing_serial();
     fx::PathStr          dir;       // the folder, without a trailing separator (but "C:\")
     std::vector<Entry>   entries;
     std::vector<fx::Char> names;    // every name, one after the other, not terminated

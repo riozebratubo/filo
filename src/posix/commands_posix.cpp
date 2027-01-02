@@ -3,6 +3,7 @@
 #include "src/commands_os.h"
 
 #include "src/bridge_os.h"
+#include "src/cmdline.h"
 #include "src/posix/os_posix.h"
 
 #include "dil/runtime/dil.h"
@@ -31,50 +32,6 @@ namespace commands {
 namespace sys {
 
 namespace {
-
-// A line of parameters as its arguments: parted at blanks, what is between
-// double quotes kept whole (the quotes go), \" a quote, \\ before a quote a
-// backslash -- as the line was written by src/commands.cpp's expand().
-std::vector<std::string> arguments(const std::string& line)
-{
-    std::vector<std::string> out;
-    std::string              cur;
-    bool                     in_q = false, any = false;
-    for (size_t i = 0; i < line.size(); ++i) {
-        const char c = line[i];
-        if (c == '\\') {
-            size_t n = 0;
-            while (i + n < line.size() && line[i + n] == '\\')
-                ++n;
-            if (i + n < line.size() && line[i + n] == '"') {
-                cur.append(n / 2, '\\');
-                if (n % 2) {
-                    cur += '"';
-                    i += n;
-                } else
-                    i += n - 1;
-            } else {
-                cur.append(n, '\\');
-                i += n - 1;
-            }
-            any = true;
-        } else if (c == '"') {
-            in_q = !in_q;
-            any  = true;
-        } else if (!in_q && (c == ' ' || c == '\t')) {
-            if (any)
-                out.push_back(cur);
-            cur.clear();
-            any = false;
-        } else {
-            cur += c;
-            any = true;
-        }
-    }
-    if (any)
-        out.push_back(cur);
-    return out;
-}
 
 bool runs(const std::string& path)
 {
@@ -121,7 +78,7 @@ size_t start_lines(const PathStr& program, const PathStr& dir, const std::vector
 #endif
     size_t     failed      = 0;
     for (const PathStr& line : lines) {
-        std::vector<std::string> args = arguments(line);
+        std::vector<std::string> args = cmdline::arguments(line);
         std::vector<const char*> argv;
 #ifdef __APPLE__
         if (as_document) {
