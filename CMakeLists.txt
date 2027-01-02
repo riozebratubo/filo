@@ -37,7 +37,10 @@ set(FILO_SOURCES
     src/bridge_open.cpp
     src/bridge_marks.cpp
     src/bridge_zip.cpp
+    src/bridge_columns.cpp
+    src/bridge_items.cpp
     src/barorder.cpp
+    src/barkeys.cpp
     src/menuorder.cpp
     src/commands.cpp
     src/cmdline.cpp

@@ -29,5 +29,24 @@ PathStr expand(PathStr text, const std::vector<PathStr>& items, const PathStr& f
 // What quoted() and expand() write comes back as it was.
 std::vector<std::string> arguments(const std::string& line);
 
+// ---- Filo's own command line (main.cpp) ---------------------------------------
+//
+// What one of its arguments is. Other: an option that is not Filo's -- DIL's
+// own (--log, --hidden...) or the system's -- passed over without a word, as
+// ever. Mistyped: not an option, but one edit from one of Filo's, dashes and
+// case aside ("--allmin", "--mins", "--instance" with no name): `meant` is the
+// option as it is written. It was passed over like the others, and the
+// windows opened as if it had not been there.
+enum class Arg { Path, Min, AllMin, Instance, End, Help, Version, Other, Mistyped };
+struct Option
+{
+    Arg         kind  = Arg::Path;
+    const char* meant = "";
+};
+Option option_of(const std::string& argument);
+
+// What --help says (`version`: Filo's, on its first line).
+std::string help_text(const std::string& version);
+
 } // namespace cmdline
 } // namespace fx

@@ -41,6 +41,7 @@ const Def kDefs[] = {
     { "editPath",      "Type a path",                        "Ctrl+L",       "Alt+D" },
     { "find",          "Search this folder",                 "Ctrl+F",       "F3" },
     { "newWindow",     "New window",                         "Ctrl+N",       "" },
+    { "openNewWindow", "Open the selected folder in a new window", "",        "" },
     { "closeWindow",   "Close the window",                   "Ctrl+W",       "" },
     { "settings",      "Settings",                           "Ctrl+,",       "" },
     { "newFolder",     "New folder",                         "Ctrl+Shift+N", "" },
@@ -50,6 +51,10 @@ const Def kDefs[] = {
     { "editProps",     "Edit properties (dates, attributes)", "Alt+Return",  "Alt+Enter" },
     { "delete",        "Delete",                             "Delete",       "" },
     { "deleteForever", "Delete for good",                    "Shift+Delete", "" },
+    // In the bin (none where the system keeps no deleted items: offered()).
+    { "restore",       "Restore the selected items from the {bin}", "",       "" },
+    { "restoreWhole",  "Restore the whole deleted folder",   "",             "" },
+    { "emptyBin",      "Empty the {bin}",                    "",             "" },
     { "cut",           "Cut",                                "Ctrl+X",       "" },
     { "copy",          "Copy",                               "Ctrl+C",       "" },
     { "paste",         "Paste",                              "Ctrl+V",       "" },
@@ -58,6 +63,11 @@ const Def kDefs[] = {
     { "redo",          "Redo",                               "Ctrl+Y",       "Ctrl+Shift+Z" },
     { "selectAll",     "Select all",                         "Ctrl+A",       "" },
     { "compress",      "Compress to zip",                    "",             "" },
+    { "extractHere",   "Extract the selected zip here",      "",             "" },
+    { "extractTo",     "Extract the selected zip to a folder of its name", "", "" },
+    { "extractAsk",    "Extract the selected zip to...",     "",             "" },
+    { "hashes",        "Hashes of the selected file",        "",             "" },
+    { "computeHashes", "Compute hashes (Hash column)",       "",             "" },
     { "properties",    "Windows' Properties",                "",             "" },
     { "contextMenu",   "Open the menu of the selected items", "Menu",        "Shift+F10" },
     { "pin",           "Pin or unpin this folder",           "",             "" },
@@ -89,7 +99,11 @@ const Def kDefs[] = {
     { "toggleExt",     "Show or hide file extensions",       "",             "" },
     { "foldersFirst",  "Folders first, or mixed",            "",             "" },
     { "showOps",       "Show file operations",               "",             "" },
+    { "sizeStorage",   "Calculate folder sizes on this storage", "",          "" },
 };
+// (The last ten of those without a key were the menus' alone until review
+// round 6: "every action can be rebound" did not hold for them, and "Find an
+// action" did not find them. A name with "{bin}" is said in this system's word.)
 const int kCount = (int)(sizeof kDefs / sizeof *kDefs);
 
 // An action's two default keys on this system: the ones above, unless the
@@ -239,7 +253,7 @@ void publish(bool save)
         const auto k = keys_at(i);
         ui::KeyRow r;
         r.id          = kDefs[i].id;
-        r.label       = kDefs[i].label;
+        r.label       = os::worded(kDefs[i].label);
         r.main        = shown(k.first);     // (only read on the page: the boxes set a key by its codes)
         r.alt         = shown(k.second);
         r.isDefault   = k.first == def_main(i) && k.second == def_alt(i);
@@ -263,6 +277,7 @@ void publish(bool save)
             if (!(rows[i] == g_rows.rows()[i]))
                 g_rows.set((int)i, rows[i]);
     ui::KeyMap::set_serial(ui::KeyMap::serial() + 1);
+    cfg::keys_changed();   // the settings' hints that name an action's keys
     if (save) {
         g_save.cancel();
         g_unsaved = true;
@@ -433,7 +448,7 @@ std::vector<Action> actions()
         if (!offered(kDefs[i].id))
             continue;
         const auto k = keys_at(i);
-        out.push_back({ kDefs[i].id, kDefs[i].label,
+        out.push_back({ kDefs[i].id, os::worded(kDefs[i].label),
                         k.first + (k.second.empty() ? "" : (k.first.empty() ? "" : ", ") + k.second) });
     }
     return out;
@@ -442,7 +457,7 @@ std::vector<Action> actions()
 std::string label_of(const std::string& action)
 {
     const int i = index_of(action);
-    return i < 0 ? std::string() : kDefs[i].label;
+    return i < 0 ? std::string() : os::worded(kDefs[i].label);
 }
 
 bool offered(const std::string& action)

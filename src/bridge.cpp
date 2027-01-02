@@ -1676,8 +1676,6 @@ bool can_narrow(const Pane& p)
     return k == was.size();
 }
 
-void hash_soon(Pane& p, bool full = true);
-void resort(Pane& p);
 
 void show(Pane& p)
 {
@@ -5179,7 +5177,7 @@ const size_t kColSlots = 8;
 // they would take more -- at a large text size they took the whole of it, and
 // the name column stood at its 120 dp floor (text 28: 1,075 dp of Modified,
 // Type and Size in a window of 1,100).
-std::vector<std::pair<int, int>> default_cols(const Pane* fit = nullptr)
+std::vector<std::pair<int, int>> default_cols(const Pane* fit)
 {
     std::vector<std::pair<int, int>> out;
     std::vector<bool>                given;   // the setting gave this one its width
@@ -6516,12 +6514,24 @@ bool start()
     hashes::on_kept(&hashes_kept);
     g_no_state.dropRow  = -1;
     g_no_state.dropTree = -1;
-    // --instance=<name>: a Filo of its own beside the one in use.
-    for (const std::string& a : dil::platform::arguments())
-        if (a.compare(0, 11, "--instance=") == 0 && a.size() > 11) {
+    // --instance=<name>: a Filo of its own beside the one in use. --help and
+    // --version answer where Filo was started from and end, with no window
+    // (they were passed over, and a window opened). Up to a "--": what follows
+    // it are paths (src/cmdline.h).
+    for (const std::string& a : dil::platform::arguments()) {
+        const cmdline::Option o = cmdline::option_of(a);
+        if (o.kind == cmdline::Arg::End)
+            break;
+        if (o.kind == cmdline::Arg::Help || o.kind == cmdline::Arg::Version) {
+            os::say_out(o.kind == cmdline::Arg::Help ? cmdline::help_text(about::version())
+                                                     : "Filo " + about::version() + "\n");
+            return false;
+        }
+        if (o.kind == cmdline::Arg::Instance) {
             sys::name_instance(widen(a.substr(11)));
             g_named_instance = true;
         }
+    }
     // Another Filo is up (or coming up): it opens the window, and this one ends.
     if (!sys::be_the_instance(&requests_text))
         return false;
@@ -7705,170 +7715,7 @@ void refresh(int pane)
     refresh_drives();
 }
 
-// ---- the folder's columns ---------------------------------------------------------------
-
-void set_column_width(int pane, int column, int width)
-{
-    Pane* p = find(pane);
-    if (!p || column < 1 || column > (int)p->cols.size())
-        return;
-    width = width < 48 ? 48 : width > 900 ? 900 : width;
-    if (p->cols[(size_t)column - 1].second == width)
-        return;
-    p->cols[(size_t)column - 1].second = width;
-    keep_cols(*p);
-}
-
-void toggle_field(int pane, int field)
-{
-    Pane* p = find(pane);
-    if (!p || field < 1 || (field > 6 && field != (int)SortKey::Mark))
-        return;
-    bool was = false;
-    for (size_t i = 0; i < p->cols.size(); ++i)
-        if (p->cols[i].first == field) {
-            p->cols.erase(p->cols.begin() + (ptrdiff_t)i);
-            was = true;
-            break;
-        }
-    if (!was)
-        p->cols.push_back({ field, default_width(field) });
-    keep_cols(*p);
-    rows_again(*p);
-}
-
-// The Hash column on (in the settings' algorithm, last) or off.
-void toggle_hash(int pane)
-{
-    Pane* p = find(pane);
-    if (!p)
-        return;
-    bool was = false;
-    for (size_t i = 0; i < p->cols.size(); ++i)
-        if (is_hash_field(p->cols[i].first)) {
-            p->cols.erase(p->cols.begin() + (ptrdiff_t)i);
-            was = true;
-            break;
-        }
-    if (!was) {
-        const int algo  = cfg::i("hashes.algorithm");
-        const int field = hashes::field_of(algo >= 0 && algo < hashes::kAlgos ? algo : 0);
-        p->cols.push_back({ field, default_width(field) });
-    }
-    keep_cols(*p);
-    rows_again(*p);
-    if (was && is_hash_field((int)p->sort.key))
-        sort_by_field(pane, 0);   // (sorted by what is no longer there: by name)
-    hash_soon(*p);
-}
-
-// The Hash column in another algorithm (field 7..10): put where it is, or last.
-void set_hash_field(int pane, int field)
-{
-    Pane* p = find(pane);
-    if (!p || !is_hash_field(field))
-        return;
-    bool placed = false;
-    for (auto& c : p->cols)
-        if (is_hash_field(c.first)) {
-            if (c.first == field)
-                return;
-            c      = { field, default_width(field) };
-            placed = true;
-        }
-    if (!placed)
-        p->cols.push_back({ field, default_width(field) });
-    keep_cols(*p);
-    rows_again(*p);
-    if (is_hash_field((int)p->sort.key) && (int)p->sort.key != field) {
-        p->sort.key = (SortKey)field;
-        say_sort(*p);
-        session::set_sort(p->path, field, p->sort.descending);
-    }
-    hash_soon(*p);
-}
-
-void move_column(int pane, int column, int by)
-{
-    Pane* p = find(pane);
-    const int to = column + by;
-    if (!p || column < 1 || column > (int)p->cols.size() || to < 1 || to > (int)p->cols.size())
-        return;
-    std::swap(p->cols[(size_t)column - 1], p->cols[(size_t)to - 1]);
-    keep_cols(*p);
-    rows_again(*p);
-}
-
-void reset_layout(int pane)
-{
-    Pane* p = find(pane);
-    if (!p)
-        return;
-    session::forget_layout(p->path);
-    p->cols = default_cols(p);
-    say_cols(*p);
-    const int key      = cfg::i("list.sort");
-    p->sort.key        = (SortKey)(key < 0 || key > kLastField ? 0 : key);
-    p->sort.descending = cfg::b("list.sortDescending");
-    say_sort(*p);
-    rows_again(*p);
-    resort(*p);
-}
-
-void layout_as_default(int pane)
-{
-    Pane* p = find(pane);
-    if (!p)
-        return;
-    std::string text;
-    for (const auto& c : p->cols) {
-        if (!text.empty())
-            text += ", ";
-        text += std::string(kFieldNames[c.first]) + "=" + std::to_string(c.second);
-    }
-    cfg::set_text("view.columns", text, "column header: make default");
-    // (The setting has no hash and no mark: by name then.)
-    cfg::set_int("list.sort", is_hash_field((int)p->sort.key) || p->sort.key == SortKey::Mark ? 0 : (int)p->sort.key,
-                 "column header: make default");
-    cfg::set_bool("list.sortDescending", p->sort.descending, "column header: make default");
-}
-
-// `column` is the table's: 0 the name, then the folder's columns in their order.
-void sort_by(int pane, int column)
-{
-    Pane* p = find(pane);
-    if (!p || column < 0 || column > (int)p->cols.size())
-        return;
-    const int key = column == 0 ? 0 : p->cols[(size_t)column - 1].first;
-    if ((int)p->sort.key == key)
-        sort_reverse(pane);
-    else
-        sort_by_field(pane, key);
-}
-
-void sort_by_field(int pane, int field)
-{
-    Pane* p = find(pane);
-    if (!p || field < 0 || field > kLastField || (int)p->sort.key == field)
-        return;
-    p->sort.key = (SortKey)field;
-    // Newest and largest first is what those fields are sorted for.
-    p->sort.descending = field == (int)SortKey::Modified || field == (int)SortKey::Size || field == (int)SortKey::Created;
-    say_sort(*p);
-    session::set_sort(p->path, (int)p->sort.key, p->sort.descending);
-    resort(*p);
-}
-
-void sort_reverse(int pane)
-{
-    Pane* p = find(pane);
-    if (!p)
-        return;
-    p->sort.descending = !p->sort.descending;
-    say_sort(*p);
-    session::set_sort(p->path, (int)p->sort.key, p->sort.descending);
-    resort(*p);
-}
+// (The folder's columns and its sort: src/bridge_columns.cpp.)
 
 namespace impl {
 
@@ -8900,7 +8747,7 @@ void reread_unwatched()
 // After an operation in `pane`: the cursor goes to `name` there, once the
 // list has it.
 // `full`: its whole path, when known (the search's results hold one name in many folders).
-ops::Done after(int pane, fx::PathStr name, bool then_rename, fx::PathStr full = fx::PathStr())
+ops::Done after(int pane, fx::PathStr name, bool then_rename, fx::PathStr full)
 {
     return [pane, name, then_rename, full](bool ok) {
         if (Pane* p = find(pane)) {
@@ -9084,7 +8931,7 @@ bool is_within(const fx::PathStr& path, const fx::PathStr& folder) { return path
 
 // Copies or moves `paths` into `dest`: a job, queued with others on its disks.
 void transfer_into(int pane, const std::vector<fx::PathStr>& paths, const fx::PathStr& dest, bool move,
-                   std::function<void(bool)> then, bool restoring = false)
+                   std::function<void(bool)> then, bool restoring)
 {
     if (paths.empty() || dest.empty())
         return;
@@ -9160,233 +9007,7 @@ bool device_folder(const fx::PathStr& path)
 
 } // namespace impl
 
-void new_item(int pane, bool folder)
-{
-    Pane* p = find(pane);
-    if (!p)
-        return;
-    // (The buttons and keys are off there, PaneState.canMake; the palette's
-    // actions are not, and did nothing without a word.)
-    if (!can_make_in(p->path)) {
-        note(pane, "Nothing can be made here", 4000);
-        return;
-    }
-    fx::PathStr stem = widen(cfg::s(folder ? "ops.newFolder" : "ops.newFile")), ext;
-    if (stem.empty())
-        stem = folder ? FX_T("New folder") : FX_T("New file.txt");
-    const size_t dot = folder ? fx::PathStr::npos : stem.find_last_of(FX_T('.'));
-    if (dot != fx::PathStr::npos && dot > 0) {
-        ext = stem.substr(dot);
-        stem.erase(dot);
-    }
-    const fx::PathStr dir = p->path;
-    dil::log_info("filo", "new %s asked in %s", folder ? "folder" : "file", narrow(dir).c_str());
-    ops::new_free_item(dir, stem, ext, folder, [pane, dir, folder](bool ok, const fx::PathStr& name) {
-        dil::log_info("filo", "new item %s: %s", narrow(name).c_str(), ok ? "made" : "failed");
-        if (ok) {
-            journal::Step s;
-            s.what      = journal::What::NewItem;
-            s.is_folder = folder;
-            s.pairs.push_back({ fx::PathStr(), join(dir, name.data(), (int)name.size()), {} });
-            journal::add(std::move(s));
-        }
-        // Its name typed in the window -- when it is still on that folder.
-        const Pane* q = find(pane);
-        after(pane, q && q->path == dir ? name : fx::PathStr(), true)(ok);
-    });
-}
-
-void rename(int pane, int row, const std::string& new_name)
-{
-    Pane* p = find(pane);
-    if (!p || row < 0 || row >= (int)p->order.size() || bin::in_bin(p->path))
-        return;
-    if (!can_make_in(p->path)) {
-        cant_change(pane);   // a drive of This PC: its label, through the shell, was journaled as a rename to a bare name
-        return;
-    }
-    fx::PathStr name = widen(new_name);
-    while (!name.empty() && (name.back() == FX_T(' ') || name.back() == FX_T('.')))
-        name.pop_back();
-    // What the list shows: the folder's listing, or what a search of the
-    // subfolders found (the row is one of *its* entries -- read from the
-    // folder's own listing, it was another entry or none at all).
-    const Listing& l = shown(*p);
-    if (p->order[(size_t)row] >= l.entries.size())
-        return;
-    const Entry&   e = l.entries[p->order[(size_t)row]];
-    // Typed without its extension when they are not shown: it keeps the one it has.
-    if (!name.empty() && !Listing::is_dir(e) && e.ext > 0 && e.ext < e.len && !g_show_ext)
-        name.append(l.name(e) + e.ext, (size_t)(e.len - e.ext));
-    if (name.empty() || name == fx::PathStr(l.name(e), e.len))
-        return;
-    // Said: the editor closed, the name stayed, and nothing told why. (A
-    // device's name -- "nul", "COM1.txt" -- and a control character pasted
-    // in went to the shell's engine, which put up an error box of its own;
-    // batch rename refused them in its list. A phone takes a device's name.)
-    const std::string why = bad_name_why(name, !mtp::is_mtp(p->path));
-    if (!why.empty()) {
-        note(pane, "Not renamed: " + why, 6000);
-        return;
-    }
-    rename_to(pane, paths_of(*p, { row })[0], name);
-}
-
-void remove(int pane, const std::vector<int>& rows, bool permanent)
-{
-    Pane* p = find(pane);
-    if (!p || rows.empty())
-        return;
-    // In the bin, for good: its entries through the bin (their records go
-    // too), what is inside a deleted folder straight off the disk.
-    if (bin::is_top(p->path)) {
-        bin::purge(paths_of(*p, rows), purged(pane));
-        return;
-    }
-    if (bin::in_bin(p->path))
-        permanent = true;
-    else if (!can_make_in(p->path)) {
-        cant_change(pane);   // (a drive of This PC went to the Recycle Bin's job)
-        return;
-    }
-    remove_these(pane, paths_of(*p, rows), permanent);
-}
-
-void copy(int pane, const std::vector<int>& rows, bool cut)
-{
-    Pane* p = find(pane);
-    if (!p || rows.empty() || bin::in_bin(p->path))
-        return;
-    // A drive, a share or a device's storage is copied, never cut (moved).
-    if (cut && !can_make_in(p->path)) {
-        cant_change(pane);
-        return;
-    }
-    clip_these(paths_of(*p, rows), cut);
-}
-
-// Escape after a cut (as Explorer): nothing is cut any longer, the rows are
-// drawn as they were, and the clipboard -- while it still holds what was cut
-// -- is emptied, so a later Paste does not move them after all.
-void cancel_cut()
-{
-    if (g_cut.empty())
-        return;
-    if (ops::clip_serial() == g_cut_serial)
-        ops::clip_clear();
-    g_cut.clear();
-    cut_changed();
-}
-
-void restore(int pane, const std::vector<int>& rows)
-{
-    Pane* p = find(pane);
-    if (!p || rows.empty())
-        return;
-    const std::vector<fx::PathStr> paths = paths_of(*p, rows);
-    if (bin::is_top(p->path)) {
-        bin::restore(paths, [pane](bool) { refresh(pane); });
-        return;
-    }
-    if (!bin::in_bin(p->path))
-        return;
-    // Inside a deleted folder: each item back to where the folder was, at its
-    // place inside it, the folders on the way made; the rest stays in the bin.
-    // A clash is the copy engine's usual question.
-    std::map<fx::PathStr, std::vector<fx::PathStr>>   by_dest;
-    std::unordered_map<fx::PathStr, fx::PathStr>      origins;   // a bin entry -> where it was (its record is read once)
-    // One whose record cannot be read is left out and said; the others are
-    // still restored (the first such item stopped the whole restore).
-    size_t unknown = 0;
-    for (const fx::PathStr& path : paths) {
-        const fx::PathStr  entry = bin::entry_of(path);
-        fx::PathStr        from;
-        if (!entry.empty()) {
-            const auto known = origins.find(entry);
-            from = known != origins.end() ? known->second : (origins[entry] = bin::original_of(entry));
-        }
-        if (from.empty()) {
-            ++unknown;
-            continue;
-        }
-        const fx::PathStr to = from + path.substr(entry.size());
-        by_dest[parent_of(to)].push_back(path);
-    }
-    if (unknown > 0)
-        note(pane, unknown == paths.size()
-                       ? std::string("Where it was deleted from is not known: nothing was restored")
-                       : (unknown == 1 ? std::string("1 item was") : std::to_string(unknown) + " items were") +
-                             os::worded(" left in the {bin}: where it was deleted from is not known"),
-             6000);
-    // The folders on the way are made off the frame thread (the place it was
-    // deleted from may be a share that answers after seconds), each noted when
-    // it was not there; a restore that does not finish (cancelled, failed)
-    // takes those away again while they are still empty -- they stayed, empty.
-    for (auto& d : by_dest) {
-        const fx::PathStr               dest  = d.first;
-        const std::vector<fx::PathStr>  items = d.second;
-        work::run("bridge: restore", [pane, dest, items] {
-            std::vector<fx::PathStr> made;    // deepest first
-            for (fx::PathStr f = dest; !f.empty(); f = parent_of(f)) {
-                if (os::attrs(long_path(f)) != os::kAttrNone)
-                    break;
-                made.push_back(f);
-                if (is_root(f))
-                    break;
-            }
-            const bool ok = make_folders(dest);
-            dil::post([pane, dest, items, made, ok] {
-                if (!ok) {
-                    note(pane, "Could not make " + narrow(dest), 4000);
-                    return;
-                }
-                transfer_into(pane, items, dest, true, [made](bool done) {
-                    if (done || made.empty())
-                        return;
-                    work::run("bridge: restore", [made] {
-                        for (const fx::PathStr& f : made)    // (only an empty folder goes)
-                            if (!os::remove_dir(long_path(f)))
-                                break;
-                    });
-                }, true);
-            });
-        });
-    }
-}
-
-void restore_whole(int pane)
-{
-    Pane* p = find(pane);
-    if (!p || bin::is_top(p->path) || !bin::in_bin(p->path))
-        return;
-    // The deleted folder the window is in (or is): put back whole by the bin,
-    // and the window goes back to the bin, the folder shown being gone.
-    const fx::PathStr entry = bin::entry_of(p->path + FX_SEP FX_T("_"));
-    if (entry.empty())
-        return;
-    // Out of the folder first: the window's watch holds a handle inside it,
-    // and Windows will not move a folder while one is open. The watch thread
-    // lets go a moment later: the restore waits for the folder shown to be free.
-    const fx::PathStr shown_dir = p->path;
-    go(pane, narrow(fx::PathStr(shellfolder::kRecycleBin)));
-    bin::restore({ entry }, [pane](bool ok) {
-        if (!ok)
-            note(pane, "The folder was not restored", 4000);
-        refresh(pane);
-    }, long_path(shown_dir));
-}
-
-void empty_bin(int pane)
-{
-    Pane* p = find(pane);
-    if (!p || !bin::is_top(p->path))
-        return;
-    bin::empty([pane](bool ok) {
-        if (!ok)
-            note(pane, os::worded("The {bin} could not be emptied completely (an item in use, or no access)"), 6000);
-        refresh(pane);
-    });
-}
+// (New, rename, delete, cut and copy, restore, empty the bin: src/bridge_items.cpp.)
 
 // ---- drag and drop (src/dnd.h) ------------------------------------------------------
 
@@ -10594,7 +10215,7 @@ void copy_path_text(int pane, const std::string& path)
 void rename_path(int pane, const std::string& path, const std::string& new_name)
 {
     fx::PathStr name = widen(new_name);
-    while (!name.empty() && (name.back() == FX_T(' ') || name.back() == FX_T('.')))
+    while (fx::kDrivePaths && !name.empty() && (name.back() == FX_T(' ') || name.back() == FX_T('.')))   // (as rename())
         name.pop_back();
     const fx::PathStr from = widen(path);
     if (!plain_folder(from) || name.empty() || name == leaf_name(from))

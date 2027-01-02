@@ -555,6 +555,10 @@ bool remove_dir(const PathStr& path);
 bool rename(const PathStr& from, const PathStr& to);
 bool copy_file(const PathStr& from, const PathStr& to, bool keep = false);
 bool append_file(const PathStr& path, const std::string& text);
+// `text` (UTF-8) said where the program was started from: its standard output,
+// or -- a program with windows has none on Windows -- the console of the
+// program that started it, when there is one. Nowhere to say it: not said.
+void say_out(const std::string& text);
 
 // What the system says of an error number, in its own words and the user's
 // language, with nothing after its last letter or stop ("error 1234" when it

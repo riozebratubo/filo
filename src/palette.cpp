@@ -476,6 +476,13 @@ void set_query(int pane, const std::string& text)
     if (!acts && typed.size() > 2 && (fx::kDrivePaths && typed[1] == FX_T(':')) && typed[2] != fx::kSep &&
         ((typed[0] >= FX_T('A') && typed[0] <= FX_T('Z')) || (typed[0] >= FX_T('a') && typed[0] <= FX_T('z'))))
         typed.insert(2, 1, fx::kSep);
+    // "~" and "~/x", where a path starts at "/": the home folder, as the path
+    // box takes them. (It was a folder called "~" in the folder shown.)
+    if (!acts && !fx::kDrivePaths && !typed.empty() && typed[0] == FX_T('~') && (typed.size() == 1 || typed[1] == fx::kSep)) {
+        const fx::PathStr home = os::known_folder(os::Folder::Home);
+        if (!home.empty())
+            typed = home + typed.substr(1);
+    }
     const uint32_t gen  = ++g_asked[pane];
     const uint32_t hide = bridge::hide_attributes();
     // A path: its folder is listed off the frame thread (a share that is not
@@ -487,7 +494,11 @@ void set_query(int pane, const std::string& text)
         // to start from. It was listed from Filo's own current folder, which
         // nobody sees, and the pick then went elsewhere (or nowhere).
         const fx::PathStr  base     = bridge::folder_path(pane);
-        const bool         absolute = (typed.size() >= 2 && (fx::kDrivePaths && typed[1] == FX_T(':'))) || typed.compare(0, 2, FX_T("\\\\")) == 0;
+        // (Where paths are one tree, one that starts at "/" is whole: taken for
+        // a relative one, "/usr" typed in the Trash or on the computer's page
+        // listed nothing and Enter did nothing.)
+        const bool         absolute = fx::kDrivePaths ? (typed.size() >= 2 && typed[1] == FX_T(':')) || typed.compare(0, 2, FX_T("\\\\")) == 0
+                                                      : typed[0] == fx::kSep;
         if (base.empty() && !absolute) {
             g_pending.erase(pane);
             std::vector<Hit> none;

@@ -1852,6 +1852,62 @@ BrowserWindow : Window {
             Ops.show()
         } else if id == "contextMenu" {
             win.keyMenu()
+        } else if id == "openNewWindow" {
+            // What only the menus did (on the row they were opened on), by a
+            // key or the palette: on the selection, and said when it is not
+            // what the action takes -- nothing happened, without a word.
+            let rows = win.selection()
+            if rows.length == 1 && Fx.rowIsFolder(win.pane, rows[0]) {
+                Fx.openInNewWindow(win.pane, rows[0])
+            } else {
+                Fx.sayNote(win.pane, dTr("Open in new window: select one folder first"))
+            }
+        } else if id == "extractHere" || id == "extractTo" || id == "extractAsk" {
+            let rows = win.selection()
+            if rows.length == 1 && Fx.rowIsZip(win.pane, rows[0]) && !win.st.inBin && !win.st.onDevice {
+                Fx.extract(win.pane, rows[0], id == "extractHere" ? 0 : id == "extractTo" ? 1 : 2)
+            } else {
+                Fx.sayNote(win.pane, dTr("Extract: select one zip file in a disk's folder first"))
+            }
+        } else if id == "hashes" {
+            let rows = win.selection()
+            if rows.length == 1 && !Fx.rowIsFolder(win.pane, rows[0]) && !win.st.inBin && !win.st.onDevice {
+                Fx.hashes(win.pane, [rows[0]])
+            } else {
+                Fx.sayNote(win.pane, dTr("Hashes: select one file in a disk's folder first"))
+            }
+        } else if id == "computeHashes" {
+            let rows = win.selection()
+            if win.hashField == 0 || win.st.inBin || win.st.onDevice {
+                Fx.sayNote(win.pane, dTr("Compute hashes: this folder's details view has no Hash column"))
+            } else if rows.length > 0 {
+                Fx.computeHashes(win.pane, rows)
+            }
+        } else if id == "restore" {
+            let rows = win.selection()
+            if !win.st.inBin {
+                Fx.sayNote(win.pane, dTr("Restore is for deleted items: open the %1 first").arg(Words.bin))
+            } else if rows.length > 0 {
+                Fx.restore(win.pane, rows)
+            }
+        } else if id == "restoreWhole" {
+            if win.st.inBin && !win.st.binTop {
+                Fx.restoreWhole(win.pane)
+            } else {
+                Fx.sayNote(win.pane, dTr("Restore whole folder is for a deleted folder opened from the %1").arg(Words.bin))
+            }
+        } else if id == "emptyBin" {
+            if win.st.binTop {
+                win.askEmptyBin()
+            } else {
+                Fx.sayNote(win.pane, dTr("Empty the %1: open it first").arg(Words.bin))
+            }
+        } else if id == "sizeStorage" {
+            if win.st.onStorage {
+                Fx.sizeStorage(win.pane)
+            } else {
+                Fx.sayNote(win.pane, dTr("Folder sizes of a storage: open a phone's or camera's storage first"))
+            }
         }
     }
 
@@ -2059,6 +2115,17 @@ BrowserWindow : Window {
     Shortcut { sequences: KeyMap.of("toggleExt", KeyMap.serial); enabled: !win.typing; onActivated: { win.runAction("toggleExt") } }
     Shortcut { sequences: KeyMap.of("foldersFirst", KeyMap.serial); enabled: !win.typing; onActivated: { win.runAction("foldersFirst") } }
     Shortcut { sequences: KeyMap.of("showOps", KeyMap.serial); enabled: !win.typing || !KeyMap.editsText("showOps", KeyMap.serial); onActivated: { win.runAction("showOps") } }
+    // What only the menus did until they were actions too (no keys of their own: the Keys page gives them).
+    Shortcut { sequences: KeyMap.of("openNewWindow", KeyMap.serial); enabled: !win.typing; onActivated: { win.runAction("openNewWindow") } }
+    Shortcut { sequences: KeyMap.of("extractHere", KeyMap.serial); enabled: !win.typing; onActivated: { win.runAction("extractHere") } }
+    Shortcut { sequences: KeyMap.of("extractTo", KeyMap.serial); enabled: !win.typing; onActivated: { win.runAction("extractTo") } }
+    Shortcut { sequences: KeyMap.of("extractAsk", KeyMap.serial); enabled: !win.typing; onActivated: { win.runAction("extractAsk") } }
+    Shortcut { sequences: KeyMap.of("hashes", KeyMap.serial); enabled: !win.typing; onActivated: { win.runAction("hashes") } }
+    Shortcut { sequences: KeyMap.of("computeHashes", KeyMap.serial); enabled: !win.typing; onActivated: { win.runAction("computeHashes") } }
+    Shortcut { sequences: KeyMap.of("restore", KeyMap.serial); enabled: !win.typing; onActivated: { win.runAction("restore") } }
+    Shortcut { sequences: KeyMap.of("restoreWhole", KeyMap.serial); enabled: !win.typing; onActivated: { win.runAction("restoreWhole") } }
+    Shortcut { sequences: KeyMap.of("emptyBin", KeyMap.serial); enabled: !win.typing; onActivated: { win.runAction("emptyBin") } }
+    Shortcut { sequences: KeyMap.of("sizeStorage", KeyMap.serial); enabled: !win.typing; onActivated: { win.runAction("sizeStorage") } }
     // Escape: in the search field, closes the bar and keeps the search; elsewhere, ends it.
     Shortcut {
         sequence: "Escape"
@@ -4872,7 +4939,8 @@ BrowserWindow : Window {
             x: 6
             y: 5
             glyph: ""
-            tip: dTr("Save or discard the bar's changes (Ctrl+S saves, Escape discards)")
+            // (The key as this system writes it: a Mac's signs, KeyMap.shown.)
+            tip: dTr("Save or discard the bar's changes (%1 saves, Escape discards)").arg(KeyMap.shown("Ctrl+S"))
             onTapped: { appMenu.popup(bMenuPin, 0, bMenuPin.height + 4) }
         }
     }

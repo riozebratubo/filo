@@ -16,10 +16,18 @@ if [ ! -x "$dil/build.sh" ]; then
     echo "build.sh: no DIL checkout at $dil (set DIL_ROOT)" >&2
     exit 1
 fi
-if [ $# -eq 0 ]; then
+# No --platform among the arguments: this system's, whatever else was given.
+# (It was added only when there were no arguments at all: "./build.sh --dmg"
+# and "./build.sh --run" went to DIL's build with no platform -- its default,
+# Android -- and a Mac's was neither signed nor made into a disk image.)
+given=0
+for a in "$@"; do
+    [ "$a" = --platform ] && given=1
+done
+if [ "$given" = 0 ]; then
     case "$(uname -s)" in
-        Darwin) set -- --platform macos ;;
-        *) set -- --platform linux ;;
+        Darwin) set -- --platform macos "$@" ;;
+        *) set -- --platform linux "$@" ;;
     esac
 fi
 

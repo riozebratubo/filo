@@ -536,6 +536,12 @@ bool read_file(const PathStr& path, std::string& out, int64_t limit, unsigned fl
     return true;
 }
 
+void say_out(const std::string& text)
+{
+    fputs(text.c_str(), stdout);
+    fflush(stdout);
+}
+
 bool append_file(const PathStr& path, const std::string& text)
 {
     const int fd = ::open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0666);

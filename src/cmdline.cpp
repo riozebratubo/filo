@@ -191,5 +191,102 @@ std::vector<std::string> arguments(const std::string& line)
     return out;
 }
 
+namespace {
+
+// An option's letters: what follows "--" up to a '=', the dashes out, small.
+std::string letters_of(const std::string& a)
+{
+    std::string out;
+    for (size_t i = 2; i < a.size() && a[i] != '='; ++i)
+        if (a[i] != '-')
+            out += a[i] >= 'A' && a[i] <= 'Z' ? (char)(a[i] - 'A' + 'a') : a[i];
+    return out;
+}
+
+// The same, or one letter changed, left out or put in.
+bool near(const std::string& a, const std::string& b)
+{
+    const size_t n = a.size(), m = b.size();
+    if ((n > m ? n - m : m - n) > 1)
+        return false;
+    size_t i = 0, j = 0;
+    bool   edited = false;
+    while (i < n && j < m) {
+        if (a[i] == b[j]) {
+            ++i;
+            ++j;
+            continue;
+        }
+        if (edited)
+            return false;
+        edited = true;
+        if (n > m)
+            ++i;
+        else if (m > n)
+            ++j;
+        else {
+            ++i;
+            ++j;
+        }
+    }
+    return !edited || (i == n && j == m);
+}
+
+} // namespace
+
+Option option_of(const std::string& a)
+{
+    Option o;
+    if (a.compare(0, 2, "--") != 0)
+        return o;
+    if (a == "--")
+        o.kind = Arg::End;
+    else if (a == "--min")
+        o.kind = Arg::Min;
+    else if (a == "--all-min")
+        o.kind = Arg::AllMin;
+    else if (a == "--help")
+        o.kind = Arg::Help;
+    else if (a == "--version")
+        o.kind = Arg::Version;
+    else if (a.compare(0, 11, "--instance=") == 0 && a.size() > 11)
+        o.kind = Arg::Instance;
+    else {
+        static const struct
+        {
+            const char* letters;
+            const char* meant;
+        } kOwn[] = { { "min", "--min" },
+                     { "allmin", "--all-min" },
+                     { "instance", "--instance=<name>" },
+                     { "help", "--help" },
+                     { "version", "--version" } };
+        o.kind = Arg::Other;
+        const std::string letters = letters_of(a);
+        for (const auto& own : kOwn)
+            if (near(letters, own.letters)) {
+                o.kind  = Arg::Mistyped;
+                o.meant = own.meant;
+                break;
+            }
+    }
+    return o;
+}
+
+std::string help_text(const std::string& version)
+{
+    return "Filo " + version + ", a file explorer.\n"
+           "\n"
+           "  filo [options] [--] [folder or file]...\n"
+           "\n"
+           "  <folder>             a window on it (several: a window each)\n"
+           "  <file>               its folder, with the file selected\n"
+           "  --min <path>         that one opens minimized\n"
+           "  --all-min            every one opens minimized\n"
+           "  --instance=<name>    a Filo of its own beside the one that runs\n"
+           "  --                   what follows are paths, whatever they begin with\n"
+           "  --help, --version    this text, the version\n";
+}
+
 } // namespace cmdline
 } // namespace fx

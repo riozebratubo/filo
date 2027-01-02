@@ -150,3 +150,52 @@ DIL_TEST(Expand, nothing_selected_is_the_folder_and_a_value_is_never_read_again)
     // What is no placeholder stays as written.
     VERIFY(expand(FX_T("{nothing} {"), {}, FX_T("C:\\d")) == FX_T("{nothing} {"));
 }
+
+// ---- Filo's own command line -------------------------------------------------
+
+using fx::cmdline::Arg;
+using fx::cmdline::option_of;
+
+DIL_TEST(Options, filos_own_are_told)
+{
+    VERIFY(option_of("D:\\photos").kind == Arg::Path);
+    VERIFY(option_of("-x").kind == Arg::Path);   // (one dash: a name)
+    VERIFY(option_of("--").kind == Arg::End);
+    VERIFY(option_of("--min").kind == Arg::Min);
+    VERIFY(option_of("--all-min").kind == Arg::AllMin);
+    VERIFY(option_of("--help").kind == Arg::Help);
+    VERIFY(option_of("--version").kind == Arg::Version);
+    VERIFY(option_of("--instance=test").kind == Arg::Instance);
+}
+
+DIL_TEST(Options, a_slip_of_one_of_them_is_said_with_what_was_meant)
+{
+    const struct
+    {
+        const char* typed;
+        const char* meant;
+    } slips[] = { { "--allmin", "--all-min" },   { "--all_min", "--all-min" }, { "--All-Min", "--all-min" },
+                  { "--mins", "--min" },         { "--mn", "--min" },          { "--instance", "--instance=<name>" },
+                  { "--instance=", "--instance=<name>" }, { "--hlp", "--help" }, { "--versio", "--version" } };
+    for (const auto& s : slips) {
+        const fx::cmdline::Option o = option_of(s.typed);
+        VERIFY(o.kind == Arg::Mistyped);
+        VERIFY(std::string(o.meant) == s.meant);
+    }
+}
+
+DIL_TEST(Options, another_programs_are_passed_over)
+{
+    // DIL's own and the system's: none of them is near one of Filo's.
+    for (const char* a : { "--log", "--hidden", "--console", "--menu", "--hover", "--size", "--shot", "--title", "--type",
+                           "--text=x", "--info", "--warp", "--wheel", "--renderer", "--backend", "--click", "--unregister",
+                           "--dil-task", "--log-input", "--orientation", "--something-else" })
+        VERIFY(option_of(a).kind == Arg::Other);
+}
+
+DIL_TEST(Options, the_help_names_every_option)
+{
+    const std::string help = fx::cmdline::help_text("9.8.7");
+    for (const char* word : { "9.8.7", "--min", "--all-min", "--instance=", "--help", "--version", " -- " })
+        VERIFY(help.find(word) != std::string::npos);
+}

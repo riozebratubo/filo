@@ -77,6 +77,11 @@ bool device_name(const fx::PathStr& name)
 
 std::string bad_name_why(const fx::PathStr& name, bool disk)
 {
+    // The two names every folder has, on every system: said here, as batch
+    // rename says them (name_refused()) -- where a name may end in a dot they
+    // went on to the system, whose refusal named no reason.
+    if (name == FX_T(".") || name == FX_T(".."))
+        return "\"" + narrow(name) + "\" is the folder itself or the one above it, not a name";
     // Where paths are one tree, a name is refused only its separator (and a
     // control character: the system would take one, and nothing shows it).
     if (!fx::kDrivePaths) {

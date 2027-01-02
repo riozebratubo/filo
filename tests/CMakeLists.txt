@@ -10,8 +10,10 @@
 #   ctest --test-dir build/tests -C Release -L dil --output-on-failure
 #
 # What is tested so far is Filo's logic that needs no window and none of
-# DIL's runtime around it: names compared, folded and matched, and how work
-# off the frame thread is started. See tests/README.md for what to add next.
+# DIL's runtime around it: names compared, folded and matched; a command's
+# line and Filo's own; batch rename's names; a zip entry's name made safe; the
+# undo journal's lists; the top bar's order; and how work off the frame thread
+# is started. tests/README.md has the table, and what to add next.
 # Windows only for now: the sources under test are listed with src/win/.
 cmake_minimum_required(VERSION 3.22)
 
@@ -84,6 +86,12 @@ dil_add_test(journal_steps_test
     INCLUDES "${FILO}"
     DEFINES  NOMINMAX WIN32_LEAN_AND_MEAN
     LIBS     ${FILO_NAMES_LIBS})
+
+# The top bar's order: the default, a saved order brought up to the pieces
+# there are, the edits of one (src/barkeys.cpp).
+dil_add_test(barkeys_test
+    SOURCES  barkeys_test.cpp "${FILO}/src/barkeys.cpp"
+    INCLUDES "${FILO}")
 
 # Work off the frame thread: started, counted, the kept kind waited for at the
 # end, none started after it (src/work.cpp).

@@ -530,6 +530,30 @@ bool copy_file(const PathStr& from, const PathStr& to, bool keep)
     return ::CopyFileW(from.c_str(), to.c_str(), keep ? TRUE : FALSE) != FALSE;
 }
 
+void say_out(const std::string& text)
+{
+    // Handed a file or a pipe ("filo --version > v.txt"): its bytes, as they are.
+    HANDLE out  = ::GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD  mode = 0, n = 0;
+    if (out && out != INVALID_HANDLE_VALUE && ::GetFileType(out) != FILE_TYPE_UNKNOWN && !::GetConsoleMode(out, &mode)) {
+        ::WriteFile(out, text.data(), (DWORD)text.size(), &n, nullptr);
+        return;
+    }
+    // Else the console Filo was started from, if it was from one (its prompt
+    // is back already: a program with windows is not waited for).
+    if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::GetLastError() != ERROR_ACCESS_DENIED)
+        return;
+    out = ::CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (out == INVALID_HANDLE_VALUE)
+        return;
+    const std::string  said = "\n" + text;
+    std::wstring       wide((size_t)::MultiByteToWideChar(CP_UTF8, 0, said.data(), (int)said.size(), nullptr, 0), L'\0');
+    if (!wide.empty())
+        ::MultiByteToWideChar(CP_UTF8, 0, said.data(), (int)said.size(), &wide[0], (int)wide.size());
+    ::WriteConsoleW(out, wide.data(), (DWORD)wide.size(), &n, nullptr);
+    ::CloseHandle(out);
+}
+
 bool append_file(const PathStr& path, const std::string& text)
 {
     HANDLE h = ::CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,

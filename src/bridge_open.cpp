@@ -48,16 +48,32 @@ void request_windows(const std::vector<std::string>& requests)
 // second Filo hands over ('?' is in no path): said in the window, not opened.
 const char kMissingMark[] = "?not-there:";
 
+// Before a mistyped option among the paths that are not there (window_requests()):
+// a control character, which is in no path anyone names.
+const char kOptionMark = '\x01';
+
 // The paths named on the command line that are not there, said in the window
 // in front once the windows asked for are up: they were left out without a
 // word, and "filo D:\typo" opened the Start folder as if that had been asked.
-void say_missing(const std::vector<std::string>& missing)
+// A mistyped option among them (behind kOptionMark) is said the same way:
+// "--allmin" was passed over, and the windows opened as if it had not been there.
+void say_missing(const std::vector<std::string>& all)
 {
-    if (missing.empty())
+    std::vector<std::string> missing, options;
+    for (const std::string& m : all)
+        if (!m.empty() && m[0] == kOptionMark)
+            options.push_back(m.substr(1));
+        else
+            missing.push_back(m);
+    std::string text;
+    if (!missing.empty())
+        text = missing.size() == 1 ? "Not found: " + missing[0]
+                                   : "Not found: " + missing[0] + " and " + std::to_string(missing.size() - 1) +
+                                         (missing.size() == 2 ? " other path" : " other paths");
+    for (const std::string& o : options)
+        text += (text.empty() ? "" : ". ") + ("Not an option: " + o);
+    if (text.empty())
         return;
-    std::string text = missing.size() == 1 ? "Not found: " + missing[0]
-                                           : "Not found: " + missing[0] + " and " + std::to_string(missing.size() - 1) +
-                                                 (missing.size() == 2 ? " other path" : " other paths");
     dil::after(kFirstShowHoldMs + 600, [text] { note(-1, text, 10000); });
 }
 
@@ -116,8 +132,12 @@ bool take_mark(fx::PathStr& asked, const fx::Char* mark)
 // each "folder" or "folder|name|name" -- a file is its folder with it selected,
 // and the files of one folder are selected together. What is not there is left out.
 // "--min" has the path after it open minimised, "--all-min" every one; a folder
-// named both with and without "--min" opens as usual.
-// `missing`: gets each path that is not there, as it was asked for (say_missing()).
+// named both with and without "--min" opens as usual. "--" ends the options:
+// what follows is a path, whatever it begins with (a folder called "--x"
+// could not be named). Any other option is not Filo's (DIL's own, the
+// system's) and is passed over; one that is a slip of Filo's own is said.
+// `missing`: gets each path that is not there, as it was asked for, and each
+// mistyped option (say_missing()).
 std::vector<fx::PathStr> window_requests(const std::vector<std::string>& paths, std::vector<std::string>* missing = nullptr)
 {
     struct Want
@@ -127,8 +147,10 @@ std::vector<fx::PathStr> window_requests(const std::vector<std::string>& paths, 
         bool        minimized = true;   // every path that asks for it says so
     };
     std::vector<Want> wants;
-    const bool        all_min  = std::find(paths.begin(), paths.end(), "--all-min") != paths.end();
-    bool              next_min = false;
+    // (Up to a "--": after it "--all-min" is a path's name.)
+    const auto        options_end = std::find(paths.begin(), paths.end(), "--");
+    const bool        all_min     = std::find(paths.begin(), options_end, "--all-min") != options_end;
+    bool              next_min = false, ended = false;
     const auto        want = [&](const fx::PathStr& folder) -> Want& {
         for (Want& w : wants)
             if (os::same_text(w.folder.c_str(), (int)w.folder.size(), folder.c_str(), (int)folder.size()))
@@ -137,10 +159,19 @@ std::vector<fx::PathStr> window_requests(const std::vector<std::string>& paths, 
         return wants.back();
     };
     for (const std::string& a : paths) {
-        if (a == "--min")
-            next_min = true;
-        if (a.empty() || a.compare(0, 2, "--") == 0)
+        if (a.empty())
             continue;
+        if (!ended) {
+            const cmdline::Option o = cmdline::option_of(a);
+            if (o.kind == cmdline::Arg::End)
+                ended = true;
+            else if (o.kind == cmdline::Arg::Min)
+                next_min = true;
+            else if (o.kind == cmdline::Arg::Mistyped && missing)
+                missing->push_back(kOptionMark + a + " (" + o.meant + "?)");
+            if (o.kind != cmdline::Arg::Path)
+                continue;
+        }
         const bool min = std::exchange(next_min, false) || all_min;
         // (A relative one -- "filo .", "filo sub" -- from where Filo was started.)
         fx::PathStr p = clean_path(widen(a), g_start_dir, false);

@@ -21,6 +21,8 @@
 // changes, the buttons stay as they are written in browser.dil.
 #pragma once
 
+#include "src/barkeys.h"
+
 #include "globals.dil.h"
 
 #include "dil/runtime/dil.h"
@@ -32,24 +34,11 @@
 namespace fx {
 namespace bar {
 
-// The fixed buttons, in the order browser.dil registers them (attach) and the
-// order BarPlan.pv lists them in.
-enum Slot
-{
-    STree, SBack, SForward, SUp, SPath, SPin, SSearch, SView, SSort, SRefresh,
-    SNewFolder, SNewFile, SRename, SDelete, SCut, SCopy, SPaste,
-    SRestore, SRestoreWhole, SDeleteForever, SEmptyBin,
-    SCount
-};
+// (The fixed buttons' numbers, Slot, and the order as plain lists of keys --
+// defaults(), merge(), moved(), removed(), inserted(), deleted(): src/barkeys.h.)
 
-// ---- the order ---------------------------------------------------------------
+// ---- the order, saved ---------------------------------------------------------
 
-// The default bar: today's, with a "cmd:<id>" for each command at its end.
-std::vector<std::string> defaults(const std::vector<std::string>& cmd_ids);
-// What is saved, made the order to show: unknown keys and commands no longer
-// on the toolbar dropped, new pieces put in. Empty saved: the default.
-std::vector<std::string> merge(const std::string& order, const std::string& known,
-                               const std::vector<std::string>& cmd_ids);
 // Saved as the order (bar.order), with everything it was made against (bar.known).
 void save(const std::vector<std::string>& keys, const std::vector<std::string>& cmd_ids);
 // The saved arrangement dropped: every window shows the default bar (Settings,
@@ -59,20 +48,6 @@ void reset_saved();
 // read as a new piece and put in, not as one the user deleted. A command
 // switched onto the toolbar again.
 void forget_known(const std::string& key);
-
-// Edits of an order (the window's copy while it is edited).
-std::vector<std::string> moved(const std::vector<std::string>& keys, int from, int to);
-std::vector<std::string> removed(const std::vector<std::string>& keys, int at);
-// `key` put right after `at` (-1 or past the end: at the end).
-std::vector<std::string> inserted(const std::vector<std::string>& keys, int at, const std::string& key);
-// The pieces that could be put back: every built-in one and command not in `keys`
-// (path and search are never deleted), in the default order.
-std::vector<std::string> deleted(const std::vector<std::string>& keys, const std::vector<std::string>& cmd_ids);
-// Whether the user may delete it.
-bool deletable(const std::string& key);
-// How many dividers the order has; a "cmd:<id>" key's index in `cmd_ids` (-1: none).
-int divs(const std::vector<std::string>& keys);
-int cmd_index(const std::string& key, const std::vector<std::string>& cmd_ids);
 
 // ---- what a window shows -------------------------------------------------------
 

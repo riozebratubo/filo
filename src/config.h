@@ -26,6 +26,10 @@ void load();
 // the defaults because another program holds it, not because they were set so.
 bool was_read();
 
+// The keys changed (src/keys.cpp): the hints that name an action's keys
+// ("{keys:find}") are written again.
+void keys_changed();
+
 // A setting's value by its key ("list.rowHeight"); a choice is its index.
 bool        b(const char* key);
 int         i(const char* key);

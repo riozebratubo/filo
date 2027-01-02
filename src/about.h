@@ -17,5 +17,8 @@ dil::Model<ui::AboutRow>* rows();
 // Reads the live facts again; only the rows that changed are said.
 void refresh();
 
+// Filo's version, as Manifest.json has it ("1.1.0").
+std::string version();
+
 } // namespace about
 } // namespace fx

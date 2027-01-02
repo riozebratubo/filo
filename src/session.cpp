@@ -404,6 +404,10 @@ void load()
         w.folder = widen(v["folder"].to_string());
         w.mode   = (int)v["view"].to_int();
         w.size   = (int)v["size"].to_int(96);
+        // (As the window takes them, a hand edit's too: kept as written, a
+        // view 7 or a size 9000 went back into the file at every save.)
+        w.mode   = w.mode < 0 || w.mode > 2 ? 0 : w.mode;
+        w.size   = w.size < 32 ? 32 : w.size > 256 ? 256 : w.size;
         if (!w.folder.empty())
             g_views.push_back(w);
     }
@@ -420,7 +424,9 @@ void load()
         o.folder     = widen(v["folder"].to_string());
         o.key        = (int)v["by"].to_int();
         o.descending = v["descending"].to_bool();
-        if (!o.folder.empty() && o.key >= 0 && o.key <= 6)
+        // (Every field a list can be sorted by, kLastField: held to the first
+        // seven, a folder sorted by its marks or by a hash forgot it at each start.)
+        if (!o.folder.empty() && o.key >= 0 && o.key <= kLastField)
             g_sorts.push_back(o);
     }
     if (root["pins"].is_array()) {

@@ -84,6 +84,12 @@ DIL_TEST(Names, what_a_disk_refuses)
     // A device's name: refused on a disk, taken by a phone's own storage.
     VERIFY(!fx::bad_name_why(FX_T("con.txt")).empty());
     VERIFY(fx::bad_name_why(FX_T("con.txt"), false).empty());
+    // The folder itself and the one above it are no names, on a disk or a phone.
+    VERIFY(!fx::bad_name_why(FX_T(".")).empty());
+    VERIFY(!fx::bad_name_why(FX_T("..")).empty());
+    VERIFY(!fx::bad_name_why(FX_T(".."), false).empty());
+    VERIFY(fx::bad_name_why(FX_T("...")).empty() || fx::kDrivePaths);
+    VERIFY(fx::bad_name_why(FX_T(".notes")).empty());
 }
 
 DIL_TEST(Match, a_pattern_is_told_by_its_stars_and_marks)

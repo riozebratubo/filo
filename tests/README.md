@@ -17,6 +17,8 @@ cmake --build build\tests --config Release
 ctest --test-dir build\tests -C Release -L dil --output-on-failure
 ```
 
+`pwsh tools\run-tests.ps1` does the three, finding Visual Studio's CMake itself.
+
 Each test is an executable and a complete runner: `build\tests\Release\listing_test.exe Match/*`
 runs one suite, `-functions` lists the tests.
 
@@ -26,10 +28,11 @@ runs one suite, `-functions` lists the tests.
 | --- | --- | --- |
 | `listing_test` | names: numbers ordered as numbers, folding for comparing and for searching, what a disk refuses as a name, a typed needle matched (as written, letters in order, `*` and `?`) and scored | `src/listing.cpp` |
 | `search_golden_test` | every result of the search (scores, kinds, places, the letters matched) over a made corpus of 160,000 names and needles, as one number: a change of any of them moves it (the matching is DIL's `dil/search`, shared with other apps) | `src/listing.cpp`, DIL's `dil/search/dil_search.h` |
-| `cmdline_test` | a command's parameters: a path quoted where it has to be, the placeholders written out, and the line parted into arguments again -- every name comes back as it was, a double quote or a last backslash in it too | `src/cmdline.cpp` |
+| `cmdline_test` | a command's parameters: a path quoted where it has to be, the placeholders written out, and the line parted into arguments again -- every name comes back as it was, a double quote or a last backslash in it too. Filo's own command line: its options told, a slip of one said with what was meant, another program's passed over | `src/cmdline.cpp` |
 | `batchname_test` | batch rename's naming: the tokens, the counter, find and replace as written, the cases, the names refused | `src/batchname.cpp` |
 | `zipnames_test` | a zip entry's name made safe: nothing leaves the folder extracted into, nothing Windows cannot keep | `src/zipnames.cpp` |
 | `journal_steps_test` | the undo journal's lists: an undo that worked in part dealt out, what a redo still owes, the oldest steps let go | `src/journal_steps.h` |
+| `barkeys_test` | the top bar's order: the default, a saved order brought up to the pieces there are now (one deleted stays deleted, a new one goes after its neighbour, the path and the search always come back), the edits of an order | `src/barkeys.cpp` |
 | `work_test` | work off the frame thread: started and counted, the kept kind waited for at the end, none started after it | `src/work.cpp` |
 
 These sit beside the harnesses in `tools/` (the copy engine, zip, the phone
@@ -55,5 +58,12 @@ In the order that would catch the most:
 - **Batch rename's preview** (`src/batch.cpp`): which rows clash -- two alike,
   one already there, a short name's owner -- over a made folder.
 - **Keys** (`src/keys.cpp`): a key's text parsed and written, clashes told.
-- **The orders of the bar and the menus** (`src/barorder.cpp`,
-  `src/menuorder.cpp`): a saved order brought up to the items there are.
+- **The order of the menus** (`src/menuorder.cpp`): a saved order brought up
+  to the entries there are -- as `barkeys_test` does for the bar, once the
+  plain part of it is moved out of what asks the settings, the keys and the
+  commands (as `src/barkeys.cpp` was out of `src/barorder.cpp`).
+- **On Linux and macOS**: these tests list `src/win/` sources and run on
+  Windows only. The other systems' halves of the same logic (a name's units
+  from UTF-8 and the places matched in it, `os::name_key` by volume, a
+  command's line parted) have none yet; the sources to list instead are
+  `src/posix/os_posix.cpp` and `src/posix/listing_posix.cpp` and what they ask for.

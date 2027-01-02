@@ -128,7 +128,7 @@ const Def kDefs[] = {
 #endif
       0, 0, "" },
     { "list.linuxIconsMost", "File list", "Only in folders with at most this many files without an extension", "A folder with more of them than this (a system's folder of programs, a tree of sources) is left alone: none of its files without an extension is opened to see whether it is a program. An .AppImage is not counted.", Int, 10, 0, 100000, "", "list.linuxIcons" },
-    { "list.clickRename", "File list", "A click on a selected name renames it", "In the details view: a second, slow click on the name of the selected item lets it be typed, as F2 does. A double click still opens it.", Bool, 1, 0, 0, "" },
+    { "list.clickRename", "File list", "A click on a selected name renames it", "In the details view: a second, slow click on the name of the selected item lets it be typed, as {keys:rename} does. A double click still opens it.", Bool, 1, 0, 0, "" },
     { "list.showHidden", "File list", "Show hidden items", "{hidden items}, drawn dimmed.", Bool, 1, 0, 0, "" },
     { "list.showSystem", "File list", "Show system items", "Protected operating system files, drawn dimmed.", Bool, 0, 0, 0, "" },
     { "list.showExtensions", "File list", "Show file extensions", "\"report.pdf\" rather than \"report\".", Bool, 1, 0, 0, "" },
@@ -161,7 +161,7 @@ const Def kDefs[] = {
     { "view.mode", "Views", "View of a folder not seen before", "Details: a row each, with columns. List: names in columns. Icons: a grid of thumbnails.", Choice, 0, 0, 0,
       "Details|List|Icons" },
     { "view.listMaxWidth", "Views", "List view: widest column", "The List view's columns are as wide as the longest name they show, up to this many pixels (at 100% scale).", Int, 400, 120, 1200, "" },
-    { "view.size", "Views", "Thumbnail size", "The side of a thumbnail in the Icons view of a folder not seen before. Ctrl+= and Ctrl+- change a folder's own.", Int, 96, 32, 256, "" },
+    { "view.size", "Views", "Thumbnail size", "The side of a thumbnail in the Icons view of a folder not seen before. {keys:thumbBigger} and {keys:thumbSmaller} change a folder's own.", Int, 96, 32, 256, "" },
     { "view.columns", "Views", "Columns of a folder not set up", "The fields after the name, in their order, with commas between: Modified, Type, Size, Created, Extension, Attributes, Mark, and one hash: CRC-32, MD5, SHA-1 or SHA-256. A width may follow a name, as Modified=170. A folder's header menu can also make its own columns the default.", Text, 0, 0, 0, "Modified, Type, Size" },
     { "list.sort", "Views", "Sorting of a folder not set up", "What a folder is sorted by until you sort it yourself.", Choice, 0, 0, 0, "Name|Modified|Type|Size|Created|Extension|Attributes" },
     { "list.sortDescending", "Views", "...descending", "Z to A, newest or largest first.", Bool, 0, 0, 0, "" },
@@ -176,7 +176,7 @@ const Def kDefs[] = {
     { "tree.thisPC", "Tree", "{computer} section", "The {drives}, each opening to its folders.{trash row}", Bool, 1, 0, 0, "" },
     { "tree.overview", "Tree", "{computer} {drive} tiles", "A \"{computer}\" row first in the {computer} section: every {drive} and how full it is, as tiles in the file list. Up from a {drive} goes there{up else}. Also a choice of Start folder.", Bool, 1, 0, 0, "" },
     { "tree.devices", "Tree", "Devices section", "Phones, tablets, cameras and players connected by USB, each opening to its storages and folders. Filo speaks to them itself (MTP): listings, copies and thumbnails do not wait for each other, and any copy can be stopped.{devices taken}", Bool, 1, 0, 0, "" },
-    { "tree.recent", "Tree", "Recent section", "The folders gone to last, newest first. The palette (Ctrl+P) finds them too.", Bool, 1, 0, 0, "" },
+    { "tree.recent", "Tree", "Recent section", "The folders gone to last, newest first. The palette ({keys:palette}) finds them too.", Bool, 1, 0, 0, "" },
     { "tree.recentCount", "Tree", "Recent folders shown", "How many the Recent section lists.", Int, 10, 1, 50, "", "tree.recent" },
     { "tree.places", "Tree", "Places section", "This PC (with phones and other devices), the network and the Recycle Bin.", Bool, 1, 0, 0, "" },
     { "tree.storage", "Tree", "Storage section", "The {drives} and how full they are, at the bottom.", Bool, 1, 0, 0, "" },
@@ -190,7 +190,7 @@ const Def kDefs[] = {
     { "tree.showHidden", "Tree", "Show hidden folders in the tree", "Hidden and system folders are left out of the tree otherwise.", Bool, 0, 0, 0, "" },
 
     // ---- Search
-    { "search.typeToFilter", "Search", "Typing starts a search", "A letter typed in the file list filters it. Off: Ctrl+F or F3 only.", Bool, 1, 0, 0, "" },
+    { "search.typeToFilter", "Search", "Typing starts a search", "A letter typed in the file list filters it. Off: {keys:find} only.", Bool, 1, 0, 0, "" },
     { "search.partial", "Search", "Partial matches", "After the names that hold what was typed, those that hold its letters in order: \"dcmn\" finds \"documents\". Each window's search bar can switch it.", Bool, 1, 0, 0, "" },
     { "search.rank", "Search", "Best match first", "What the search finds is ordered by how well it matches -- the whole name, its start, a word's start, letters side by side -- instead of the folder's order. Full matches still come before partial ones. Each window's search bar can switch it.", Bool, 0, 0, 0, "" },
     { "search.deep", "Search", "Look in subfolders","A search covers the folder and everything under it. Each window's search bar can switch it.", Bool, 0, 0, 0, "" },
@@ -218,8 +218,8 @@ const Def kDefs[] = {
     { "ops.engine", "File operations", "Engine for copies, moves and deletes for good", "Filo's own: many files at once (more on SSDs, fewer on hard disks), big files first; a move to another drive deletes each original only once its copy checks out; a copy cut off when Filo was killed can be resumed at the next start. It works with Filo's own progress window and, for copies and moves, Filo's own dialog for names already taken. What it cannot do -- links and junctions inside, files in use or needing administrator rights -- goes to Windows' engine at the end. The Recycle Bin is always Windows'. Windows': Explorer's engine for everything.", Choice, 0, 0, 0,
       "Filo's own|Windows'" },
     { "ops.confirmDelete", "File operations", "Ask before moving to the {bin}", "Filo asks before Delete moves the selected items to the {bin}.", Bool, 1, 0, 0, "" },
-    { "ops.confirmDeleteForever", "File operations", "Ask before deleting for good", "Filo asks before the selected items are deleted without the {bin} (Shift+Delete).", Bool, 1, 0, 0, "" },
-    { "ops.recycle", "File operations", "Delete moves to the {bin}", "Off: the Delete key deletes for good, as Shift+Delete always does (Filo asks first, unless \"Ask before deleting for good\" is off).", Bool, 1, 0, 0, "" },
+    { "ops.confirmDeleteForever", "File operations", "Ask before deleting for good", "Filo asks before the selected items are deleted without the {bin} ({keys:deleteForever}).", Bool, 1, 0, 0, "" },
+    { "ops.recycle", "File operations", "Delete moves to the {bin}", "Off: the Delete key deletes for good, as {keys:deleteForever} always does (Filo asks first, unless \"Ask before deleting for good\" is off).", Bool, 1, 0, 0, "" },
     { "ops.progress", "File operations", "Progress of copies, moves, deletes and zips", "Filo's own window: every operation in one window, with pause, cancel and the queue. Windows' window: the one Explorer shows.", Choice, 0, 0, 0,
       "Filo's own window|Windows' progress window" },
     { "ops.progressStays", "File operations", "Progress window stays after the last one ends", "How long Filo's own progress window stays once every operation in it has finished well, so the finished rows can be read. One that failed stays until it is dismissed.", Choice, 2, 0, 0,
@@ -820,13 +820,37 @@ bool names_page(const char* page, const std::string& lower_needle)
     return n >= 3 && strncmp(page, lower_needle.c_str(), n) == 0 && strlen(page) >= n;
 }
 
+// A hint as it is read: this system's words (os::worded), and for
+// "{keys:find}" the keys that action has now, as the Keys page shows them
+// ("Ctrl+F or F3"; a Mac's signs). The hints named the default keys as
+// letters: wrong once a key was changed, and never a Mac's.
+std::string hint_of(const Def& d)
+{
+    std::string text = os::worded(d.hint);
+    const char  mark[] = "{keys:";
+    for (size_t at = 0; (at = text.find(mark, at)) != std::string::npos;) {
+        const size_t end = text.find('}', at);
+        if (end == std::string::npos)
+            break;
+        const std::string id = text.substr(at + sizeof mark - 1, end - at - (sizeof mark - 1));
+        std::string       said;
+        for (const std::string& k : keys::of(id))
+            said += (said.empty() ? "" : " or ") + keys::shown(k);
+        if (said.empty())
+            said = "the key given to \"" + keys::label_of(id) + "\" on the Keys page";
+        text.replace(at, end - at + 1, said);
+        at += said.size();
+    }
+    return text;
+}
+
 ui::SettingRow row_of(const Def& d, bool with_category)
 {
     ui::SettingRow r;
     r.key   = d.key;
     // (The texts name this system's things by src/os.h's words: "{bin}".)
     r.label = os::worded(d.label);
-    r.hint  = with_category ? std::string(d.category) + "  -  " + os::worded(d.hint) : os::worded(d.hint);
+    r.hint  = with_category ? std::string(d.category) + "  -  " + hint_of(d) : hint_of(d);
     r.kind  = (int)d.kind;
     if (d.kind == Text)
         r.text = g_texts[d.key];
@@ -934,7 +958,7 @@ void refresh_rows()
         if (needle.empty() && strcmp(d.key, "start.windows") == 0 && g_ints["sessions.enabled"] != 0)
             continue;
         if (needle.empty() ? g_category == d.category
-                           : holds(os::worded(d.label).c_str(), needle) || holds(os::worded(d.hint).c_str(), needle) || holds(d.category, needle))
+                           : holds(os::worded(d.label).c_str(), needle) || holds(hint_of(d).c_str(), needle) || holds(d.category, needle))
             rows.push_back(row_of(d, !needle.empty()));
     }
     // A search finds the Keys page's actions and the user's commands too (it
@@ -1027,6 +1051,12 @@ void changed(const std::string& key)
 fx::PathStr folder() { return folder_now(); }
 
 bool was_read() { return g_read_once; }
+
+void keys_changed()
+{
+    if (!g_ints.empty())   // (before load(): nothing to show yet)
+        refresh_rows();
+}
 
 void load()
 {

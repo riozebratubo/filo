@@ -391,5 +391,7 @@ void refresh()
         make();
 }
 
+std::string version() { return DIL_WIN_VERSION; }
+
 } // namespace about
 } // namespace fx
