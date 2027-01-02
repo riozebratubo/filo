@@ -11,9 +11,31 @@
 # signature is another one each time. Not with --sign ID (a Developer ID's
 # build), --debug, or --adhoc (DIL's signature left as it is).
 here=$(cd "$(dirname "$0")" && pwd)
-dil=${DIL_ROOT:-$here/../dil}
+# The DIL checkout: DIL_ROOT, else the one dil-root.txt names (the nearest at or above this folder),
+# else one at or above this folder, or a dil/ beside one of those (as find-dil.cmake looks).
+find_dil() {
+    if [ -n "${DIL_ROOT:-}" ]; then echo "$DIL_ROOT"; return; fi
+    d=$here
+    while :; do
+        if [ -f "$d/dil-root.txt" ]; then
+            line=$(sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$d/dil-root.txt" | grep -v -e '^#' -e '^$' | head -n 1)
+            case "$line" in "") ;; /*) echo "$line"; return ;; *) echo "$d/$line"; return ;; esac
+        fi
+        [ "$d" = / ] && break
+        d=$(dirname "$d")
+    done
+    d=$here
+    while :; do
+        if [ -f "$d/dil-use.cmake" ]; then echo "$d"; return; fi
+        if [ -f "$d/dil/dil-use.cmake" ]; then echo "$d/dil"; return; fi
+        [ "$d" = / ] && break
+        d=$(dirname "$d")
+    done
+    echo "$here/../dil"
+}
+dil=$(find_dil)
 if [ ! -x "$dil/build.sh" ]; then
-    echo "build.sh: no DIL checkout at $dil (set DIL_ROOT)" >&2
+    echo "build.sh: no DIL checkout at $dil (set DIL_ROOT, or name it in dil-root.txt)" >&2
     exit 1
 fi
 # No --platform among the arguments: this system's, whatever else was given.
